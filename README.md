@@ -24,6 +24,8 @@ mcp-infra/
 
 ตั้ง `READ_ONLY => true` ใน config.php เพื่อซ่อน tool ที่แก้ไขระบบทั้งหมด
 
+เอกสารเพิ่มเติม: [docs/pfsense.md](docs/pfsense.md) (pfSense) · [docs/TODO-omada.md](docs/TODO-omada.md) (แผนรองรับ TP-Link Omada) · [docs/TODO-unifi.md](docs/TODO-unifi.md) (แผนรองรับ UniFi)
+
 **Proxmox หลายเครื่อง:** เพิ่มได้ที่หน้า admin > Proxmox (เก็บใน `PVE_HOSTS` ของ config.php) ทุก tool `pve_*` มีพารามิเตอร์ `host`
 — `pve_nodes` / `pve_list_guests` ไม่ระบุ host = ดึงจากทุกเครื่อง, tool ที่ระบุ VM ต้องระบุ host เมื่อมีมากกว่าหนึ่งเครื่อง
 เครื่องที่อยู่ใน cluster เดียวกันเพิ่มแค่เครื่องเดียวก็พอ ค่าเดิม `PVE_URL` ยังใช้ได้ (ชื่อ host = `default`)

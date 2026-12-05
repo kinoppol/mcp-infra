@@ -38,6 +38,12 @@
 - ตรวจแล้วว่า endpoint `/models` ของ ThaiLLM และ TokenMe ตอบแบบ OpenAI-compatible
 - Proxmox tools ใช้งานกับเครื่องจริงแล้ว (list, snapshot, `pve_ct_check`, `pve_ct_run apt_upgrade`)
 
+## งานถัดไปที่วางแผนไว้แล้ว (มีเอกสารแยก)
+- **TP-Link Omada (WiFi controller ในเครื่อง / Cloud)** — ยังไม่เริ่ม แผนและขั้นตอนอยู่ที่ [docs/TODO-omada.md](docs/TODO-omada.md)
+- **Ubiquiti UniFi (Network API ในเครื่อง + Site Manager API บน cloud)** — ยังไม่เริ่ม แผนอยู่ที่ [docs/TODO-unifi.md](docs/TODO-unifi.md)
+  ทำคู่กับ Omada ได้ และมีแผน tool กลาง `wifi_find_client` ค้นข้าม controller
+- **pfSense** — วิธีเชื่อมต่อ, tools ที่มี, ปัญหาที่รู้แล้ว และ tools ที่ควรเพิ่ม อยู่ที่ [docs/pfsense.md](docs/pfsense.md)
+
 ## ยังไม่ได้ทดสอบ / งานค้าง
 - [ ] ผู้ช่วย AI กับ API จริงของแต่ละผู้ให้บริการ (ต้องใส่ key) — โดยเฉพาะโมเดลไทยขนาด 8B อาจไม่รองรับ tool calling
       (ถ้าโมเดลตอบ error เรื่อง tools ให้ปิดช่อง *ใช้ tools ของ infra*)
