@@ -138,6 +138,22 @@ final class AiStore
         $this->db->prepare('UPDATE mgr_ai_models SET enabled = ? WHERE id = ? AND provider_id = ?')->execute([(int)$on, $modelId, $providerId]);
     }
 
+    /** บันทึกการเลือกทั้งชุด: เปิดเฉพาะ id ที่ส่งมา ที่เหลือของผู้ให้บริการนี้ปิด @return int จำนวนที่เปิด */
+    public function saveModelSelection(int $providerId, array $ids): int
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $ids), fn($i) => $i > 0)));
+        $this->db->beginTransaction();
+        $this->db->prepare('UPDATE mgr_ai_models SET enabled = 0 WHERE provider_id = ?')->execute([$providerId]);
+        $n = 0;
+        if ($ids) {
+            $s = $this->db->prepare('UPDATE mgr_ai_models SET enabled = 1 WHERE provider_id = ? AND id IN (' . implode(',', array_fill(0, count($ids), '?')) . ')');
+            $s->execute(array_merge([$providerId], $ids));
+            $n = $s->rowCount();
+        }
+        $this->db->commit();
+        return $n;
+    }
+
     public function addModel(int $providerId, string $modelId): void
     {
         $this->db->prepare('INSERT INTO mgr_ai_models (provider_id, model_id, label, enabled) VALUES (?,?,?,1) ON DUPLICATE KEY UPDATE enabled = 1')

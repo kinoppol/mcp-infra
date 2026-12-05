@@ -87,3 +87,5 @@ main:has(.aiwrap){max-width:1400px}
 .presetgrid .preset{display:flex;flex-direction:column;gap:4px;margin:0;text-decoration:none;color:var(--fg)}
 .presetgrid .preset:hover{border-color:var(--pri)}
 .badge.online{background:var(--ok);color:#fff}.badge.error{background:var(--bad);color:#fff}
+.warntext{color:var(--warn)}
+.savebar{position:sticky;bottom:0;background:var(--card);padding:10px 0 2px;border-top:1px solid var(--bd);margin-top:10px}

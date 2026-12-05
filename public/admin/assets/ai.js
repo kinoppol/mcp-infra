@@ -38,30 +38,45 @@ document.addEventListener('click', async e => {
   t.disabled = false;
 });
 
-document.addEventListener('change', async e => {
-  const c = e.target.closest('[data-model-toggle]');
-  if (!c) return;
-  c.disabled = true;
-  try { await post('aimodeltoggle', { provider: c.dataset.providerId, model: c.dataset.modelToggle, on: c.checked ? '1' : '0' }); }
-  catch (err) { c.checked = !c.checked; alert(err.message); }
-  c.disabled = false; filterModels();
-});
-
+// เลือกโมเดล: ติ๊กแล้วกด "บันทึกการเลือกโมเดล" (ไม่บันทึกทันที)
+const modelForm = document.querySelector('[data-model-form]');
 const filterBox = document.querySelector('[data-model-filter]'), onlyOn = document.querySelector('[data-model-onlyon]');
-function filterModels() {
-  if (!filterBox) return;
+const boxes = () => [...document.querySelectorAll('.modellist input[name="models[]"]')];
+const initial = new Map(boxes().map(b => [b.value, b.checked]));
+let saving = false;
+
+function refreshModels() {
+  if (!modelForm) return;
   const q = filterBox.value.trim().toLowerCase();
-  let shown = 0, on = 0;
+  let shown = 0, on = 0, changed = 0;
   document.querySelectorAll('.modellist .model').forEach(l => {
-    const checked = l.querySelector('input').checked; if (checked) on++;
-    const vis = (!q || l.dataset.name.includes(q)) && (!onlyOn.checked || checked);
+    const b = l.querySelector('input');
+    if (b.checked) on++;
+    if (initial.get(b.value) !== b.checked) changed++;
+    const vis = (!q || l.dataset.name.includes(q)) && (!onlyOn.checked || b.checked);
     l.hidden = !vis; if (vis) shown++;
   });
-  document.querySelector('[data-model-count]').textContent = `แสดง ${shown} · เปิดใช้ ${on}`;
+  document.querySelector('[data-model-count]').textContent = `แสดง ${shown} · เลือก ${on}`;
+  const dirty = document.querySelector('[data-model-dirty]');
+  dirty.textContent = changed ? `● มีการเปลี่ยนแปลง ${changed} รายการที่ยังไม่ได้บันทึก` : 'บันทึกแล้ว';
+  dirty.className = 'small ' + (changed ? 'warntext' : 'muted');
+  modelForm.dataset.dirty = changed ? '1' : '';
 }
-filterBox?.addEventListener('input', filterModels);
-onlyOn?.addEventListener('change', filterModels);
-filterModels();
+
+if (modelForm) {
+  modelForm.addEventListener('change', e => { if (e.target.name === 'models[]' || e.target === onlyOn) refreshModels(); });
+  filterBox.addEventListener('input', refreshModels);
+  filterBox.addEventListener('keydown', e => { if (e.key === 'Enter') e.preventDefault(); });   // Enter ในช่องค้นหาไม่ส่งฟอร์ม
+  modelForm.addEventListener('click', e => {
+    const all = e.target.closest('[data-model-all]');
+    if (!all) return;
+    document.querySelectorAll('.modellist .model:not([hidden]) input').forEach(b => { b.checked = all.dataset.modelAll === '1'; });
+    refreshModels();
+  });
+  modelForm.addEventListener('submit', () => { saving = true; });
+  window.addEventListener('beforeunload', e => { if (modelForm.dataset.dirty && !saving) { e.preventDefault(); e.returnValue = ''; } });
+  refreshModels();
+}
 
 // ============================================================ หน้า ผู้ช่วย AI
 const log = document.getElementById('ailog');

@@ -39,19 +39,28 @@
     <span class="small msg muted"><?= h($prov['last_message']) ?></span>
   </div>
   <?php if ($models): ?>
+  <form method="post" action="<?= h($app->url('aimodelsave')) ?>" data-model-form>
+    <input type="hidden" name="_csrf" value="<?= h($app->csrf()) ?>"><input type="hidden" name="provider" value="<?= (int)$prov['id'] ?>">
     <div class="btns">
       <input type="search" placeholder="ค้นหาโมเดล…" data-model-filter style="max-width:320px">
-      <label class="check small"><input type="checkbox" data-model-onlyon> แสดงเฉพาะที่เปิด</label>
+      <label class="check small"><input type="checkbox" data-model-onlyon> แสดงเฉพาะที่เลือก</label>
+      <button type="button" class="btn sm sec" data-model-all="1">เลือกทั้งหมดที่แสดง</button>
+      <button type="button" class="btn sm sec" data-model-all="0">ไม่เลือกทั้งหมดที่แสดง</button>
       <span class="muted small" data-model-count></span>
     </div>
     <div class="modellist">
     <?php foreach ($models as $m): ?>
       <label class="check model" data-name="<?= h(mb_strtolower($m['model_id'] . ' ' . $m['label'])) ?>">
-        <input type="checkbox" data-model-toggle="<?= (int)$m['id'] ?>" data-provider-id="<?= (int)$prov['id'] ?>" <?= $m['enabled'] ? 'checked' : '' ?>>
+        <input type="checkbox" name="models[]" value="<?= (int)$m['id'] ?>" <?= $m['enabled'] ? 'checked' : '' ?>>
         <span class="mono"><?= h($m['model_id']) ?></span><?php if ($m['label'] !== '' && $m['label'] !== $m['model_id']): ?> <span class="muted small"><?= h($m['label']) ?></span><?php endif; ?>
       </label>
     <?php endforeach; ?>
     </div>
+    <div class="btns savebar">
+      <button class="btn" data-model-save>บันทึกการเลือกโมเดล</button>
+      <span class="small" data-model-dirty></span>
+    </div>
+  </form>
   <?php else: ?>
     <p class="muted">ยังไม่มีรายชื่อโมเดล — กดทดสอบเพื่อดึงจากผู้ให้บริการ</p>
   <?php endif; ?>

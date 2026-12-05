@@ -17,7 +17,7 @@ final class App
         'servertoggle', 'servertest', 'run', 'presets', 'mobile', 'history', 'account', 'exportjson',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest',
         'ai', 'aisend', 'aiapprove', 'aichatdelete',
-        'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodeltoggle', 'aimodeladd',
+        'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
     ];
     private const PUBLIC = ['login', 'setup'];
 
@@ -539,10 +539,13 @@ final class App
         }
     }
 
-    private function pageAiModelToggle(): never
+    private function pageAiModelSave(): void
     {
-        $this->ai()->setModelEnabled((int)($_POST['provider'] ?? 0), (int)($_POST['model'] ?? 0), ($_POST['on'] ?? '') === '1');
-        $this->json(['ok' => true]);
+        $p = $this->ai()->provider((int)($_POST['provider'] ?? 0)) ?? $this->fail(404, 'ไม่พบผู้ให้บริการ');
+        $n = $this->ai()->saveModelSelection($p['id'], (array)($_POST['models'] ?? []));
+        $this->store()->log((string)$_SESSION['user'], 'ai_models_save', $p['name'] . " เปิด $n โมเดล");
+        $this->flash('ok', "บันทึกแล้ว — เปิดใช้ $n โมเดลของ {$p['name']}" . ($n && !$p['enabled'] ? ' (ผู้ให้บริการนี้ยังปิดอยู่ กด เปิดใช้ ก่อน)' : '') . ($n ? ' · เลือกใช้ได้ที่หน้า ผู้ช่วย AI' : ''));
+        $this->redirect('aiproviders', ['id' => $p['id']]);
     }
 
     private function pageAiModelAdd(): void
