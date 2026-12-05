@@ -1,0 +1,46 @@
+<?php
+// คัดลอกเป็น config.php แล้วแก้ค่า (หรือตั้งค่าผ่าน environment variable ชื่อเดียวกัน)
+return [
+    // โทเคนสำหรับ client (สร้างด้วย: php -r "echo bin2hex(random_bytes(32));")
+    'MCP_TOKEN'        => 'change-me',
+    // Origin ที่อนุญาต (กัน DNS rebinding) — ว่าง = อนุญาตเฉพาะ request ที่ไม่มี Origin (CLI/Claude Code)
+    'ALLOWED_ORIGINS'  => ['http://localhost', 'http://127.0.0.1'],
+    'READ_ONLY'        => false,   // true = เปิดเฉพาะ tool อ่านอย่างเดียว
+
+    // URL สาธารณะของ endpoint เมื่อมี proxy/tunnel เช่น https://mcp.example.com/mcp (ใช้ใน OAuth สำหรับ Claude มือถือ/เว็บ)
+    'PUBLIC_URL'       => '',
+    // อนุญาตให้ปุ่ม Run ในหน้า admin รันคำสั่งบนเซิร์ฟเวอร์: 'auto' = เฉพาะเรียกจาก localhost, true, false
+    'ALLOW_RUN'        => 'auto',
+
+    // ฐานข้อมูลของระบบจัดการ (public/admin) — หน้า Setup เขียนค่าเหล่านี้ให้
+    'MGR_DB_HOST' => '127.0.0.1',
+    'MGR_DB_PORT' => 3306,
+    'MGR_DB_NAME' => '',
+    'MGR_DB_USER' => '',
+    'MGR_DB_PASS' => '',
+
+    // Proxmox VE หลายเครื่อง (แยกกัน ไม่ได้อยู่ใน cluster เดียวกัน) — จัดการได้จากหน้า admin > Proxmox
+    // 'PVE_HOSTS' => ['pve1' => ['url' => 'https://192.168.1.10:8006', 'token_id' => 'mcp@pve!mcp', 'token_secret' => '...', 'verify_ssl' => false]],
+    //   เพิ่ม 'ssh' => 'root@192.168.1.10', 'ssh_key' => '/path/key' เพื่อใช้ pve_ct_check / pve_ct_run (รันคำสั่งใน LXC ผ่าน pct exec)
+    'PVE_HOSTS' => [],
+    // อนุญาตให้ pve_ct_run รันคำสั่ง shell อิสระใน LXC (false = เฉพาะคำสั่งที่กำหนดไว้ เช่น apt_upgrade)
+    'PVE_ALLOW_EXEC' => false,
+
+    // Proxmox VE เครื่องเดียวแบบเดิม (ยังใช้ได้ จะแสดงเป็น host ชื่อ "default") (API Token: Datacenter > Permissions > API Tokens)
+    'PVE_URL'          => 'https://192.168.1.10:8006',
+    'PVE_TOKEN_ID'     => 'mcp@pve!mcp',
+    'PVE_TOKEN_SECRET' => '',
+    'PVE_VERIFY_SSL'   => false,
+
+    // pfSense REST API v2 (pfrest)
+    'PFSENSE_URL'        => 'https://192.168.1.1',
+    'PFSENSE_API_KEY'    => '',
+    'PFSENSE_VERIFY_SSL' => false,
+
+    // FreeRADIUS SQL (MariaDB/MySQL)
+    'DB_HOST' => '127.0.0.1',
+    'DB_PORT' => 3306,
+    'DB_NAME' => 'radius',
+    'DB_USER' => 'radius',
+    'DB_PASS' => '',
+];

@@ -1,0 +1,127 @@
+-- ตารางของระบบจัดการ MCP Server (MariaDB 10+)
+-- ฐานข้อมูลถูกสร้าง/นำเข้าอัตโนมัติจากหน้า Setup (public/admin) — ไฟล์นี้ใช้ import เองได้เช่นกัน
+CREATE TABLE IF NOT EXISTS mgr_users (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  username VARCHAR(64) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_login_at DATETIME NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mgr_servers (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name VARCHAR(64) NOT NULL,
+  description VARCHAR(255) NOT NULL DEFAULT '',
+  transport ENUM('stdio','http') NOT NULL DEFAULT 'stdio',
+  command VARCHAR(500) NOT NULL DEFAULT '',
+  args TEXT NULL,
+  env TEXT NULL,
+  url VARCHAR(500) NOT NULL DEFAULT '',
+  headers TEXT NULL,
+  verify_ssl TINYINT(1) NOT NULL DEFAULT 1,
+  enabled TINYINT(1) NOT NULL DEFAULT 1,
+  last_status VARCHAR(16) NOT NULL DEFAULT 'unknown',
+  last_message VARCHAR(500) NOT NULL DEFAULT '',
+  last_tools INT NOT NULL DEFAULT 0,
+  last_checked_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mgr_run_log (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  username VARCHAR(64) NOT NULL DEFAULT '',
+  action VARCHAR(64) NOT NULL,
+  detail VARCHAR(255) NOT NULL DEFAULT '',
+  exit_code INT NULL,
+  output MEDIUMTEXT NULL,
+  client_ip VARCHAR(45) NOT NULL DEFAULT '',
+  PRIMARY KEY (id),
+  KEY idx_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- ผู้ช่วย AI: ผู้ให้บริการ (API key เข้ารหัสด้วย logs/ai-secret.key), โมเดลที่เปิดใช้, ประวัติสนทนา
+CREATE TABLE IF NOT EXISTS mgr_ai_providers (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name VARCHAR(64) NOT NULL,
+  preset VARCHAR(32) NOT NULL DEFAULT 'custom',
+  kind ENUM('anthropic','openai') NOT NULL DEFAULT 'openai',
+  base_url VARCHAR(500) NOT NULL,
+  api_key TEXT NULL,
+  enabled TINYINT(1) NOT NULL DEFAULT 1,
+  last_status VARCHAR(16) NOT NULL DEFAULT 'unknown',
+  last_message VARCHAR(500) NOT NULL DEFAULT '',
+  last_checked_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mgr_ai_models (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  provider_id INT UNSIGNED NOT NULL,
+  model_id VARCHAR(200) NOT NULL,
+  label VARCHAR(200) NOT NULL DEFAULT '',
+  enabled TINYINT(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_model (provider_id, model_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mgr_ai_chats (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  user_id INT UNSIGNED NOT NULL,
+  title VARCHAR(200) NOT NULL DEFAULT '',
+  model_ref INT UNSIGNED NULL,
+  pending MEDIUMTEXT NULL,
+  tokens_in INT UNSIGNED NOT NULL DEFAULT 0,
+  tokens_out INT UNSIGNED NOT NULL DEFAULT 0,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_user (user_id, updated_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mgr_ai_messages (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  chat_id INT UNSIGNED NOT NULL,
+  role ENUM('user','assistant','tool') NOT NULL,
+  content MEDIUMTEXT NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_chat (chat_id, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+-- OAuth 2.1 สำหรับ Claude Custom Connector (Claude บนเว็บ/Android/iOS)
+CREATE TABLE IF NOT EXISTS mgr_oauth_clients (
+  client_id VARCHAR(64) NOT NULL,
+  client_name VARCHAR(120) NOT NULL DEFAULT '',
+  redirect_uris TEXT NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (client_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mgr_oauth_codes (
+  code_hash CHAR(64) NOT NULL,
+  client_id VARCHAR(64) NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  redirect_uri VARCHAR(500) NOT NULL,
+  code_challenge VARCHAR(128) NOT NULL,
+  expires_at DATETIME NOT NULL,
+  PRIMARY KEY (code_hash)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mgr_oauth_tokens (
+  token_hash CHAR(64) NOT NULL,
+  type ENUM('access','refresh') NOT NULL,
+  client_id VARCHAR(64) NOT NULL,
+  user_id INT UNSIGNED NOT NULL,
+  expires_at DATETIME NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (token_hash),
+  KEY idx_exp (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

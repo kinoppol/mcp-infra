@@ -1,0 +1,57 @@
+# HANDOFF — infra-mcp-php
+
+สรุปสถานะโปรเจกต์สำหรับผู้ที่รับช่วงต่อ (อัปเดต 2026-12-05)
+
+## โปรเจกต์นี้คืออะไร
+1. **MCP Server (Streamable HTTP)** — `public/index.php` → `src/Server.php` ให้ Claude (Desktop / Code / เว็บ / มือถือ) จัดการ
+   Proxmox VE, FreeRADIUS และ pfSense ผ่าน 28 tools (รายการใน README)
+2. **หน้าจัดการ (Web UI)** — `public/admin/` → `src/Admin/App.php` (route ด้วย `?p=`) PHP 8.2+ (แนะนำ 8.4), MariaDB 10+, ไม่ใช้ Composer
+3. **ผู้ช่วย AI ในหน้าเว็บ** — แชตสั่งงานด้วยภาษาธรรมดา เรียก tool ชุดเดียวกับ MCP Server ได้จากหลายผู้ให้บริการ LLM
+
+## โครงสร้างโค้ดที่สำคัญ
+| ไฟล์ | หน้าที่ |
+|---|---|
+| `src/Server.php` | ลงทะเบียน tool ทั้งหมด, JSON-RPC, `aiTools()` / `callTool()` สำหรับผู้ช่วย AI |
+| `src/HttpTransport.php`, `src/OAuth.php` | MCP HTTP + Bearer token / OAuth 2.1 (DCR + PKCE) สำหรับ Custom Connector |
+| `src/Tools/Proxmox.php` | หลายเครื่อง (`PVE_HOSTS`), สร้าง LXC, รันคำสั่งใน LXC ผ่าน SSH + `pct exec` |
+| `src/Admin/App.php` | ทุกหน้าของ admin (setup, servers, proxmox, ai, aiproviders …) |
+| `src/Admin/AiClient.php` | เรียก LLM 2 รูปแบบ: Anthropic Messages API และ OpenAI-compatible + presets ผู้ให้บริการ |
+| `src/Admin/AiAgent.php` | วนรอบ tool-use, หยุดรออนุมัติเมื่อเป็น tool ที่แก้ไขระบบ |
+| `src/Admin/AiStore.php` | ตาราง `mgr_ai_*`, เข้ารหัส API key (AES-256-GCM, key อยู่ที่ `logs/ai-secret.key`) |
+| `sql/manager.sql` | ตารางของหน้าจัดการ (migrate อัตโนมัติตอนล็อกอิน / เปิดหน้า AI) |
+| `public/admin/assets/ai.js` | UI แชตและหน้าผู้ให้บริการ (CSP: ห้าม inline script) |
+
+## ผู้ช่วย AI — การทำงาน
+- **ผู้ให้บริการ** (หน้า *ผู้ให้บริการ AI*): Claude, OpenAI, OpenRouter, Google Gemini, ThaiLLM (`https://thaillm.or.th/api/v1`),
+  TokenMe (`https://api.tokenme.limited/api/v1`), Ollama, หรือ OpenAI-compatible อื่น ๆ
+  - เปิด/ปิดผู้ให้บริการได้โดยไม่ต้องลบ, ปุ่ม *ทดสอบ / ดึงรายชื่อโมเดล* เรียก `/models` แล้วเพิ่มโมเดลใหม่แบบปิดไว้ก่อน
+  - เลือกเปิดทีละโมเดล (มีช่องค้นหา) หรือเพิ่มชื่อโมเดลเองถ้าผู้ให้บริการไม่มี `/models`
+- **แชต** (หน้า *ผู้ช่วย AI*): เลือกโมเดลได้ทุกข้อความ, เปิด/ปิดการใช้ tools
+  - tool อ่านอย่างเดียวรันทันที; tool ที่แก้ไขระบบ → แสดงกล่อง **อนุมัติ / ไม่อนุมัติ** ก่อนรัน
+  - บันทึกการรัน/การปฏิเสธลง `mgr_run_log` (หน้า *ประวัติ*) และ audit log เดิม
+  - Claude: ส่ง content เดิม (รวม thinking block) กลับไปแบบไม่แก้เมื่อใช้โมเดลเดิม; สลับโมเดลกลางห้องได้ (แปลงเป็นรูปแบบกลาง)
+  - ผลลัพธ์ tool ยาวเกิน 20,000 ตัวอักษรถูกตัด, วนได้สูงสุด 12 รอบต่อข้อความ
+
+## สิ่งที่ทดสอบแล้ว
+- ผู้ช่วย AI: ทดสอบกับผู้ให้บริการจำลอง (OpenAI-compatible + Anthropic) — ดึงโมเดล, key ผิด, เปิด/ปิด, วน tool,
+  รออนุมัติ/อนุมัติ/ไม่อนุมัติ, ปิด tools, ส่ง thinking block กลับ, ไม่ส่ง raw ไปเบราว์เซอร์, เข้ารหัส key; หน้าเว็บโหลดผ่าน Apache ได้
+- ตรวจแล้วว่า endpoint `/models` ของ ThaiLLM และ TokenMe ตอบแบบ OpenAI-compatible
+- Proxmox tools ใช้งานกับเครื่องจริงแล้ว (list, snapshot, `pve_ct_check`, `pve_ct_run apt_upgrade`)
+
+## ยังไม่ได้ทดสอบ / งานค้าง
+- [ ] ผู้ช่วย AI กับ API จริงของแต่ละผู้ให้บริการ (ต้องใส่ key) — โดยเฉพาะโมเดลไทยขนาด 8B อาจไม่รองรับ tool calling
+      (ถ้าโมเดลตอบ error เรื่อง tools ให้ปิดช่อง *ใช้ tools ของ infra*)
+- [ ] ยังไม่มี streaming: ข้อความรอจนจบทั้งรอบ (ตั้ง `set_time_limit(600)`; ถ้าอยู่หลัง proxy ให้เพิ่ม timeout ด้วย)
+- [ ] RADIUS / pfSense tools ยังไม่ได้ทดสอบกับระบบจริง
+- [ ] ยังไม่มี tool ดูสถานะ backup / ลบ snapshot
+- [ ] ไฟร์วอลล์ของเครื่อง Proxmox: พอร์ต 22/8006/8007 ควรจำกัด IP (ทำแยกอย่างระวัง อย่าล็อกตัวเองออก)
+
+## การดูแลระบบที่ทำไปแล้ว (นอกโค้ด)
+- ติดตั้ง Proxmox Backup Server บนเครื่อง Proxmox ตัวใหม่ เป็นที่เก็บ backup ของเครื่องเก่า (datastore `ve-backup`,
+  prune 7 วัน/4 สัปดาห์/3 เดือน, verify รายสัปดาห์, token สิทธิ์ `DatastoreBackup` อย่างเดียว) + งาน backup รายวัน 01:00
+- ทิศกลับ (เครื่องใหม่ → เครื่องเก่า) ยังไม่ได้ทำ: ต้องแก้ apt repo ของเครื่องเก่า (enterprise → no-subscription) ก่อนติดตั้ง PBS 3
+- เครื่องเก่ายังเป็น Proxmox VE 8 (หมดซัพพอร์ต 2026-08-31) — ควรวางแผนอัปเกรดเป็น 9 หลัง backup ทำงานครบ
+
+## ไฟล์ที่ห้าม commit (อยู่ใน .gitignore แล้ว)
+`config.php` (token, รหัสผ่าน DB, Proxmox token), `logs/` (SSH private key, `ai-secret.key`, audit log), `.mcp.json`
+ถ้า `logs/ai-secret.key` หาย API key ทุกตัวที่บันทึกไว้จะถอดรหัสไม่ได้ — ต้องใส่ key ใหม่

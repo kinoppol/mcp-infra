@@ -1,0 +1,12 @@
+# ราก .htaccess สั่ง Require all denied ไว้ — เปิดเฉพาะ public/ ให้เข้าถึงได้
+Require all granted
+
+# ส่ง Authorization header ต่อให้ PHP (Apache บางเครื่องตัดทิ้ง)
+RewriteEngine On
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+# หน้าจัดการ /admin ใช้ front controller ของตัวเอง
+RewriteRule ^admin(/|$) - [L]
+RewriteCond %{REQUEST_FILENAME} !-f
+RewriteRule ^ index.php [QSA,L]
+Options -Indexes

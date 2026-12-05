@@ -1,0 +1,2 @@
+# ป้องกันการเข้าถึงไฟล์นอก public/ (กรณีวางทั้งโฟลเดอร์ใน htdocs)
+Require all denied
