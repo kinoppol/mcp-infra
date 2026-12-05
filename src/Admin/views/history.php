@@ -1,4 +1,5 @@
 <h1>ประวัติการทำงาน</h1>
+<p class="help">บันทึกการกระทำในหน้าจัดการนี้ (ล็อกอิน, บันทึก, รันคำสั่ง) — การเรียก tool ผ่าน MCP ถูกเก็บแยกใน audit log</p>
 <?php if (!$rows): ?><div class="card">ยังไม่มีข้อมูล</div><?php else: ?>
 <div class="tablewrap"><table>
   <thead><tr><th>เวลา</th><th>ผู้ใช้</th><th>การกระทำ</th><th>รายละเอียด</th><th>exit</th><th>IP</th></tr></thead>

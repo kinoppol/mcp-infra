@@ -1,5 +1,5 @@
 <div class="bar">
-  <h1>MCP Servers</h1>
+  <h1>MCP Server</h1>
   <span>
     <button type="button" class="btn sm sec" data-test-all>ทดสอบทั้งหมด</button>
     <a class="btn sm sec" href="<?= h($app->url('exportjson')) ?>">ส่งออก .mcp.json</a>

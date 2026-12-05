@@ -118,3 +118,30 @@ if (sel) {
   const apply = () => document.querySelectorAll('[data-show]').forEach(d => (d.hidden = d.dataset.show !== sel.value));
   sel.addEventListener('change', apply); apply();
 }
+
+// ปุ่ม "? คำอธิบาย" — ซ่อนคำอธิบาย/วิธีใช้ไว้จนกว่าจะกด (จำค่าไว้ในเบราว์เซอร์)
+(() => {
+  const btn = document.querySelector('[data-help-toggle]');
+  if (!btn) return;
+  const set = on => {
+    document.body.classList.toggle('show-help', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.textContent = on ? '× ซ่อนคำอธิบาย' : '? คำอธิบาย';
+  };
+  let on = false;
+  try { on = localStorage.getItem('mcp-help') === '1'; } catch (_) {}
+  set(on);
+  if (!document.querySelector('.help')) btn.hidden = true;
+  btn.addEventListener('click', () => {
+    on = !on; set(on);
+    try { localStorage.setItem('mcp-help', on ? '1' : '0'); } catch (_) {}
+  });
+})();
+
+// คลิกตัวอย่างคำสั่งในหน้าผู้ช่วย AI เพื่อเติมลงช่องพิมพ์
+document.addEventListener('click', e => {
+  const ex = e.target.closest('[data-example]');
+  if (!ex) return;
+  const ta = document.querySelector('#aiform textarea');
+  if (ta && !ta.disabled) { ta.value = ex.textContent; ta.focus(); }
+});

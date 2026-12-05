@@ -3,7 +3,7 @@
   <h1>ผู้ให้บริการ AI</h1>
   <span><a class="btn sec" href="<?= h($app->url('ai')) ?>">ไปหน้าผู้ช่วย AI →</a></span>
 </div>
-<p class="muted">เชื่อมต่อได้หลายราย แต่ละรายเปิด/ปิดได้โดยไม่ต้องลบ · API key เก็บแบบเข้ารหัสและไม่แสดงกลับ ·
+<p class="help">เชื่อมต่อได้หลายราย แต่ละรายเปิด/ปิดได้โดยไม่ต้องลบ · API key เก็บแบบเข้ารหัสและไม่แสดงกลับ ·
   หลังบันทึกให้กด <b>ทดสอบ / ดึงรายชื่อโมเดล</b> แล้วเลือกเปิดโมเดลที่จะใช้</p>
 
 <?php if ($providers): ?>
@@ -78,7 +78,7 @@
   <input type="hidden" name="_csrf" value="<?= h($app->csrf()) ?>">
   <input type="hidden" name="id" value="<?= (int)$f['id'] ?>">
   <input type="hidden" name="preset" value="<?= h($f['preset']) ?>">
-  <p class="muted small"><?= h($P[$f['preset']]['help'] ?? '') ?></p>
+  <p class="help"><?= h($P[$f['preset']]['help'] ?? '') ?></p>
   <div class="grid">
     <label>ชื่อที่แสดง<input name="name" value="<?= h($f['name']) ?>" required maxlength="64"></label>
     <label>รูปแบบ API
@@ -111,7 +111,7 @@
 <?php foreach ($P as $k => $pr): ?>
   <a class="card preset" href="<?= h($app->url('aiproviders', ['preset' => $k])) ?>">
     <b><?= h($pr['label']) ?></b>
-    <span class="muted small"><?= h($pr['help']) ?></span>
+    <span class="muted small help"><?= h($pr['help']) ?></span>
   </a>
 <?php endforeach; ?>
 </div>

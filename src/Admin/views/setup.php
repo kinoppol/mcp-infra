@@ -1,6 +1,6 @@
 <div class="wide">
 <h1>ติดตั้งระบบจัดการ MCP Server</h1>
-<p class="muted">ขั้นที่ 1: ตรวจเครื่องมือที่จำเป็น · ขั้นที่ 2: เชื่อมต่อ MariaDB และสร้างผู้ดูแลระบบ</p>
+<p class="help">ขั้นที่ 1: ตรวจเครื่องมือที่จำเป็น · ขั้นที่ 2: เชื่อมต่อ MariaDB และสร้างผู้ดูแลระบบ</p>
 
 <h2>1) ตรวจสภาพแวดล้อม</h2>
 <?php require __DIR__ . '/_req.php'; ?>
@@ -28,14 +28,14 @@
     <label>DB user<input name="user" value="<?= h($f['user']) ?>" required autocomplete="off"></label>
     <label>DB password<input type="password" name="pass" autocomplete="new-password"></label>
   </div>
-  <p class="muted">XAMPP: ค่าเริ่มต้นคือ user <code>root</code> รหัสผ่านว่าง — ใช้งานจริงแนะนำสร้างผู้ใช้เฉพาะ:
+  <p class="help">XAMPP: ค่าเริ่มต้นคือ user <code>root</code> รหัสผ่านว่าง — ใช้งานจริงแนะนำสร้างผู้ใช้เฉพาะ:
     <code>CREATE USER 'mcpmgr'@'localhost' IDENTIFIED BY '…'; GRANT ALL ON mcp_manager.* TO 'mcpmgr'@'localhost';</code></p>
   <hr>
   <div class="grid">
     <label>ชื่อผู้ดูแลระบบ<input name="admin" value="<?= h($f['admin']) ?>" required></label>
     <label>รหัสผ่านผู้ดูแล (≥ 8 ตัว)<input type="password" name="admin_pass" required minlength="8" autocomplete="new-password"></label>
   </div>
-  <p class="muted">ระบบจะสร้างไฟล์ <code>config.php</code> และ <code>MCP_TOKEN</code> แบบสุ่มให้อัตโนมัติ</p>
+  <p class="help">ระบบจะสร้างไฟล์ <code>config.php</code> และ <code>MCP_TOKEN</code> แบบสุ่มให้อัตโนมัติ</p>
   <button class="btn" type="submit">ติดตั้ง</button>
 </form>
 <?php endif; ?>

@@ -121,7 +121,88 @@ final class Proxmox
                  if (!preg_match('/^[A-Za-z][A-Za-z0-9_-]{1,39}$/', $a['name'])) throw new \InvalidArgumentException('ชื่อ snapshot ไม่ถูกต้อง');
                  return $this->api($this->pick($a))->request('POST', sprintf('/nodes/%s/%s/%d/snapshot', rawurlencode($a['node']), $this->type($a), $a['vmid']), ['snapname' => $a['name']], true)['data'] ?? 'ok';
              }],
+            ['name' => 'pve_snapshots', 'write' => false, 'description' => 'รายการ snapshot ของ VM/LXC หนึ่งตัว',
+             'params' => $host + ['node' => ['string', 'ชื่อ node', true], 'vmid' => ['integer', 'VMID', true], 'type' => ['string', 'qemu หรือ lxc', false]],
+             'fn' => fn($a) => array_values(array_filter((array)$this->get($this->pick($a), sprintf('/nodes/%s/%s/%d/snapshot', rawurlencode($a['node']), $this->type($a), $a['vmid'])),
+                 fn($s) => ($s['name'] ?? '') !== 'current'))],
+            ['name' => 'pve_snapshot_delete', 'write' => true, 'description' => 'ลบ snapshot ของ VM/LXC (ลบแล้วกู้คืนไม่ได้)',
+             'params' => $host + ['node' => ['string', 'ชื่อ node', true], 'vmid' => ['integer', 'VMID', true],
+                          'name' => ['string', 'ชื่อ snapshot', true], 'type' => ['string', 'qemu หรือ lxc', false]],
+             'fn' => function ($a) {
+                 if (!preg_match('/^[A-Za-z][A-Za-z0-9_-]{1,39}$/', $a['name'])) throw new \InvalidArgumentException('ชื่อ snapshot ไม่ถูกต้อง');
+                 return $this->api($this->pick($a))->request('DELETE', sprintf('/nodes/%s/%s/%d/snapshot/%s', rawurlencode($a['node']), $this->type($a), $a['vmid'], rawurlencode($a['name'])))['data'] ?? 'ok';
+             }],
+            ['name' => 'pve_backup_status', 'write' => false,
+             'description' => 'สถานะ backup: งาน backup ที่ตั้งไว้, งาน vzdump ล่าสุด (สำเร็จ/ล้มเหลว), และเครื่องที่ไม่มี backup หรือ backup เก่ากว่า max_age_hours (ไม่ระบุ host = ทุกเครื่อง)',
+             'params' => $hostAll + ['max_age_hours' => ['integer', 'ถือว่า backup เก่าเกินเมื่อเกินกี่ชั่วโมง (ค่าเริ่มต้น 36)', false]],
+             'fn' => fn($a) => $this->backupStatus($a)],
         ], $this->lxcCreateTools(), $this->ctTools());
+    }
+
+    /** รวมสถานะ backup ต่อเครื่อง — token ที่ไม่มีสิทธิ์อ่านบางส่วนจะได้ notes แทน error ทั้งหมด */
+    private function backupStatus(array $a): array
+    {
+        $targets = trim((string)($a['host'] ?? '')) !== '' ? [$this->pick($a)] : array_keys($this->hosts);
+        if (!$targets) $this->pick($a);
+        $maxAge = max(1, (int)($a['max_age_hours'] ?? 36)) * 3600;
+        $now = time();
+        $out = [];
+        foreach ($targets as $h) {
+            $r = ['host' => $h, 'jobs' => [], 'recent_tasks' => [], 'guests' => [], 'notes' => []];
+            try {
+                foreach ((array)$this->get($h, '/cluster/backup') as $j) {
+                    $r['jobs'][] = array_intersect_key((array)$j, array_flip(['id', 'enabled', 'schedule', 'storage', 'mode', 'all', 'vmid', 'exclude', 'node', 'next-run']));
+                }
+                $guests = [];
+                foreach ((array)$this->get($h, '/cluster/resources?type=vm') as $g) {
+                    if (!empty($g['template'])) continue;
+                    $guests[(int)$g['vmid']] = ['vmid' => (int)$g['vmid'], 'name' => $g['name'] ?? '', 'type' => $g['type'] ?? '', 'node' => $g['node'] ?? '', 'status' => $g['status'] ?? '', 'last_backup' => null, 'storage' => null];
+                }
+                $seen = []; $readable = false;
+                foreach ((array)$this->get($h, '/cluster/resources?type=storage') as $s) {
+                    if (!str_contains((string)($s['content'] ?? ''), 'backup') || ($s['status'] ?? '') !== 'available') continue;
+                    $key = !empty($s['shared']) ? $s['storage'] : $s['node'] . '/' . $s['storage'];
+                    if (isset($seen[$key])) continue;
+                    $seen[$key] = true;
+                    try {
+                        $items = (array)$this->get($h, sprintf('/nodes/%s/storage/%s/content?content=backup', rawurlencode($s['node']), rawurlencode($s['storage'])));
+                        if (!$items) $r['notes'][] = "storage {$s['storage']}: ไม่มีรายการ (ว่าง หรือ token ไม่มีสิทธิ์ Datastore.Audit)";
+                        if ($items) $readable = true;
+                        foreach ($items as $it) {
+                            $id = (int)($it['vmid'] ?? 0); $t = (int)($it['ctime'] ?? 0);
+                            if (isset($guests[$id]) && $t > (int)$guests[$id]['last_backup']) { $guests[$id]['last_backup'] = $t; $guests[$id]['storage'] = $s['storage']; }
+                        }
+                    } catch (\Throwable $e) { $r['notes'][] = "storage {$s['storage']}: " . $e->getMessage(); }
+                }
+                foreach ($guests as $g) {
+                    $t = $g['last_backup'];
+                    $g['state'] = $t === null ? ($readable ? 'none' : 'unknown') : ($now - $t > $maxAge ? 'stale' : 'ok');
+                    if ($t !== null) { $g['age_hours'] = round(($now - $t) / 3600, 1); $g['last_backup'] = date('Y-m-d H:i', $t); }
+                    $r['guests'][] = $g;
+                }
+                usort($r['guests'], fn($x, $y) => [$x['state'] === 'ok', $x['vmid']] <=> [$y['state'] === 'ok', $y['vmid']]);
+                foreach ((array)$this->get($h, '/nodes') as $n) {
+                    try {
+                        foreach ((array)$this->get($h, '/nodes/' . rawurlencode($n['node']) . '/tasks?typefilter=vzdump&limit=10') as $t) {
+                            $r['recent_tasks'][] = ['node' => $n['node'], 'start' => date('Y-m-d H:i', (int)($t['starttime'] ?? 0)),
+                                'end' => isset($t['endtime']) ? date('Y-m-d H:i', (int)$t['endtime']) : null, 'vmid' => $t['id'] ?? '', 'status' => $t['status'] ?? 'running', 'user' => $t['user'] ?? ''];
+                        }
+                    } catch (\Throwable $e) { $r['notes'][] = "tasks {$n['node']}: " . $e->getMessage(); }
+                }
+                if (!$readable) $r['notes'][] = 'อ่านรายการ backup ไม่ได้เลย — สถานะของแต่ละเครื่องเป็น unknown (ไม่ได้แปลว่าไม่มี backup)';
+                if (!$r['recent_tasks']) $r['notes'][] = 'ไม่เห็นงาน vzdump — ยังไม่เคยรัน หรือ token ไม่มีสิทธิ์ Sys.Audit บน /nodes/<node>';
+                $r['summary'] = ['guests' => count($r['guests']),
+                    'ok' => count(array_filter($r['guests'], fn($g) => $g['state'] === 'ok')),
+                    'stale' => count(array_filter($r['guests'], fn($g) => $g['state'] === 'stale')),
+                    'none' => count(array_filter($r['guests'], fn($g) => $g['state'] === 'none')),
+                    'unknown' => count(array_filter($r['guests'], fn($g) => $g['state'] === 'unknown')),
+                    'failed_tasks' => count(array_filter($r['recent_tasks'], fn($t) => !in_array($t['status'], ['OK', 'running'], true)))];
+            } catch (\Throwable $e) {
+                $r['error'] = $e->getMessage();
+            }
+            $out[] = $r;
+        }
+        return $out;
     }
 
     private function type(array $a): string { return ($a['type'] ?? 'qemu') === 'lxc' ? 'lxc' : 'qemu'; }

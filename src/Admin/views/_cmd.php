@@ -1,6 +1,6 @@
 <?php /* partial: การ์ดคำสั่ง — ต้องมีตัวแปร $c (จาก Commands) */ ?>
 <div class="cmd" data-cmd-id="<?= h($c['id']) ?>">
-  <div class="cmd-h"><b><?= h($c['title']) ?></b><span class="muted"> — <?= h($c['desc']) ?></span></div>
+  <div class="cmd-h"><b><?= h($c['title']) ?></b><span class="muted help"> — <?= h($c['desc']) ?></span></div>
   <?php if ($c['cmd'] !== null): ?>
     <pre class="code"><?= h($c['cmd']) ?></pre>
     <div class="btns">
@@ -12,6 +12,6 @@
       <?php endif; ?>
     </div>
   <?php endif; ?>
-  <?php if ($c['note'] !== ''): ?><p class="note">ℹ <?= h($c['note']) ?></p><?php endif; ?>
+  <?php if ($c['note'] !== ''): ?><p class="note help">ℹ <?= h($c['note']) ?></p><?php endif; ?>
   <pre class="out" hidden></pre>
 </div>

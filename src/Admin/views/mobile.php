@@ -1,5 +1,5 @@
 <h1>เชื่อม Claude (เว็บ / Android / iOS)</h1>
-<div class="card">
+<div class="card help">
   <p>แอป Claude บนมือถือ<b>ไม่สามารถ</b>รัน MCP แบบ stdio หรือใส่ Bearer token เองได้ ต้องเพิ่มเป็น <b>Custom Connector</b> (Remote MCP)
   โดยตั้งค่าครั้งเดียวที่ claude.ai แล้วจะซิงก์ลงแอปมือถือของบัญชีเดียวกัน ระบบนี้รองรับ OAuth 2.1 (PKCE + Dynamic Client Registration) ให้แล้ว
   — ผู้ใช้ล็อกอินด้วยบัญชีผู้ดูแลของระบบนี้ตอนเชื่อมต่อ</p>
@@ -18,7 +18,7 @@
 <?php endforeach; ?>
 
 <h2>ขั้นตอน</h2>
-<ol>
+<ol class="howto">
   <li>ทำให้ URL ข้างบนเข้าถึงได้จากอินเทอร์เน็ตด้วย HTTPS (ตัวอย่างด้านล่าง) แล้วตั้ง <code>PUBLIC_URL</code> ใน config.php ให้ตรงกับ URL สาธารณะ</li>
   <li>เปิด <b>claude.ai → Settings → Connectors → Add custom connector</b> ใส่ชื่อและ URL ด้านบน แล้วกด Add (ต้องเป็นแผนที่รองรับ Custom Connector)</li>
   <li>กด Connect → หน้าล็อกอินของระบบนี้จะเด้งขึ้น → ใส่บัญชีผู้ดูแล → กด "อนุญาต"</li>

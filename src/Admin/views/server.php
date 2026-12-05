@@ -30,7 +30,7 @@
       <div class="muted small msg"><?= h($s['last_message']) ?></div></td></tr>
   </table></div>
   <button type="button" class="btn" data-test="<?= (int)$s['id'] ?>">ทดสอบการเชื่อมต่อ + ดึงรายชื่อ tools</button>
-  <?php if ($s['transport'] === 'stdio' && !$canRun): ?><p class="muted">การทดสอบ stdio จะรันโปรแกรมบนเซิร์ฟเวอร์ จึงเปิดเฉพาะเมื่อเรียกจาก localhost</p><?php endif; ?>
+  <?php if ($s['transport'] === 'stdio' && !$canRun): ?><p class="help">การทดสอบ stdio จะรันโปรแกรมบนเซิร์ฟเวอร์ จึงเปิดเฉพาะเมื่อเรียกจาก localhost</p><?php endif; ?>
   <div class="tools" hidden></div>
 </div>
 
@@ -45,7 +45,7 @@ $box = function (string $code): string {
     return '<pre class="code">' . h($code) . '</pre><div class="btns"><button type="button" class="btn sm" data-copy>คัดลอก</button></div>';
 };
 ?>
-<p class="muted">คำสั่งด้านล่างมี token ฝังอยู่ — อย่าส่งต่อให้คนอื่น</p>
+<p class="warntext small">คำสั่งด้านล่างมี token ฝังอยู่ — อย่าส่งต่อให้คนอื่น</p>
 
 <div class="cmd">
   <div class="cmd-h"><b>Claude Desktop (Windows)</b></div>

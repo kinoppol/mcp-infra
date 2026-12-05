@@ -3,7 +3,7 @@ $have = [];
 foreach ($req as $r) if (str_starts_with($r['id'], 'tool_')) $have[substr($r['id'], 5)] = $r['status'] === 'ok';
 ?>
 <h1>เทมเพลต MCP Server</h1>
-<p class="muted">เลือกเทมเพลตเพื่อเติมฟอร์มให้อัตโนมัติ แล้วตรวจแก้ค่า (เช่น โฟลเดอร์ของ filesystem) ก่อนบันทึก</p>
+<p class="help">เลือกเทมเพลตเพื่อเติมฟอร์มให้อัตโนมัติ แล้วตรวจแก้ค่า (เช่น โฟลเดอร์ของ filesystem) ก่อนบันทึก</p>
 <div class="cards">
 <?php foreach ($presets as $k => $p):
     $missing = array_values(array_filter($p['needs'], fn($n) => isset($have[$n]) && !$have[$n])); ?>

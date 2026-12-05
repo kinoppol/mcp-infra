@@ -42,6 +42,8 @@
 - **TP-Link Omada (WiFi controller ในเครื่อง / Cloud)** — ยังไม่เริ่ม แผนและขั้นตอนอยู่ที่ [docs/TODO-omada.md](docs/TODO-omada.md)
 - **Ubiquiti UniFi (Network API ในเครื่อง + Site Manager API บน cloud)** — ยังไม่เริ่ม แผนอยู่ที่ [docs/TODO-unifi.md](docs/TODO-unifi.md)
   ทำคู่กับ Omada ได้ และมีแผน tool กลาง `wifi_find_client` ค้นข้าม controller
+- **[ด่วน] งานค้างของเครื่อง Proxmox เก่า/ใหม่** — เครื่องใหม่ยังไม่มี backup, อัปเกรด PVE 8 → 9 ของเครื่องเก่า,
+  เคลียร์เครื่องที่ย้ายแล้ว/ซ้ำ อยู่ที่ [docs/TODO-ve-pve.md](docs/TODO-ve-pve.md)
 - **pfSense** — วิธีเชื่อมต่อ, tools ที่มี, ปัญหาที่รู้แล้ว และ tools ที่ควรเพิ่ม อยู่ที่ [docs/pfsense.md](docs/pfsense.md)
 
 ## ยังไม่ได้ทดสอบ / งานค้าง
@@ -49,14 +51,17 @@
       (ถ้าโมเดลตอบ error เรื่อง tools ให้ปิดช่อง *ใช้ tools ของ infra*)
 - [ ] ยังไม่มี streaming: ข้อความรอจนจบทั้งรอบ (ตั้ง `set_time_limit(600)`; ถ้าอยู่หลัง proxy ให้เพิ่ม timeout ด้วย)
 - [ ] RADIUS / pfSense tools ยังไม่ได้ทดสอบกับระบบจริง
-- [ ] ยังไม่มี tool ดูสถานะ backup / ลบ snapshot
+- [x] tool ดูสถานะ backup (`pve_backup_status`) / ดู-ลบ snapshot (`pve_snapshots`, `pve_snapshot_delete`)
+- [x] หน้า admin ออกแบบใหม่: เมนูข้างแยกหมวด, คำอธิบายซ่อนไว้ (ปุ่ม "? คำอธิบาย" มุมขวาบน จำค่าใน localStorage)
+      ข้อความอธิบายใหม่ให้ใส่ class `help` จะถูกซ่อนอัตโนมัติ
 - [ ] ไฟร์วอลล์ของเครื่อง Proxmox: พอร์ต 22/8006/8007 ควรจำกัด IP (ทำแยกอย่างระวัง อย่าล็อกตัวเองออก)
 
 ## การดูแลระบบที่ทำไปแล้ว (นอกโค้ด)
 - ติดตั้ง Proxmox Backup Server บนเครื่อง Proxmox ตัวใหม่ เป็นที่เก็บ backup ของเครื่องเก่า (datastore `ve-backup`,
   prune 7 วัน/4 สัปดาห์/3 เดือน, verify รายสัปดาห์, token สิทธิ์ `DatastoreBackup` อย่างเดียว) + งาน backup รายวัน 01:00
-- ทิศกลับ (เครื่องใหม่ → เครื่องเก่า) ยังไม่ได้ทำ: ต้องแก้ apt repo ของเครื่องเก่า (enterprise → no-subscription) ก่อนติดตั้ง PBS 3
-- เครื่องเก่ายังเป็น Proxmox VE 8 (หมดซัพพอร์ต 2026-08-31) — ควรวางแผนอัปเกรดเป็น 9 หลัง backup ทำงานครบ
+- ทิศกลับ (เครื่องใหม่ → เครื่องเก่า) ยังไม่ได้ทำ: apt repo ของเครื่องเก่าแก้เป็น no-subscription แล้ว พร้อมติดตั้ง PBS 3
+  (ขั้นตอนอยู่ใน [docs/TODO-ve-pve.md](docs/TODO-ve-pve.md))
+- เครื่องเก่ายังเป็น Proxmox VE 8 ซึ่ง**หมดซัพพอร์ตแล้ว** (2026-08-31) — อัปเกรดเป็น 9 หลัง backup ทำงานครบ
 
 ## ไฟล์ที่ห้าม commit (อยู่ใน .gitignore แล้ว)
 `config.php` (token, รหัสผ่าน DB, Proxmox token), `logs/` (SSH private key, `ai-secret.key`, audit log), `.mcp.json`

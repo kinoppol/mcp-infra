@@ -1,5 +1,5 @@
 <h1>เครื่อง Proxmox</h1>
-<p class="muted">เพิ่มเครื่อง Proxmox ที่แยกกัน (ไม่ได้อยู่ใน cluster เดียวกัน) ได้หลายเครื่อง — ถ้าเครื่องอยู่ใน cluster เดียวกัน เพิ่มแค่เครื่องเดียวก็เห็นทุก node</p>
+<p class="help">เพิ่มเครื่อง Proxmox ที่แยกกัน (ไม่ได้อยู่ใน cluster เดียวกัน) ได้หลายเครื่อง — ถ้าเครื่องอยู่ใน cluster เดียวกัน เพิ่มแค่เครื่องเดียวก็เห็นทุก node</p>
 <?php if (!$writable): ?><div class="flash err">เว็บเซิร์ฟเวอร์เขียน config.php ไม่ได้ — บันทึกจากหน้านี้จะไม่สำเร็จ</div><?php endif; ?>
 
 <?php if ($hosts || $legacy): ?>
@@ -48,6 +48,7 @@
   <div class="btns"><button class="btn" type="submit">บันทึก</button><?php if ($f['orig'] !== ''): ?><a class="btn sec" href="<?= h($app->url('proxmox')) ?>">ยกเลิก</a><?php endif; ?></div>
 </form>
 
+<h2>วิธีตั้งค่า</h2>
 <details>
   <summary class="muted">สร้าง Token ID / Secret บนเครื่อง Proxmox ใหม่</summary>
   <ol class="howto">

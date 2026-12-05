@@ -3,6 +3,7 @@ $en = array_filter($servers, fn($s) => $s['enabled']);
 $online = count(array_filter($servers, fn($s) => $s['last_status'] === 'online'));
 ?>
 <h1>แดชบอร์ด</h1>
+<p class="help">สรุปสถานะ MCP Server ที่ลงทะเบียนไว้และผลตรวจสภาพแวดล้อมของเครื่องนี้ · ปุ่ม <b>ทดสอบ</b> จะเชื่อมต่อจริงและดึงรายชื่อ tools</p>
 <div class="stats">
   <div class="stat"><span><?= count($servers) ?></span>MCP Server ทั้งหมด</div>
   <div class="stat"><span><?= count($en) ?></span>เปิดใช้งาน</div>
@@ -23,7 +24,7 @@ $online = count(array_filter($servers, fn($s) => $s['last_status'] === 'online')
 <?php endif; ?>
 
 <div class="bar">
-  <h2>เซิร์ฟเวอร์</h2>
+  <h2>MCP Server</h2>
   <span>
     <button type="button" class="btn sm sec" data-test-all>ทดสอบทั้งหมด</button>
     <a class="btn sm" href="<?= h($app->url('serverform')) ?>">+ เพิ่ม</a>

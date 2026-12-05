@@ -4,7 +4,7 @@
   · <a href="<?= h($app->url('requirements')) ?>">ตรวจใหม่</a></p>
 <?php if (!$app->canRun()): ?><div class="flash warn">ปุ่ม "รันเลย" จะแสดงเป็นคำแนะนำ เพราะคุณไม่ได้เรียกจาก localhost (ตั้ง <code>ALLOW_RUN</code> เป็น true ใน config.php เพื่อเปิด)</div><?php endif; ?>
 <?php require __DIR__ . '/_req.php'; ?>
-<div class="card">
+<div class="card help">
   <b>หมายเหตุ</b>
   <ul>
     <li>คำสั่งที่รันได้มีเฉพาะที่กำหนดไว้ในระบบ (ไม่รับคำสั่งจากฟอร์ม) และต้องล็อกอินก่อน</li>

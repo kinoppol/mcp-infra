@@ -30,9 +30,9 @@ if (!$cur && $models) $cur = (int)($_SESSION['ai_model'] ?? $models[0]['id']);
     <div id="ailog" class="ailog">
       <?php if (!$chat): ?>
         <div class="aiempty muted">
-          <p><b>ผู้ช่วยดูแลระบบ</b> — สั่งงานด้วยภาษาธรรมดา ผู้ช่วยจะใช้ tool ของ infra (Proxmox, RADIUS, pfSense) ดูข้อมูลจริงให้</p>
-          <p>ตัวอย่าง: <span class="tag">ดู LXC ทุกตัวบน pve และตัวไหนมีแพ็กเกจรออัปเดต</span> <span class="tag">ผู้ใช้ที่ล็อกอิน WiFi ไม่ผ่านวันนี้</span> <span class="tag">สรุปสถานะ gateway ของ pfSense</span></p>
-          <p class="small">คำสั่งที่แก้ไขระบบ (start/stop, snapshot, อัปเดต, เพิ่มผู้ใช้ ฯลฯ) จะขึ้นให้กด <b>อนุมัติ</b> ก่อนทุกครั้ง<?= $readOnly ? ' · ตอนนี้เปิด READ_ONLY อยู่ จึงใช้ได้เฉพาะ tool อ่านอย่างเดียว' : '' ?></p>
+          <p><b>ผู้ช่วยดูแลระบบ</b></p><p class="help">สั่งงานด้วยภาษาธรรมดา ผู้ช่วยจะใช้ tool ของ infra (Proxmox, RADIUS, pfSense) ดูข้อมูลจริงให้</p>
+          <p><span class="tag" data-example>ดู LXC ทุกตัวบน pve และตัวไหนมีแพ็กเกจรออัปเดต</span> <span class="tag" data-example>สรุปสถานะ backup ของทุกเครื่อง Proxmox</span> <span class="tag" data-example>ผู้ใช้ที่ล็อกอิน WiFi ไม่ผ่านวันนี้</span> <span class="tag" data-example>สรุปสถานะ gateway ของ pfSense</span></p>
+          <p class="small help">คำสั่งที่แก้ไขระบบ (start/stop, snapshot, อัปเดต, เพิ่มผู้ใช้ ฯลฯ) จะขึ้นให้กด <b>อนุมัติ</b> ก่อนทุกครั้ง<?= $readOnly ? ' · ตอนนี้เปิด READ_ONLY อยู่ จึงใช้ได้เฉพาะ tool อ่านอย่างเดียว' : '' ?></p>
         </div>
       <?php endif; ?>
     </div>
