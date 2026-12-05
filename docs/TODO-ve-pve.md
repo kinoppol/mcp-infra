@@ -54,7 +54,7 @@
       ลบ backup ไฟล์เก่า / ISO ที่ไม่ใช้ (ดูก่อนลบ และให้ผู้ดูแลยืนยัน)
 
 ## 5. งานอื่นที่เกี่ยวข้อง
-- [ ] ลบไฟล์ `logs/ve-pbs-setup.txt` บนเครื่องที่รัน MCP server (มี secret ของ PBS token `ve@pbs!backup`)
+- [x] ลบไฟล์ `logs/ve-pbs-setup.txt` (ผู้ดูแลลบแล้ว 2026-12-06) บนเครื่องที่รัน MCP server (มี secret ของ PBS token `ve@pbs!backup`)
       ตรวจแล้ว 2026-12-05: storage `pbs-pve` และงาน backup บน `ve` ตั้งเสร็จแล้ว ไฟล์ไม่จำเป็นอีก — ผู้ดูแลลบเอง
 - [ ] ตั้ง SSH ให้ `ve` ในหน้า admin › Proxmox (ตอนนี้ไม่มี → `pve_ct_check` / `pve_ct_run` ใช้กับ LXC บน `ve` ไม่ได้)
       แล้วอัปเดตความปลอดภัย LXC บน `ve` แบบที่ทำกับ `pve` (snapshot ก่อน → `apt_upgrade`)
