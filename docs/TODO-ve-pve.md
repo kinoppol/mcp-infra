@@ -12,7 +12,7 @@
 เครื่องบน `pve`: LXC 100 `rvc.web`, 101 `rvc.rms` (ดิสก์ 540 GB ใช้จริง ~108 GB), 102 `rvc.proxy`, 104 `vec.pds`, VM 103 (ปิดอยู่)
 มีแค่ snapshot บนดิสก์เดียวกัน → ดิสก์ `pve` เสีย = RMS หาย
 
-แผน (ทิศกลับ `pve` → `ve`):
+แผน (ทิศกลับ `pve` → `ve`):  — **คำสั่งพร้อมจุดตรวจทีละขั้นอยู่ที่ [runbook-pve-backup.md](runbook-pve-backup.md)**
 - [ ] ตรวจพื้นที่บน `ve`: `local-lvm` (thin, ~3.8 TB ใช้ ~12%) → สร้าง LV แยก เช่น `pve/pbsstore` ~300–400 GB, ฟอร์แมต ext4, mount `/mnt/pbs`
       (ทำแบบเดียวกับที่ทำบน `pve` — ดูส่วน "การดูแลระบบที่ทำไปแล้ว" ใน HANDOFF.md)
 - [ ] ติดตั้ง **PBS 3** บน `ve` (bookworm) — repo ของ `ve` แก้เป็น no-subscription แล้ว จึงติดตั้งได้
