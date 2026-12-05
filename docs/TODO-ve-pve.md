@@ -12,18 +12,21 @@
 เครื่องบน `pve`: LXC 100 `rvc.web`, 101 `rvc.rms` (ดิสก์ 540 GB ใช้จริง ~108 GB), 102 `rvc.proxy`, 104 `vec.pds`, VM 103 (ปิดอยู่)
 มีแค่ snapshot บนดิสก์เดียวกัน → ดิสก์ `pve` เสีย = RMS หาย
 
+**ทำแล้ว 2026-12-06 00:00–00:05** (ผ่าน SSH ตาม runbook): LV `pve/pbsstore` 400G → `/mnt/pbs`, PBS 3.4.9,
+datastore `pve-backup`, prune/verify, token `pve@pbs!backup`, storage `pbs-ve` บน `pve`, งาน 03:00 · รอบแรกเริ่ม 00:05 (log `/root/vzdump-first-pbs-ve.log` บน `pve`)
+
 แผน (ทิศกลับ `pve` → `ve`):  — **คำสั่งพร้อมจุดตรวจทีละขั้นอยู่ที่ [runbook-pve-backup.md](runbook-pve-backup.md)**
-- [ ] ตรวจพื้นที่บน `ve`: `local-lvm` (thin, ~3.8 TB ใช้ ~12%) → สร้าง LV แยก เช่น `pve/pbsstore` ~300–400 GB, ฟอร์แมต ext4, mount `/mnt/pbs`
+- [x] ตรวจพื้นที่บน `ve`: `local-lvm` (thin, ~3.8 TB ใช้ ~12%) → สร้าง LV แยก เช่น `pve/pbsstore` ~300–400 GB, ฟอร์แมต ext4, mount `/mnt/pbs`
       (ทำแบบเดียวกับที่ทำบน `pve` — ดูส่วน "การดูแลระบบที่ทำไปแล้ว" ใน HANDOFF.md)
-- [ ] ติดตั้ง **PBS 3** บน `ve` (bookworm) — repo ของ `ve` แก้เป็น no-subscription แล้ว จึงติดตั้งได้
+- [x] ติดตั้ง **PBS 3** บน `ve` (bookworm) — repo ของ `ve` แก้เป็น no-subscription แล้ว จึงติดตั้งได้
       (เมื่ออัปเกรด `ve` เป็น PVE 9 ภายหลัง ต้องอัปเกรด PBS 3 → 4 ตามไปด้วย)
-- [ ] สร้าง datastore เช่น `pve-backup`, prune-job (7 วัน / 4 สัปดาห์ / 3 เดือน), verify-job รายสัปดาห์
-- [ ] สร้าง user `pve@pbs` + token `pve@pbs!backup` → ACL `DatastoreBackup` บน `/datastore/pve-backup`
+- [x] สร้าง datastore เช่น `pve-backup`, prune-job (7 วัน / 4 สัปดาห์ / 3 เดือน), verify-job รายสัปดาห์
+- [x] สร้าง user `pve@pbs` + token `pve@pbs!backup` → ACL `DatastoreBackup` บน `/datastore/pve-backup`
       **ต้องให้สิทธิ์ทั้ง user และ token** (สิทธิ์จริง = ส่วนที่ซ้อนกัน — ครั้งก่อนลืมใส่ให้ user แล้วได้ "Cannot find datastore")
-- [ ] บน `pve`: `pvesm add pbs pbs-ve --server <ve> --datastore pve-backup --username pve@pbs!backup --fingerprint …`
-- [ ] งาน backup รายวัน (เวลาไม่ชนกับ 01:00 ของ `ve` เช่น 03:00) ทุกเครื่องบน `pve` โหมด snapshot
+- [x] บน `pve`: `pvesm add pbs pbs-ve --server <ve> --datastore pve-backup --username pve@pbs!backup --fingerprint …`
+- [x] งาน backup รายวัน (เวลาไม่ชนกับ 01:00 ของ `ve` เช่น 03:00) ทุกเครื่องบน `pve` โหมด snapshot
 - [ ] รันครั้งแรกเอง ตรวจว่า `rvc.rms` สำเร็จ แล้วลอง **restore ทดสอบ** 1 เครื่องเป็น VMID ใหม่ (ไม่ทับของจริง)
-- [ ] เก็บ secret ไว้นอก git และลบไฟล์ชั่วคราวหลังใช้
+- [x] เก็บ secret ไว้นอก git และลบไฟล์ชั่วคราวหลังใช้ (secret ส่งตรงจาก ve ไป pve ไม่ได้บันทึกเป็นไฟล์)
 
 ## 2. ตรวจผล backup รอบแรกของ `ve`
 - [ ] ดูว่างานที่เริ่ม 2026-12-05 23:11 จบ OK ครบทุกเครื่อง และรอบ 01:00 วันถัดไปทำงานเอง
@@ -56,8 +59,8 @@
 ## 5. งานอื่นที่เกี่ยวข้อง
 - [x] ลบไฟล์ `logs/ve-pbs-setup.txt` (ผู้ดูแลลบแล้ว 2026-12-06) บนเครื่องที่รัน MCP server (มี secret ของ PBS token `ve@pbs!backup`)
       ตรวจแล้ว 2026-12-05: storage `pbs-pve` และงาน backup บน `ve` ตั้งเสร็จแล้ว ไฟล์ไม่จำเป็นอีก — ผู้ดูแลลบเอง
-- [ ] ตั้ง SSH ให้ `ve` ในหน้า admin › Proxmox (ตอนนี้ไม่มี → `pve_ct_check` / `pve_ct_run` ใช้กับ LXC บน `ve` ไม่ได้)
-      แล้วอัปเดตความปลอดภัย LXC บน `ve` แบบที่ทำกับ `pve` (snapshot ก่อน → `apt_upgrade`)
+- [x] ตั้ง SSH ให้ `ve` ในหน้า admin › Proxmox (2026-12-06)
+- [ ] อัปเดตความปลอดภัย LXC บน `ve` แบบที่ทำกับ `pve` (snapshot ก่อน → `apt_upgrade`)
 - [ ] ดิสก์ RAID (PERC H330) บน `ve` แสดงสุขภาพ UNKNOWN ใน GUI → ตรวจด้วยเครื่องมือของ controller (เช่น `perccli`) หรือ iDRAC
 - [x] เพิ่ม tool `pve_backup_status` (งาน backup, งาน vzdump ล่าสุด, เครื่องที่ไม่มี/เก่าเกิน) + `pve_snapshots` / `pve_snapshot_delete`
       ทดสอบแล้ว: `pve` ไม่มีงาน backup เลย (ยืนยันข้อ 1) · `ve` มีงาน 01:00 ไป `pbs-pve` exclude 100
