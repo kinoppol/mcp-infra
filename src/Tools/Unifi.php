@@ -165,6 +165,47 @@ final class Unifi
                  $c = $this->pick($a);
                  return ['console' => $c, 'result' => self::http($this->hosts[$c])->request('POST', '/sites/' . rawurlencode($a['site_id']) . '/devices/' . rawurlencode($a['device_id']) . '/actions', ['action' => 'RESTART']) ?: 'ok'];
              }],
+            ['name' => 'unifi_client_find', 'write' => false, 'description' => 'หาเครื่องหนึ่งด้วย MAC/IP/ชื่อ ในทุก console/site — บอกชนิด (สาย/WiFi) และอุปกรณ์ที่ต่ออยู่',
+             'params' => ['query' => ['string', 'MAC / IP / ชื่อเครื่อง', true]],
+             'fn' => function ($a) {
+                 $r = $this->eachSite([], '/clients', fn($d) => $d);
+                 $items = NetHosts::filter($r['items'] ?? $r, (string)$a['query']);
+                 // เติมชื่ออุปกรณ์ที่ต่อ (uplinkDeviceId → ชื่อ AP/สวิตช์)
+                 $names = [];
+                 foreach ($items as &$it) {
+                     if (empty($it['uplinkDeviceId'])) continue;
+                     $key = $it['console'] . '|' . $it['site_id'];
+                     if (!isset($names[$key])) {
+                         $names[$key] = [];
+                         try { foreach (self::all($this->hosts[$it['console']], '/sites/' . rawurlencode($it['site_id']) . '/devices') as $d) $names[$key][$d['id']] = $d['name'] ?? $d['model'] ?? ''; } catch (\Throwable) {}
+                     }
+                     $it['uplink_device'] = $names[$key][$it['uplinkDeviceId']] ?? null;
+                 }
+                 unset($it);
+                 return ['found' => count($items), 'clients' => $items] + (isset($r['errors']) ? ['errors' => $r['errors']] : []);
+             }],
+            ['name' => 'unifi_port_power_cycle', 'write' => true, 'description' => 'power-cycle พอร์ต PoE ของสวิตช์ UniFi (แก้ AP/กล้องค้าง — อุปกรณ์ที่พอร์ตนั้นจะดับแล้วติดใหม่)',
+             'params' => $one + ['site_id' => ['string', 'site_id', true], 'device_id' => ['string', 'id ของสวิตช์', true], 'port' => ['integer', 'หมายเลขพอร์ต', true]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a);
+                 return ['console' => $c, 'result' => self::http($this->hosts[$c])->request('POST', '/sites/' . rawurlencode($a['site_id']) . '/devices/' . rawurlencode($a['device_id']) . '/interfaces/ports/' . (int)$a['port'] . '/actions', ['action' => 'POWER_CYCLE']) ?: 'ok'];
+             }],
+            ['name' => 'unifi_guest_authorize', 'write' => true, 'description' => 'อนุมัติ guest ใน hotspot ให้เข้าเน็ตได้ (กำหนดเวลาเป็นนาทีได้)',
+             'params' => $one + ['site_id' => ['string', 'site_id', true], 'client_id' => ['string', 'id ของ client (จาก unifi_clients)', true], 'minutes' => ['integer', 'อนุญาตกี่นาที (ไม่ระบุ = ตามค่า hotspot)', false]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a);
+                 $b = ['action' => 'AUTHORIZE_GUEST_ACCESS'];
+                 if (!empty($a['minutes'])) $b['timeLimitMinutes'] = max(1, (int)$a['minutes']);
+                 return ['console' => $c, 'result' => self::http($this->hosts[$c])->request('POST', '/sites/' . rawurlencode($a['site_id']) . '/clients/' . rawurlencode($a['client_id']) . '/actions', $b) ?: 'ok'];
+             }],
+            ['name' => 'unifi_guest_unauthorize', 'write' => true, 'description' => 'ยกเลิกสิทธิ์ guest ใน hotspot',
+             'params' => $one + ['site_id' => ['string', 'site_id', true], 'client_id' => ['string', 'id ของ client', true]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a);
+                 return ['console' => $c, 'result' => self::http($this->hosts[$c])->request('POST', '/sites/' . rawurlencode($a['site_id']) . '/clients/' . rawurlencode($a['client_id']) . '/actions', ['action' => 'UNAUTHORIZE_GUEST_ACCESS']) ?: 'ok'];
+             }],
+            ['name' => 'unifi_cloud_sites', 'write' => false, 'description' => 'site ทั้งหมดในบัญชี UI (Site Manager) พร้อมสถิติจำนวนอุปกรณ์/client',
+             'fn' => fn() => self::cloudAll($this->cloudKey(), '/sites')],
             ['name' => 'unifi_cloud_overview', 'write' => false, 'description' => 'ภาพรวมจาก UniFi Site Manager (cloud): ทุก console, site และอุปกรณ์ในบัญชี UI รวมตัวที่ออฟไลน์',
              'fn' => function () {
                  $k = $this->cloudKey();

@@ -198,7 +198,57 @@ final class Omada
                  $this->req($c, 'POST', '/sites/' . rawurlencode($this->siteId($c, $a)) . '/devices/' . self::mac((string)$a['mac']) . '/reboot');
                  return ['controller' => $c, 'rebooting' => self::mac((string)$a['mac'])];
              }],
+            ['name' => 'omada_client_find', 'write' => false, 'description' => 'หาเครื่องหนึ่งด้วย MAC/IP/ชื่อ ในทุก controller/site — บอก site, SSID, AP/สวิตช์ที่ต่อ และสัญญาณ',
+             'params' => ['query' => ['string', 'MAC / IP / ชื่อเครื่อง', true]],
+             'fn' => function ($a) use ($cliKeys) {
+                 $r = $this->eachSite([], '/clients', fn($d) => self::pickKeys($d, $cliKeys));
+                 $items = NetHosts::filter($r['items'] ?? $r, (string)$a['query']);
+                 return ['found' => count($items), 'clients' => $items] + (isset($r['errors']) ? ['errors' => $r['errors']] : []);
+             }],
+            ['name' => 'omada_wlans', 'write' => false, 'description' => 'WLAN group และ SSID ของ site (ไม่แสดงรหัสผ่าน WiFi)',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a); $sid = rawurlencode($this->siteId($c, $a)); $out = [];
+                 foreach ($this->list($c, "/sites/$sid/wireless-network/wlans") as $w) {
+                     $ssids = $this->list($c, "/sites/$sid/wireless-network/wlans/" . rawurlencode((string)($w['wlanId'] ?? $w['id'] ?? '')) . '/ssids');
+                     $out[] = ['wlan' => $w['name'] ?? '', 'ssids' => array_map(fn($x) => self::noSecrets((array)$x), $ssids)];
+                 }
+                 return $out;
+             }],
+            ['name' => 'omada_alerts', 'write' => false, 'description' => 'แจ้งเตือนล่าสุดของ site (AP หลุด, rogue AP, ฯลฯ)',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a);
+                 return array_slice($this->list($c, '/sites/' . rawurlencode($this->siteId($c, $a)) . '/logs/alerts'), 0, 200);
+             }],
+            ['name' => 'omada_client_block', 'write' => true, 'description' => 'บล็อกเครื่องด้วย MAC ใน site (ต่อ WiFi ไม่ได้จนกว่าจะปลดบล็อก)',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'mac' => ['string', 'MAC ของเครื่อง', true]],
+             'fn' => fn($a) => $this->clientAction($a, 'block')],
+            ['name' => 'omada_client_unblock', 'write' => true, 'description' => 'ปลดบล็อกเครื่องด้วย MAC',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'mac' => ['string', 'MAC ของเครื่อง', true]],
+             'fn' => fn($a) => $this->clientAction($a, 'unblock')],
+            ['name' => 'omada_client_reconnect', 'write' => true, 'description' => 'เตะเครื่องให้ต่อ WiFi ใหม่ (หลุดไม่กี่วินาที)',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'mac' => ['string', 'MAC ของเครื่อง', true]],
+             'fn' => fn($a) => $this->clientAction($a, 'reconnect')],
         ];
+    }
+
+    private function clientAction(array $a, string $act): array
+    {
+        $c = $this->pick($a);
+        $mac = self::mac((string)$a['mac']);
+        $this->req($c, 'POST', '/sites/' . rawurlencode($this->siteId($c, $a)) . '/clients/' . $mac . '/' . $act);
+        return ['controller' => $c, 'mac' => $mac, 'action' => $act];
+    }
+
+    /** ตัดรหัสผ่าน/คีย์ออกจากผลลัพธ์ */
+    private static function noSecrets(array $r): array
+    {
+        foreach ($r as $k => $v) {
+            if (preg_match('/psk|pass|secret|key/i', (string)$k)) { $r[$k] = '******'; continue; }
+            if (is_array($v)) $r[$k] = self::noSecrets($v);
+        }
+        return $r;
     }
 }
 

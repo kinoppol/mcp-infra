@@ -1,6 +1,9 @@
 # TODO — จัดการ WiFi Controller: TP-Link Omada (ในเครื่อง / Cloud)
 
-สถานะ: **ยังไม่เริ่ม** · ทำได้ — Omada มี Open API อย่างเป็นทางการ (Northbound API)
+สถานะ: **มีโค้ดแล้ว (2026-12-06) — ยังไม่ได้ทดสอบกับ controller จริง** · tool: omada_* 11 ตัว, หน้า admin › อุปกรณ์เครือข่าย
+· ทดสอบกับ fake server แล้ว (token หมดอายุ → ขอใหม่, ซ่อน psk, หลาย controller) · ขั้นถัดไป: ยืนยัน path กับ Online API Document ของ controller จริง
+
+สถานะเดิม: **ยังไม่เริ่ม** · ทำได้ — Omada มี Open API อย่างเป็นทางการ (Northbound API)
 ทำคู่กับ [TODO-unifi.md](TODO-unifi.md) ได้ (โครงสร้างเหมือนกัน, มีแผน tool กลาง `wifi_find_client`)
 
 ## เป้าหมาย

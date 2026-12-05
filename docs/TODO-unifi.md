@@ -1,6 +1,9 @@
 # TODO — จัดการ WiFi Controller: Ubiquiti UniFi (ในเครื่อง / Cloud)
 
-สถานะ: **ยังไม่เริ่ม** · ทำได้ — UniFi มี API อย่างเป็นทางการ 2 ชุด
+สถานะ: **มีโค้ดแล้ว (2026-12-06) — ยังไม่ได้ทดสอบกับ console จริง** · tool: unifi_* 12 ตัว + wifi_find_client, หน้า admin › อุปกรณ์เครือข่าย
+· ขั้นถัดไป: ลองกับ console จริงด้วย tool อ่านอย่างเดียว, ทดสอบว่า Site Manager proxy ใช้เรียก Network API ได้หรือไม่
+
+สถานะเดิม: **ยังไม่เริ่ม** · ทำได้ — UniFi มี API อย่างเป็นทางการ 2 ชุด
 ทำคู่กับ [TODO-omada.md](TODO-omada.md) ได้ (โครงสร้างเหมือนกัน)
 
 ## API ที่ใช้ได้

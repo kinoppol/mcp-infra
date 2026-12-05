@@ -12,7 +12,7 @@ final class Diagnose
     {
         return [[
             'name' => 'diagnose_user', 'write' => false,
-            'description' => 'ตรวจปัญหาผู้ใช้ต่อเน็ตไม่ได้: บัญชี RADIUS, ล็อกอินล้มเหลว, session ปัจจุบัน และ DHCP lease บน pfSense',
+            'description' => 'ตรวจปัญหาผู้ใช้ต่อเน็ตไม่ได้: บัญชี RADIUS, ล็อกอินล้มเหลว, session ปัจจุบัน, DHCP lease บน pfSense และ AP ที่ต่อ (Omada/UniFi ถ้าตั้งค่าไว้)',
             'params' => ['username' => ['string', 'ชื่อผู้ใช้', true]],
             'fn' => function ($a) {
                 $out = [];
@@ -30,8 +30,30 @@ final class Diagnose
                     $fn = array_column($pf->tools(), 'fn', 'name')['pf_dhcp_leases'];
                     $out['dhcp_leases'] = $sessions ? $fn(['search' => $sessions[0]['mac'] ?: $sessions[0]['framedipaddress']]) : 'ไม่มี session จึงไม่ได้ค้น';
                 } catch (\Throwable $e) { $out['dhcp_leases'] = 'ตรวจ pfSense ไม่ได้: ' . $e->getMessage(); }
+                if ($sessions && $this->hasWifi()) $out['wifi'] = $this->wifiFind((string)($sessions[0]['mac'] ?: $sessions[0]['framedipaddress']));
                 return $out;
             },
+        ], [
+            'name' => 'wifi_find_client', 'write' => false,
+            'description' => 'หาเครื่องด้วย MAC/IP/ชื่อ ในทุก WiFi controller (TP-Link Omada + UniFi) — บอกว่าต่ออยู่ที่ไหน สัญญาณเป็นอย่างไร',
+            'params' => ['query' => ['string', 'MAC / IP / ชื่อเครื่อง', true]],
+            'fn' => fn($a) => $this->wifiFind((string)$a['query']),
         ]];
+    }
+
+    private function hasWifi(): bool
+    {
+        return Omada::hosts($this->c) || Unifi::hosts($this->c);
+    }
+
+    private function wifiFind(string $q): array
+    {
+        $out = [];
+        foreach (['omada' => [Omada::class, 'omada_client_find'], 'unifi' => [Unifi::class, 'unifi_client_find']] as $k => [$cls, $tool]) {
+            if (!$cls::hosts($this->c)) continue;
+            try { $out[$k] = array_column((new $cls($this->c))->tools(), 'fn', 'name')[$tool](['query' => $q]); }
+            catch (\Throwable $e) { $out[$k] = 'ค้นไม่ได้: ' . $e->getMessage(); }
+        }
+        return $out ?: ['note' => 'ยังไม่ได้ตั้งค่า Omada หรือ UniFi'];
     }
 }

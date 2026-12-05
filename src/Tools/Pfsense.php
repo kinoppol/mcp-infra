@@ -70,7 +70,7 @@ final class Pfsense
         $names = NetHosts::names($this->hosts);
         $one = ['host' => ['string', "ชื่อเครื่อง pfSense: $names (มีเครื่องเดียวไม่ต้องระบุ)", false]];
         $all = ['host' => ['string', "ชื่อเครื่อง pfSense: $names (ไม่ระบุ = ทุกเครื่อง)", false]];
-        return [
+        return array_merge([
             ['name' => 'pf_hosts', 'write' => false, 'description' => 'รายชื่อเครื่อง pfSense ที่ตั้งค่าไว้ (ใช้เป็นค่า host ของ tool pf_* อื่น)',
              'fn' => fn() => array_map(fn($n, $h) => ['host' => $n, 'url' => $h['url']], array_keys($this->hosts), $this->hosts)],
             ['name' => 'pf_system_status', 'write' => false, 'description' => 'สถานะระบบ pfSense (CPU, RAM, uptime, เวอร์ชัน) — ไม่ระบุ host = ทุกเครื่อง',
@@ -98,6 +98,116 @@ final class Pfsense
                      'source' => $a['source'], 'destination' => 'any', 'descr' => $a['descr'] ?? 'Blocked by MCP',
                  ]);
                  $this->api($h)->request('POST', '/firewall/apply');
+                 return ['host' => $h, 'result' => $r['data'] ?? $r];
+             }],
+        ], $this->moreTools($one, $all));
+    }
+
+    /** หา alias ตามชื่อ */
+    private function alias(string $h, string $name): array
+    {
+        foreach ((array)$this->get($h, '/firewall/aliases') as $al) if (strcasecmp((string)($al['name'] ?? ''), $name) === 0) return (array)$al;
+        throw new \InvalidArgumentException("ไม่พบ alias \"$name\"");
+    }
+
+    private static function ipOrNet(string $v): string
+    {
+        $v = trim($v);
+        [$ip, $bits] = array_pad(explode('/', $v, 2), 2, null);
+        if (!filter_var($ip, FILTER_VALIDATE_IP) || ($bits !== null && (!ctype_digit($bits) || (int)$bits > 128))) throw new \InvalidArgumentException("ไม่ใช่ IP/subnet: $v");
+        return $v;
+    }
+
+    /** tool เพิ่มเติม (pfrest v2 — ยังไม่ได้ทดสอบกับเครื่องจริง: path อาจต่างตามเวอร์ชันแพ็กเกจ) */
+    private function moreTools(array $one, array $all): array
+    {
+        $search = ['search' => ['string', 'คำค้น (ไม่ใส่ = ทั้งหมด)', false]];
+        $list = fn(string $path) => fn($a) => $this->each($a, $path, fn($rows) => NetHosts::filter($rows, (string)($a['search'] ?? '')));
+        return [
+            ['name' => 'pf_system_version', 'write' => false, 'description' => 'เวอร์ชัน pfSense / แพ็กเกจ REST API และมีอัปเดตหรือไม่',
+             'params' => $all, 'fn' => fn($a) => $this->each($a, '/system/version')],
+            ['name' => 'pf_services', 'write' => false, 'description' => 'service บน pfSense และสถานะ (unbound, dhcpd, openvpn ฯลฯ)',
+             'params' => $all + $search, 'fn' => $list('/status/services')],
+            ['name' => 'pf_states', 'write' => false, 'description' => 'การเชื่อมต่อที่เปิดอยู่ (state table) — ค้นด้วย IP เพื่อดูว่าเครื่องนี้คุยกับใคร',
+             'params' => $one + ['search' => ['string', 'IP หรือพอร์ต (แนะนำให้ใส่ ไม่งั้นข้อมูลเยอะมาก)', false], 'limit' => ['integer', 'จำนวนสูงสุด (ค่าเริ่มต้น 200)', false]],
+             'fn' => function ($a) {
+                 $h = $this->pick($a);
+                 $rows = NetHosts::filter((array)$this->get($h, '/firewall/states?limit=' . min(10000, max(1, (int)($a['limit'] ?? 200)) * 10)), (string)($a['search'] ?? ''));
+                 return array_slice($rows, 0, min(1000, max(1, (int)($a['limit'] ?? 200))));
+             }],
+            ['name' => 'pf_aliases', 'write' => false, 'description' => 'firewall alias (กลุ่ม IP/พอร์ต/URL)',
+             'params' => $all + $search, 'fn' => $list('/firewall/aliases')],
+            ['name' => 'pf_nat_port_forwards', 'write' => false, 'description' => 'NAT port forward ที่เปิดอยู่ (ตรวจบริการที่เปิดสู่อินเทอร์เน็ต)',
+             'params' => $all + $search, 'fn' => $list('/firewall/nat/port_forwards')],
+            ['name' => 'pf_dhcp_static_mappings', 'write' => false, 'description' => 'IP ที่ fix ตาม MAC ใน DHCP server',
+             'params' => $all + $search, 'fn' => $list('/services/dhcp_server/static_mappings')],
+            ['name' => 'pf_arp_table', 'write' => false, 'description' => 'ARP table (IP ↔ MAC ↔ interface)',
+             'params' => $all + $search, 'fn' => $list('/diagnostics/arp_table')],
+            ['name' => 'pf_routes', 'write' => false, 'description' => 'static route ที่ตั้งไว้',
+             'params' => $all, 'fn' => fn($a) => $this->each($a, '/routing/static_routes')],
+            ['name' => 'pf_vpn_status', 'write' => false, 'description' => 'สถานะ VPN: OpenVPN (server/client), IPsec SA, WireGuard peer — ใครต่ออยู่',
+             'params' => $one, 'fn' => function ($a) {
+                 $h = $this->pick($a); $out = ['host' => $h];
+                 foreach (['openvpn_servers' => '/status/openvpn/servers', 'openvpn_clients' => '/status/openvpn/clients', 'ipsec_sas' => '/status/ipsec/sas', 'wireguard_peers' => '/vpn/wireguard/peers'] as $k => $p) {
+                     try { $out[$k] = $this->get($h, $p); } catch (\Throwable $e) { $out[$k] = 'ไม่มี/อ่านไม่ได้: ' . mb_substr($e->getMessage(), 0, 120); }
+                 }
+                 return $out;
+             }],
+            ['name' => 'pf_system_logs', 'write' => false, 'description' => 'system log ล่าสุด (ค้นข้อความได้)',
+             'params' => $one + ['limit' => ['integer', 'จำนวนบรรทัด (ค่าเริ่มต้น 100)', false]] + $search,
+             'fn' => fn($a) => NetHosts::filter((array)$this->get($this->pick($a), '/status/logs/system?limit=' . min(1000, max(1, (int)($a['limit'] ?? 100)))), (string)($a['search'] ?? ''))],
+
+            ['name' => 'pf_alias_add_ip', 'write' => true, 'description' => 'เพิ่ม IP/subnet เข้า alias (เช่น alias ที่ใช้ block) แล้ว apply — ปลอดภัยกว่าสร้าง rule ใหม่ทุกครั้ง',
+             'params' => $one + ['alias' => ['string', 'ชื่อ alias', true], 'address' => ['string', 'IP หรือ subnet', true], 'descr' => ['string', 'คำอธิบายของรายการ', false]],
+             'fn' => function ($a) {
+                 $h = $this->pick($a); $al = $this->alias($h, (string)$a['alias']); $ip = self::ipOrNet((string)$a['address']);
+                 $addr = (array)($al['address'] ?? []); $det = (array)($al['detail'] ?? []);
+                 if (in_array($ip, $addr, true)) return ['host' => $h, 'alias' => $al['name'], 'result' => 'มีอยู่แล้ว'];
+                 $addr[] = $ip; $det[] = (string)($a['descr'] ?? 'Added by MCP');
+                 $this->api($h)->request('PATCH', '/firewall/alias', ['id' => $al['id'], 'address' => $addr, 'detail' => $det]);
+                 $this->api($h)->request('POST', '/firewall/apply');
+                 return ['host' => $h, 'alias' => $al['name'], 'count' => count($addr)];
+             }],
+            ['name' => 'pf_alias_remove_ip', 'write' => true, 'description' => 'ลบ IP/subnet ออกจาก alias แล้ว apply',
+             'params' => $one + ['alias' => ['string', 'ชื่อ alias', true], 'address' => ['string', 'IP หรือ subnet', true]],
+             'fn' => function ($a) {
+                 $h = $this->pick($a); $al = $this->alias($h, (string)$a['alias']); $ip = self::ipOrNet((string)$a['address']);
+                 $addr = array_values((array)($al['address'] ?? [])); $det = array_values((array)($al['detail'] ?? []));
+                 $i = array_search($ip, $addr, true);
+                 if ($i === false) return ['host' => $h, 'alias' => $al['name'], 'result' => 'ไม่มีรายการนี้'];
+                 array_splice($addr, $i, 1); if (isset($det[$i])) array_splice($det, $i, 1);
+                 $this->api($h)->request('PATCH', '/firewall/alias', ['id' => $al['id'], 'address' => $addr, 'detail' => $det]);
+                 $this->api($h)->request('POST', '/firewall/apply');
+                 return ['host' => $h, 'alias' => $al['name'], 'count' => count($addr)];
+             }],
+            ['name' => 'pf_remove_rule', 'write' => true, 'description' => 'ลบ firewall rule ที่ระบบนี้สร้าง (เฉพาะ rule ที่คำอธิบายขึ้นต้นด้วย "Blocked by MCP") แล้ว apply',
+             'params' => $one + ['id' => ['integer', 'id ของ rule (จาก pf_firewall_rules)', true]],
+             'fn' => function ($a) {
+                 $h = $this->pick($a);
+                 $rule = null;
+                 foreach ((array)$this->get($h, '/firewall/rules') as $r) if ((int)($r['id'] ?? -1) === (int)$a['id']) $rule = $r;
+                 if (!$rule) throw new \InvalidArgumentException('ไม่พบ rule id ' . (int)$a['id']);
+                 if (!str_starts_with((string)($rule['descr'] ?? ''), 'Blocked by MCP')) throw new \InvalidArgumentException('ลบได้เฉพาะ rule ที่ระบบนี้สร้าง (descr ขึ้นต้นด้วย "Blocked by MCP")');
+                 $this->api($h)->request('DELETE', '/firewall/rule?id=' . (int)$a['id']);
+                 $this->api($h)->request('POST', '/firewall/apply');
+                 return ['host' => $h, 'deleted' => $rule['descr']];
+             }],
+            ['name' => 'pf_service_restart', 'write' => true, 'description' => 'สั่ง start/stop/restart service บน pfSense (เช่น unbound, dhcpd) — บริการนั้นจะสะดุดสักครู่',
+             'params' => $one + ['service' => ['string', 'ชื่อ service (จาก pf_services)', true], 'action' => ['string', 'restart | start | stop (ค่าเริ่มต้น restart)', false]],
+             'fn' => function ($a) {
+                 $act = in_array($a['action'] ?? 'restart', ['restart', 'start', 'stop'], true) ? ($a['action'] ?? 'restart') : 'restart';
+                 if (!preg_match('/^[A-Za-z0-9_.-]{1,64}$/', (string)$a['service'])) throw new \InvalidArgumentException('ชื่อ service ไม่ถูกต้อง');
+                 $h = $this->pick($a);
+                 return ['host' => $h, 'result' => $this->api($h)->request('POST', '/status/service', ['name' => $a['service'], 'action' => $act])['data'] ?? 'ok'];
+             }],
+            ['name' => 'pf_dhcp_add_static_mapping', 'write' => true, 'description' => 'fix IP ให้เครื่องตาม MAC ใน DHCP server ของ interface',
+             'params' => $one + ['interface' => ['string', 'เช่น lan, opt1', true], 'mac' => ['string', 'MAC', true], 'ipaddr' => ['string', 'IP ที่จะ fix', true], 'descr' => ['string', 'คำอธิบาย', false]],
+             'fn' => function ($a) {
+                 $mac = strtolower((string)$a['mac']);
+                 if (!preg_match('/^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$/', $mac)) throw new \InvalidArgumentException('MAC ไม่ถูกต้อง');
+                 if (!filter_var($a['ipaddr'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)) throw new \InvalidArgumentException('IP ไม่ถูกต้อง');
+                 $h = $this->pick($a);
+                 $r = $this->api($h)->request('POST', '/services/dhcp_server/static_mapping', ['parent_id' => $a['interface'], 'mac' => str_replace('-', ':', $mac), 'ipaddr' => $a['ipaddr'], 'descr' => (string)($a['descr'] ?? 'Added by MCP')]);
                  return ['host' => $h, 'result' => $r['data'] ?? $r];
              }],
         ];

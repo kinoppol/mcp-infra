@@ -188,3 +188,4 @@ body.bare .narrow h1 b{color:var(--sig)}
 .twofa .qr{border:1px solid var(--rule);background:#fff;padding:6px;line-height:0}
 .twofa .qr svg{width:200px;height:200px}
 @media (max-width:640px){.twofa{grid-template-columns:1fr}}
+.toollist td.mono{white-space:nowrap;word-break:normal}

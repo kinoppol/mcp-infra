@@ -1,6 +1,8 @@
 # pfSense — การเชื่อมต่อ, สถานะ และสิ่งที่ต้องทำ
 
-สถานะ: **มี tool แล้ว 7 ตัว แต่ยังไม่ได้ทดสอบกับ pfSense จริง** (ค่าใน config ยังเป็นค่าตัวอย่าง)
+สถานะ: **มี tool 23 ตัว รองรับหลายเครื่อง (`PFSENSE_HOSTS`, พารามิเตอร์ `host`) — ยังไม่ได้ทดสอบกับ pfSense จริง** (ทดสอบกับ fake server แล้ว)
+เพิ่มเครื่องที่หน้า admin › อุปกรณ์เครือข่าย · tool ที่เพิ่ม: pf_hosts, pf_system_version, pf_services, pf_states, pf_aliases, pf_nat_port_forwards,
+pf_dhcp_static_mappings, pf_arp_table, pf_routes, pf_vpn_status, pf_system_logs, pf_alias_add_ip, pf_alias_remove_ip, pf_remove_rule, pf_service_restart, pf_dhcp_add_static_mapping
 
 ## การเชื่อมต่อ
 - ใช้ **pfSense REST API v2** จากแพ็กเกจ pfrest — <https://github.com/pfrest/pfSense-pkg-RESTAPI>
