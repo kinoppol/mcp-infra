@@ -145,3 +145,9 @@ document.addEventListener('click', e => {
   const ta = document.querySelector('#aiform textarea');
   if (ta && !ta.disabled) { ta.value = ex.textContent; ta.focus(); }
 });
+
+// ปุ่ม submit ที่ต้องยืนยันก่อน (เช่น ปิด 2FA)
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-confirm-click]');
+  if (b && !confirm(b.dataset.confirmClick)) e.preventDefault();
+});

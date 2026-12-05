@@ -134,7 +134,11 @@ final class OAuth
             if (isset($_POST['deny'])) $this->back($redirect, ['error' => 'access_denied'], $state);
             $store = new Store($this->db());
             $u = $store->user((string)($_POST['username'] ?? ''));
-            if ($u && password_verify((string)($_POST['password'] ?? ''), $u['password_hash'])) {
+            $pwOk = $u && password_verify((string)($_POST['password'] ?? ''), $u['password_hash']);
+            // บัญชีที่เปิด 2FA ต้องใส่รหัสจากแอป Authenticator (หรือรหัสสำรอง) ด้วย
+            $mfaOk = $pwOk && (empty($u['totp_secret'])
+                || \Mcp\Admin\App::verify2fa($store, new \Mcp\Admin\AiStore($this->db(), $this->cfg->root), $u, (string)($_POST['otp'] ?? '')));
+            if ($pwOk && $mfaOk) {
                 $code = bin2hex(random_bytes(32));
                 $this->db()->prepare('DELETE FROM mgr_oauth_codes WHERE expires_at < NOW()')->execute();
                 $this->db()->prepare('INSERT INTO mgr_oauth_codes (code_hash, client_id, user_id, redirect_uri, code_challenge, expires_at) VALUES (?,?,?,?,?, NOW() + INTERVAL ' . self::CODE_TTL . ' SECOND)')
@@ -143,7 +147,7 @@ final class OAuth
                 $this->back($redirect, ['code' => $code], $state);
             }
             usleep(700000);
-            $err = 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง';
+            $err = $pwOk ? 'รหัส 2FA ไม่ถูกต้อง' : 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง';
         }
 
         $hidden = '';
@@ -156,6 +160,7 @@ final class OAuth
             . '<form method="post">' . $hidden
             . '<label>ชื่อผู้ใช้<input name="username" autocomplete="username" required autofocus></label>'
             . '<label>รหัสผ่าน<input type="password" name="password" autocomplete="current-password" required></label>'
+            . '<label>รหัส 2FA <small>(ถ้าเปิดไว้ — 6 หลักจากแอป หรือรหัสสำรอง)</small><input name="otp" autocomplete="one-time-code" inputmode="numeric" maxlength="12"></label>'
             . '<div class="row"><button type="submit">อนุญาต</button><button type="submit" name="deny" value="1" class="sec" formnovalidate>ปฏิเสธ</button></div></form>';
         $this->page('อนุญาตการเข้าถึง', $body);
     }

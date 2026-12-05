@@ -61,6 +61,29 @@ final class Store
         $this->db->prepare('UPDATE mgr_users SET password_hash = ? WHERE id = ?')->execute([password_hash($password, PASSWORD_DEFAULT), $id]);
     }
 
+    /** เพิ่มคอลัมน์ 2FA ถ้ายังไม่มี (ฐานข้อมูลเดิมก่อนมีฟีเจอร์นี้) */
+    public function ensure2fa(string $root): void
+    {
+        if (!$this->db->query("SHOW COLUMNS FROM mgr_users LIKE 'totp_secret'")->fetchColumn()) self::migrate($this->db, $root . '/sql/manager.sql');
+    }
+
+    /** $secretEnc = null คือปิด 2FA · $recovery = รายการ hash ของรหัสสำรอง */
+    public function set2fa(int $id, ?string $secretEnc, array $recovery = []): void
+    {
+        $this->db->prepare('UPDATE mgr_users SET totp_secret = ?, totp_last_step = NULL, totp_recovery = ? WHERE id = ?')
+            ->execute([$secretEnc, $secretEnc === null ? null : json_encode(array_values($recovery)), $id]);
+    }
+
+    public function set2faStep(int $id, int $step): void
+    {
+        $this->db->prepare('UPDATE mgr_users SET totp_last_step = ? WHERE id = ?')->execute([$step, $id]);
+    }
+
+    public function set2faRecovery(int $id, array $recovery): void
+    {
+        $this->db->prepare('UPDATE mgr_users SET totp_recovery = ? WHERE id = ?')->execute([json_encode(array_values($recovery)), $id]);
+    }
+
     public function touchLogin(int $id): void
     {
         $this->db->prepare('UPDATE mgr_users SET last_login_at = NOW() WHERE id = ?')->execute([$id]);

@@ -52,6 +52,9 @@
 - [ ] ยังไม่มี streaming: ข้อความรอจนจบทั้งรอบ (ตั้ง `set_time_limit(600)`; ถ้าอยู่หลัง proxy ให้เพิ่ม timeout ด้วย)
 - [ ] RADIUS / pfSense tools ยังไม่ได้ทดสอบกับระบบจริง
 - [x] tool ดูสถานะ backup (`pve_backup_status`) / ดู-ลบ snapshot (`pve_snapshots`, `pve_snapshot_delete`)
+- [x] 2FA (TOTP — Google/Microsoft Authenticator ฯลฯ) เปิด/ปิดได้ที่หน้า บัญชีผู้ใช้ ถามทั้งตอนล็อกอิน admin และ OAuth ของ Claude
+      มีรหัสสำรอง 8 ชุด (hash) · secret เข้ารหัสด้วย `logs/ai-secret.key` (ไฟล์นี้หาย = ต้องปิด 2FA ทาง DB:
+      `UPDATE mgr_users SET totp_secret=NULL WHERE username='…'`) · QR สร้างในเครื่องด้วย `src/Admin/Qr.php`
 - [x] หน้า admin ออกแบบใหม่: เมนูข้างแยกหมวด, คำอธิบายซ่อนไว้ (ปุ่ม "? คำอธิบาย" มุมขวาบน จำค่าใน localStorage)
       ข้อความอธิบายใหม่ให้ใส่ class `help` จะถูกซ่อนอัตโนมัติ
 - [ ] ไฟร์วอลล์ของเครื่อง Proxmox: พอร์ต 22/8006/8007 ควรจำกัด IP (ทำแยกอย่างระวัง อย่าล็อกตัวเองออก)

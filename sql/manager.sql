@@ -6,9 +6,16 @@ CREATE TABLE IF NOT EXISTS mgr_users (
   password_hash VARCHAR(255) NOT NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   last_login_at DATETIME NULL,
+  totp_secret VARCHAR(255) NULL,
+  totp_last_step BIGINT NULL,
+  totp_recovery TEXT NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_username (username)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- 2FA (TOTP) — เพิ่มให้ฐานข้อมูลที่ติดตั้งก่อนมีฟีเจอร์นี้ (MariaDB รองรับ IF NOT EXISTS)
+ALTER TABLE mgr_users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(255) NULL;
+ALTER TABLE mgr_users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT NULL;
+ALTER TABLE mgr_users ADD COLUMN IF NOT EXISTS totp_recovery TEXT NULL;
 
 CREATE TABLE IF NOT EXISTS mgr_servers (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,

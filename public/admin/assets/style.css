@@ -182,3 +182,9 @@ main:has(.aiwrap){max-width:1400px}
 /* ---------- เข้าสู่ระบบ ---------- */
 body.bare .narrow h1{font-family:var(--mono);font-weight:500;padding:0;border-bottom:3px solid var(--sig);padding-bottom:10px;display:inline-block}
 body.bare .narrow h1 b{color:var(--sig)}
+
+/* ---------- 2FA ---------- */
+.twofa{display:grid;grid-template-columns:auto 1fr;gap:20px;align-items:start}
+.twofa .qr{border:1px solid var(--rule);background:#fff;padding:6px;line-height:0}
+.twofa .qr svg{width:200px;height:200px}
+@media (max-width:640px){.twofa{grid-template-columns:1fr}}

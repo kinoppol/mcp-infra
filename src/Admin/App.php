@@ -65,20 +65,73 @@ final class App
     {
         if (!empty($_SESSION['uid'])) $this->redirect('dashboard');
         $err = '';
+        $pending = $_SESSION['2fa_pending'] ?? null;
+        if ($pending && (time() - $pending['at'] > 300 || $pending['tries'] >= 5)) { unset($_SESSION['2fa_pending']); $pending = null; $err = 'หมดเวลาหรือใส่รหัสผิดหลายครั้ง — เข้าสู่ระบบใหม่'; }
+        if (isset($_GET['cancel'])) { unset($_SESSION['2fa_pending']); $this->redirect('login'); }
+
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $u = $this->store()->user(trim((string)($_POST['username'] ?? '')));
-            if ($u && password_verify((string)($_POST['password'] ?? ''), $u['password_hash'])) {
-                session_regenerate_id(true);
-                $_SESSION['uid'] = (int)$u['id'];
-                $_SESSION['user'] = $u['username'];
-                $this->store()->touchLogin((int)$u['id']);
-                Store::migrate($this->store()->db, $this->root . '/sql/manager.sql');   // เพิ่มตารางใหม่ของเวอร์ชันถัดไปอัตโนมัติ
-                $this->redirect('dashboard');
+            if ($pending) {
+                // ขั้นที่ 2: รหัสจากแอป Authenticator หรือรหัสสำรอง
+                $u = $this->store()->user($pending['user']);
+                if ($u && $this->check2fa($u, (string)($_POST['code'] ?? ''))) {
+                    unset($_SESSION['2fa_pending']);
+                    $this->finishLogin($u);
+                }
+                $_SESSION['2fa_pending']['tries']++;
+                usleep(700000);
+                $err = 'รหัสไม่ถูกต้อง';
+            } else {
+                $u = $this->store()->user(trim((string)($_POST['username'] ?? '')));
+                if ($u && password_verify((string)($_POST['password'] ?? ''), $u['password_hash'])) {
+                    if (!empty($u['totp_secret'])) {
+                        session_regenerate_id(true);
+                        $_SESSION['2fa_pending'] = ['user' => $u['username'], 'at' => time(), 'tries' => 0];
+                        $this->redirect('login');
+                    }
+                    $this->finishLogin($u);
+                }
+                usleep(700000);
+                $err = 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง';
             }
-            usleep(700000);
-            $err = 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง';
         }
-        $this->render('login', ['title' => 'เข้าสู่ระบบ', 'err' => $err], 200, false);
+        $this->render('login', ['title' => 'เข้าสู่ระบบ', 'err' => $err, 'step2' => !empty($_SESSION['2fa_pending'])], 200, false);
+    }
+
+    private function finishLogin(array $u): never
+    {
+        session_regenerate_id(true);
+        $_SESSION['uid'] = (int)$u['id'];
+        $_SESSION['user'] = $u['username'];
+        $this->store()->touchLogin((int)$u['id']);
+        Store::migrate($this->store()->db, $this->root . '/sql/manager.sql');   // เพิ่มตาราง/คอลัมน์ใหม่ของเวอร์ชันถัดไปอัตโนมัติ
+        $this->redirect('dashboard');
+    }
+
+    /** ตรวจรหัส 2FA (TOTP หรือรหัสสำรองที่ใช้ได้ครั้งเดียว) และบันทึกสถานะกันใช้ซ้ำ */
+    public static function verify2fa(Store $store, AiStore $crypto, array $u, string $code): bool
+    {
+        $secret = $crypto->decrypt($u['totp_secret'] ?? null);
+        if ($secret === '') return false;
+        $last = isset($u['totp_last_step']) ? (int)$u['totp_last_step'] : null;
+        $step = Totp::verify($secret, $code, $last);
+        if ($step !== null) { $store->set2faStep((int)$u['id'], $step); return true; }
+        $rc = Totp::normRecovery($code);
+        if ($rc === '') return false;
+        $list = json_decode((string)($u['totp_recovery'] ?? '[]'), true) ?: [];
+        foreach ($list as $i => $hash) {
+            if (password_verify($rc, $hash)) {
+                unset($list[$i]);
+                $store->set2faRecovery((int)$u['id'], $list);
+                $store->log($u['username'], '2fa_recovery_used', 'เหลือ ' . count($list) . ' ชุด');
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function check2fa(array $u, string $code): bool
+    {
+        return self::verify2fa($this->store(), $this->ai(), $u, $code);
     }
 
     private function pageLogout(): void
@@ -90,16 +143,69 @@ final class App
 
     private function pageAccount(): void
     {
+        $st = $this->store();
+        $st->ensure2fa($this->root);
+        $u = $st->user((string)$_SESSION['user']);
+        if (!$u) $this->fail(404, 'ไม่พบผู้ใช้');
+        $newCodes = null;
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-            $u = $this->store()->user((string)$_SESSION['user']);
-            $new = (string)($_POST['new'] ?? '');
-            if (!$u || !password_verify((string)($_POST['old'] ?? ''), $u['password_hash'])) $this->flash('err', 'รหัสผ่านเดิมไม่ถูกต้อง');
-            elseif (strlen($new) < 8) $this->flash('err', 'รหัสผ่านใหม่ต้องยาวอย่างน้อย 8 ตัวอักษร');
-            elseif ($new !== ($_POST['new2'] ?? '')) $this->flash('err', 'รหัสผ่านใหม่ไม่ตรงกัน');
-            else { $this->store()->setPassword((int)$u['id'], $new); $this->flash('ok', 'เปลี่ยนรหัสผ่านแล้ว'); }
-            $this->redirect('account');
+            $act = (string)($_POST['act'] ?? 'password');
+            $pwOk = password_verify((string)($_POST['old'] ?? $_POST['password'] ?? ''), $u['password_hash']);
+            if ($act === 'password') {
+                $new = (string)($_POST['new'] ?? '');
+                if (!$pwOk) $this->flash('err', 'รหัสผ่านเดิมไม่ถูกต้อง');
+                elseif (strlen($new) < 8) $this->flash('err', 'รหัสผ่านใหม่ต้องยาวอย่างน้อย 8 ตัวอักษร');
+                elseif ($new !== ($_POST['new2'] ?? '')) $this->flash('err', 'รหัสผ่านใหม่ไม่ตรงกัน');
+                else { $st->setPassword((int)$u['id'], $new); $this->flash('ok', 'เปลี่ยนรหัสผ่านแล้ว'); }
+                $this->redirect('account');
+            }
+            if ($act === '2fa_start' && empty($u['totp_secret'])) {
+                $_SESSION['2fa_setup'] = Totp::newSecret();
+                $this->redirect('account', ['setup' => 1]);
+            }
+            if ($act === '2fa_cancel') { unset($_SESSION['2fa_setup']); $this->redirect('account'); }
+            if ($act === '2fa_confirm' && !empty($_SESSION['2fa_setup']) && empty($u['totp_secret'])) {
+                $secret = (string)$_SESSION['2fa_setup'];
+                $step = Totp::verify($secret, (string)($_POST['code'] ?? ''));
+                if ($step === null) { $this->flash('err', 'รหัสไม่ถูกต้อง — ตรวจว่าเวลาบนมือถือตรง แล้วใส่รหัสล่าสุดจากแอป'); $this->redirect('account', ['setup' => 1]); }
+                $newCodes = Totp::recoveryCodes();
+                $st->set2fa((int)$u['id'], $this->ai()->encrypt($secret), array_map(fn($c) => password_hash($c, PASSWORD_DEFAULT), $newCodes));
+                $st->set2faStep((int)$u['id'], $step);
+                $st->log($u['username'], '2fa_enable');
+                unset($_SESSION['2fa_setup']);
+                $this->flash('ok', 'เปิดใช้ 2FA แล้ว — เก็บรหัสสำรองด้านล่างไว้ในที่ปลอดภัย');
+            }
+            if (in_array($act, ['2fa_disable', '2fa_recovery'], true) && !empty($u['totp_secret'])) {
+                if (!$pwOk || !$this->check2fa($u, (string)($_POST['code'] ?? ''))) {
+                    usleep(700000);
+                    $this->flash('err', 'รหัสผ่านหรือรหัส 2FA ไม่ถูกต้อง');
+                    $this->redirect('account');
+                }
+                if ($act === '2fa_disable') {
+                    $st->set2fa((int)$u['id'], null);
+                    $st->log($u['username'], '2fa_disable');
+                    $this->flash('ok', 'ปิด 2FA แล้ว');
+                    $this->redirect('account');
+                }
+                $newCodes = Totp::recoveryCodes();
+                $st->set2faRecovery((int)$u['id'], array_map(fn($c) => password_hash($c, PASSWORD_DEFAULT), $newCodes));
+                $st->log($u['username'], '2fa_recovery_regen');
+                $this->flash('ok', 'สร้างรหัสสำรองชุดใหม่แล้ว — ชุดเดิมใช้ไม่ได้อีก');
+            }
+            if ($newCodes === null) $this->redirect('account');
+            $u = $st->user((string)$_SESSION['user']);
+            // แสดงรหัสสำรองครั้งเดียวในหน้านี้เลย (ไม่ redirect เพื่อไม่ต้องเก็บรหัสไว้ใน session)
         }
-        $this->render('account', ['title' => 'บัญชีผู้ใช้']);
+        $setup = null;
+        if (empty($u['totp_secret']) && !empty($_SESSION['2fa_setup']) && isset($_GET['setup'])) {
+            $sec = (string)$_SESSION['2fa_setup'];
+            $issuer = (string)$this->cfg->get('TOTP_ISSUER', 'MCP Manager');
+            $uri = Totp::uri($sec, $u['username'], $issuer);
+            $setup = ['secret' => trim(chunk_split($sec, 4, ' ')), 'qr' => Qr::svg($uri, 5), 'issuer' => $issuer];
+        }
+        $recLeft = count(json_decode((string)($u['totp_recovery'] ?? '[]'), true) ?: []);
+        $this->render('account', ['title' => 'บัญชีผู้ใช้', 'u' => $u, 'on2fa' => !empty($u['totp_secret']),
+            'setup' => $setup, 'newCodes' => $newCodes, 'recLeft' => $recLeft]);
     }
 
     // ==================================================================== setup
