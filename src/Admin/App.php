@@ -15,7 +15,7 @@ final class App
     private const PAGES = [
         'login', 'logout', 'setup', 'dashboard', 'requirements', 'servers', 'server', 'serverform', 'serversave', 'serverdelete',
         'servertoggle', 'servertest', 'run', 'presets', 'mobile', 'history', 'account', 'exportjson',
-        'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest',
+        'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest', 'network', 'netsave', 'netdelete', 'nettest', 'netcloudkey', 'tools', 'toolssave',
         'ai', 'aisend', 'aiapprove', 'aichatdelete',
         'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
     ];
@@ -507,6 +507,170 @@ final class App
             str_contains($out, 'timed out') || str_contains($out, 'No route') => ' — เชื่อมต่อพอร์ต 22 ไม่ได้',
             default => '',
         };
+    }
+
+    // ================================================== อุปกรณ์เครือข่าย (pfSense / Omada / UniFi ใน config.php)
+    /** ชนิด => [ชื่อ, คีย์ใน config, ชื่อพารามิเตอร์ของ tool, ฟิลด์ [key, label, kind(text|secret|bool), placeholder, required]] */
+    public const NET = [
+        'pfsense' => ['pfSense', 'PFSENSE_HOSTS', 'host', [
+            ['url', 'URL', 'text', 'https://192.168.1.1', true],
+            ['api_key', 'API key', 'secret', '', true],
+            ['verify_ssl', 'ตรวจใบรับรอง SSL', 'bool', '', false]]],
+        'omada' => ['TP-Link Omada', 'OMADA_CONTROLLERS', 'controller', [
+            ['url', 'URL (Interface Access Address)', 'text', 'https://192.168.1.5:8043', true],
+            ['omadac_id', 'Omada ID', 'text', '', true],
+            ['client_id', 'Client ID', 'text', '', true],
+            ['client_secret', 'Client Secret', 'secret', '', true],
+            ['verify_ssl', 'ตรวจใบรับรอง SSL', 'bool', '', false]]],
+        'unifi' => ['UniFi', 'UNIFI_CONSOLES', 'console', [
+            ['url', 'URL ของ console', 'text', 'https://192.168.1.1', true],
+            ['api_key', 'Network API key', 'secret', '', true],
+            ['path', 'Path ของ API', 'text', '/proxy/network/integration', false],
+            ['verify_ssl', 'ตรวจใบรับรอง SSL', 'bool', '', false]]],
+    ];
+
+    private function netHosts(string $type): array
+    {
+        return match ($type) {
+            'pfsense' => \Mcp\Tools\Pfsense::hosts($this->cfg),
+            'omada' => \Mcp\Tools\Omada::hosts($this->cfg),
+            'unifi' => \Mcp\Tools\Unifi::hosts($this->cfg),
+        };
+    }
+
+    private function netType(): string
+    {
+        $t = (string)($_POST['type'] ?? $_GET['type'] ?? '');
+        if (!isset(self::NET[$t])) $this->fail(400, 'ชนิดอุปกรณ์ไม่ถูกต้อง');
+        return $t;
+    }
+
+    private function pageNetwork(): void
+    {
+        $lists = []; $legacy = [];
+        foreach (self::NET as $t => $def) {
+            $lists[$t] = (array)$this->cfg->get($def[1], []);
+            $legacy[$t] = array_diff_key($this->netHosts($t), $lists[$t]);   // เช่น pfSense จาก PFSENSE_URL เดิม
+        }
+        $edit = null;
+        if (isset($_GET['type'], $_GET['edit'], self::NET[$_GET['type']]) && isset($lists[$_GET['type']][$_GET['edit']])) {
+            $edit = ['type' => $_GET['type'], 'name' => (string)$_GET['edit'], 'v' => $lists[$_GET['type']][$_GET['edit']]];
+        }
+        $this->render('network', ['title' => 'อุปกรณ์เครือข่าย', 'lists' => $lists, 'legacy' => $legacy, 'edit' => $edit,
+            'add' => isset($_GET['add'], self::NET[$_GET['add']]) ? (string)$_GET['add'] : '',
+            'cloudKey' => (string)$this->cfg->get('UNIFI_SITE_MANAGER_KEY', ''),
+            'writable' => is_writable($this->root . '/config.php') || (!is_file($this->root . '/config.php') && is_writable($this->root))]);
+    }
+
+    private function pageNetSave(): void
+    {
+        $t = $this->netType();
+        [$label, $key, , $fields] = self::NET[$t];
+        $list = (array)$this->cfg->get($key, []);
+        $name = trim((string)($_POST['name'] ?? ''));
+        $orig = (string)($_POST['orig'] ?? '');
+        $old = $list[$orig] ?? [];
+        $errs = [];
+        if (!preg_match('/^[A-Za-z0-9_-]{1,32}$/', $name)) $errs[] = 'ชื่อใช้ได้เฉพาะ A-Z a-z 0-9 _ - (ไม่เกิน 32 ตัว)';
+        if ($name !== $orig && isset($list[$name])) $errs[] = 'ชื่อนี้มีอยู่แล้ว';
+        $entry = [];
+        foreach ($fields as [$f, $flabel, $kind, , $req]) {
+            if ($kind === 'bool') { $entry[$f] = isset($_POST[$f]); continue; }
+            $v = trim((string)($_POST[$f] ?? ''));
+            if ($kind === 'secret' && $v === '') $v = (string)($old[$f] ?? '');   // เว้นว่าง = ใช้ค่าเดิม
+            if ($f === 'url') {
+                $v = rtrim($v, '/');
+                if (!preg_match('#^https?://[^\s/]+(:\d+)?(/[^\s]*)?$#i', $v)) $errs[] = 'URL ต้องขึ้นต้นด้วย https://';
+            }
+            if ($f === 'path' && $v !== '' && !preg_match('#^/[A-Za-z0-9/_-]*$#', $v)) $errs[] = 'Path ต้องขึ้นต้นด้วย /';
+            if ($req && $v === '') $errs[] = "ต้องใส่ $flabel";
+            if ($v !== '' || $req) $entry[$f] = $v;
+        }
+        if ($errs) { $this->flash('err', implode(' • ', $errs)); $this->redirect('network', $orig !== '' ? ['type' => $t, 'edit' => $orig] : ['add' => $t]); }
+        if ($orig !== '' && $orig !== $name) unset($list[$orig]);
+        $list[$name] = $entry;
+        ksort($list);
+        if (!ConfigWriter::save($this->root, [$key => $list])) $this->flash('err', 'เขียน config.php ไม่ได้ — ตรวจสิทธิ์การเขียนไฟล์');
+        else {
+            $this->store()->log((string)$_SESSION['user'], 'net_save', "$t $name " . ($entry['url'] ?? ''));
+            $this->flash('ok', "บันทึก $label \"$name\" แล้ว — กด ทดสอบ เพื่อตรวจการเชื่อมต่อ");
+        }
+        $this->redirect('network');
+    }
+
+    private function pageNetDelete(): void
+    {
+        $t = $this->netType();
+        [$label, $key] = self::NET[$t];
+        $list = (array)$this->cfg->get($key, []);
+        $name = (string)($_POST['name'] ?? '');
+        if (isset($list[$name])) {
+            unset($list[$name]);
+            ConfigWriter::save($this->root, [$key => $list]) ? $this->flash('ok', "ลบ $label \"$name\" แล้ว") : $this->flash('err', 'เขียน config.php ไม่ได้');
+            $this->store()->log((string)$_SESSION['user'], 'net_delete', "$t $name");
+        }
+        $this->redirect('network');
+    }
+
+    private function pageNetTest(): never
+    {
+        @set_time_limit(90);
+        $t = (string)($_POST['type'] ?? '');
+        $name = (string)($_POST['name'] ?? '');
+        try {
+            if ($t === 'unifi-cloud') {
+                $k = (string)$this->cfg->get('UNIFI_SITE_MANAGER_KEY', '');
+                if ($k === '') $this->json(['ok' => false, 'message' => 'ยังไม่ได้ใส่ key']);
+                $this->json(['ok' => true, 'message' => \Mcp\Tools\Unifi::testCloud($k)]);
+            }
+            if (!isset(self::NET[$t])) $this->json(['ok' => false, 'message' => 'ชนิดไม่ถูกต้อง']);
+            $all = $this->netHosts($t);
+            if (!isset($all[$name])) $this->json(['ok' => false, 'message' => 'ไม่พบเครื่องนี้']);
+            $msg = match ($t) {
+                'pfsense' => \Mcp\Tools\Pfsense::test($all[$name]),
+                'omada' => \Mcp\Tools\Omada::test($all[$name]),
+                'unifi' => \Mcp\Tools\Unifi::test($all[$name]),
+            };
+            $this->json(['ok' => true, 'message' => $msg]);
+        } catch (\Throwable $e) {
+            $m = $e->getMessage();
+            if (str_contains($m, 'HTTP 401') || str_contains($m, 'HTTP 403')) $m .= ' — key/secret ไม่ถูกต้อง หรือสิทธิ์ไม่พอ';
+            elseif (str_contains($m, 'HTTP 404')) $m .= ' — ไม่พบ API: ตรวจ URL/Path และว่าติดตั้ง/เปิด API แล้ว';
+            elseif (str_contains($m, 'SSL') || str_contains($m, 'certificate')) $m .= ' — ใบรับรองเป็น self-signed ให้ปิด "ตรวจใบรับรอง SSL"';
+            elseif (str_contains($m, 'timed out') || str_contains($m, 'Could not connect') || str_contains($m, 'Failed to connect')) $m .= ' — เชื่อมต่อไม่ได้: ตรวจ IP/พอร์ต และไฟร์วอลล์';
+            $this->json(['ok' => false, 'message' => mb_substr($m, 0, 500)]);
+        }
+    }
+
+    private function pageNetCloudKey(): void
+    {
+        $k = trim((string)($_POST['key'] ?? ''));
+        $clear = isset($_POST['clear']);
+        if (!$clear && $k === '') { $this->flash('err', 'ใส่ key ก่อน'); $this->redirect('network'); }
+        ConfigWriter::save($this->root, ['UNIFI_SITE_MANAGER_KEY' => $clear ? '' : $k])
+            ? $this->flash('ok', $clear ? 'ลบ Site Manager key แล้ว' : 'บันทึก Site Manager key แล้ว') : $this->flash('err', 'เขียน config.php ไม่ได้');
+        $this->store()->log((string)$_SESSION['user'], 'unifi_cloud_key', $clear ? 'clear' : 'set');
+        $this->redirect('network');
+    }
+
+    // ================================================== เปิด/ปิด tool (DISABLED_TOOLS ใน config.php)
+    private function pageTools(): void
+    {
+        $this->render('tools', ['title' => 'เปิด/ปิด tool', 'catalog' => \Mcp\Server::catalog($this->cfg),
+            'off' => array_flip((array)$this->cfg->get('DISABLED_TOOLS', [])), 'readOnly' => (bool)$this->cfg->get('READ_ONLY', false)]);
+    }
+
+    private function pageToolsSave(): void
+    {
+        $all = [];
+        foreach (\Mcp\Server::catalog($this->cfg) as $tools) foreach ($tools as $t) $all[] = $t['name'];
+        $on = array_flip(array_map('strval', (array)($_POST['on'] ?? [])));
+        $off = array_values(array_filter($all, fn($n) => !isset($on[$n])));
+        if (ConfigWriter::save($this->root, ['DISABLED_TOOLS' => $off])) {
+            $this->store()->log((string)$_SESSION['user'], 'tools_save', 'ปิด ' . count($off) . ' ตัว: ' . implode(', ', $off));
+            $this->flash('ok', 'บันทึกแล้ว — เปิด ' . (count($all) - count($off)) . ' / ' . count($all) . ' tool (Claude เห็นผลเมื่อเชื่อมต่อใหม่)');
+        } else $this->flash('err', 'เขียน config.php ไม่ได้');
+        $this->redirect('tools');
     }
 
     // ================================================== ผู้ช่วย AI

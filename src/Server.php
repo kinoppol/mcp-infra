@@ -1,7 +1,7 @@
 <?php
 namespace Mcp;
 
-use Mcp\Tools\{Proxmox, Radius, Pfsense, Diagnose};
+use Mcp\Tools\{Proxmox, Radius, Pfsense, Omada, Unifi, Diagnose};
 
 final class Server
 {
@@ -11,9 +11,11 @@ final class Server
 
     public function __construct(private Config $cfg)
     {
-        foreach ([new Proxmox($cfg), new Radius($cfg), new Pfsense($cfg), new Diagnose($cfg)] as $module) {
+        $off = array_flip((array)$cfg->get('DISABLED_TOOLS', []));
+        foreach (self::modules($cfg) as $module) {
             foreach ($module->tools() as $t) {
                 if ($t['write'] && $cfg->get('READ_ONLY')) continue;
+                if (isset($off[$t['name']])) continue;   // ปิดไว้ที่หน้า admin › เปิด/ปิด tool
                 $this->tools[$t['name']] = [
                     'def' => ['name' => $t['name'], 'description' => $t['description'],
                               'inputSchema' => self::schema($t['params'] ?? [], $t['write'])],
@@ -21,6 +23,21 @@ final class Server
                 ];
             }
         }
+    }
+
+    /** @return array<string, object> ชื่อกลุ่ม => module */
+    public static function modules(Config $cfg): array
+    {
+        return ['Proxmox VE' => new Proxmox($cfg), 'FreeRADIUS' => new Radius($cfg), 'pfSense' => new Pfsense($cfg),
+            'TP-Link Omada' => new Omada($cfg), 'UniFi' => new Unifi($cfg), 'วินิจฉัย' => new Diagnose($cfg)];
+    }
+
+    /** ทุก tool (รวมที่ปิดไว้) สำหรับหน้า admin: กลุ่ม => [[name, description, write]] */
+    public static function catalog(Config $cfg): array
+    {
+        $out = [];
+        foreach (self::modules($cfg) as $g => $m) foreach ($m->tools() as $t) $out[$g][] = ['name' => $t['name'], 'description' => $t['description'], 'write' => $t['write']];
+        return $out;
     }
 
     /** รายการ tool สำหรับผู้ช่วย AI ในหน้าเว็บ (ตัด confirm ออก — หน้าเว็บขออนุมัติจากผู้ใช้เอง) */
@@ -93,7 +110,7 @@ final class Server
             'protocolVersion' => in_array($v, self::PROTOCOL_VERSIONS, true) ? $v : self::PROTOCOL_VERSIONS[0],
             'capabilities' => ['tools' => ['listChanged' => false]],
             'serverInfo' => ['name' => 'infra-mcp-php', 'version' => '1.0.0'],
-            'instructions' => 'จัดการ Proxmox VE, FreeRADIUS และ pfSense. Tool ที่แก้ไขระบบต้องส่ง confirm=true หลังได้รับการยืนยันจากผู้ใช้.',
+            'instructions' => 'จัดการ Proxmox VE, FreeRADIUS, pfSense และ WiFi controller (TP-Link Omada, UniFi). Tool ที่แก้ไขระบบต้องส่ง confirm=true หลังได้รับการยืนยันจากผู้ใช้.',
         ];
     }
 

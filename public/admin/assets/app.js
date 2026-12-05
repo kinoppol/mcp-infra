@@ -99,6 +99,18 @@ document.addEventListener('click', async e => {
     return;
   }
 
+  const nt = e.target.closest('[data-net-test]');
+  if (nt) {
+    const box = nt.closest('tr, .card'), msg = box.querySelector('.msg');
+    nt.disabled = true; msg.textContent = 'กำลังทดสอบ…'; msg.className = 'muted small msg';
+    try {
+      const r = await post('nettest', { type: nt.dataset.netTest, name: nt.dataset.name });
+      msg.textContent = (r.ok ? '✔ ' : '✖ ') + r.message; msg.className = 'small msg ' + (r.ok ? '' : 'errtext');
+    } catch (err) { msg.textContent = '✖ ' + err.message; msg.className = 'small msg errtext'; }
+    nt.disabled = false;
+    return;
+  }
+
   const t = e.target.closest('[data-test]');
   if (t) { testServer(t); return; }
 
@@ -151,3 +163,33 @@ document.addEventListener('click', e => {
   const b = e.target.closest('[data-confirm-click]');
   if (b && !confirm(b.dataset.confirmClick)) e.preventDefault();
 });
+
+// หน้าเปิด/ปิด tool
+(() => {
+  const form = document.querySelector('[data-tools-form]');
+  if (!form) return;
+  const rows = () => [...form.querySelectorAll('[data-tool-row]')];
+  const sync = () => {
+    rows().forEach(r => r.classList.toggle('off', !r.querySelector('input').checked));
+    form.querySelectorAll('table').forEach(t => {
+      const cb = [...t.querySelectorAll('[data-tool-row] input')];
+      const g = t.querySelector('[data-tool-group]');
+      if (g) { g.checked = cb.every(c => c.checked); g.indeterminate = !g.checked && cb.some(c => c.checked); }
+    });
+    const all = rows(), on = all.filter(r => r.querySelector('input').checked).length;
+    form.querySelector('[data-tool-count]').textContent = 'เปิด ' + on + ' / ' + all.length;
+    form.querySelector('[data-tool-dirty]').textContent = 'มีการเปลี่ยนแปลง — กดบันทึก';
+  };
+  form.addEventListener('change', e => {
+    if (e.target.matches('[data-tool-group]')) e.target.closest('table').querySelectorAll('[data-tool-row] input').forEach(c => (c.checked = e.target.checked));
+    sync();
+  });
+  form.querySelectorAll('[data-tool-set]').forEach(b => b.addEventListener('click', () => {
+    rows().forEach(r => (r.querySelector('input').checked = b.dataset.toolSet === 'all' || r.dataset.write === '0'));
+    sync();
+  }));
+  form.querySelector('[data-tool-filter]').addEventListener('input', e => {
+    const q = e.target.value.toLowerCase().trim();
+    rows().forEach(r => (r.hidden = q !== '' && !r.dataset.name.includes(q)));
+  });
+})();

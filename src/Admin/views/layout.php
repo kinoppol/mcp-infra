@@ -6,7 +6,7 @@ $nav = [
     'ภาพรวม'         => ['dashboard' => 'แดชบอร์ด', 'history' => 'ประวัติการทำงาน'],
     'ผู้ช่วย AI'      => ['ai' => 'สนทนา', 'aiproviders' => 'ผู้ให้บริการ / โมเดล'],
     'MCP Server'     => ['servers' => 'รายการเซิร์ฟเวอร์', 'presets' => 'เทมเพลต', 'mobile' => 'เชื่อม Claude มือถือ'],
-    'โครงสร้างพื้นฐาน' => ['proxmox' => 'เครื่อง Proxmox'],
+    'โครงสร้างพื้นฐาน' => ['proxmox' => 'เครื่อง Proxmox', 'network' => 'อุปกรณ์เครือข่าย', 'tools' => 'เปิด/ปิด tool'],
     'ระบบ'           => ['requirements' => 'ตรวจ Package', 'account' => 'บัญชีผู้ใช้'],
 ];
 $v = fn(string $f) => @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/' . $f);

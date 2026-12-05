@@ -1,0 +1,216 @@
+<?php
+namespace Mcp\Tools;
+
+use Mcp\{Config, HttpClient};
+
+/**
+ * TP-Link Omada Open API (controller 5.9+: Software / OC200-400 / Cloud-Based)
+ * config: 'OMADA_CONTROLLERS' => ['ctrl1' => ['url' => 'https://…:8043', 'omadac_id' => '…', 'client_id' => '…',
+ *                                            'client_secret' => '…', 'verify_ssl' => false], ...]
+ * สร้าง app: Settings › Platform Integration › Open API › Add New App (โหมด Client Credentials)
+ * หมายเหตุ: path อ้างอิงเอกสาร Open API v1 — ยังไม่ได้ทดสอบกับ controller จริง
+ */
+final class Omada
+{
+    private array $hosts;
+    /** @var array<string, string> */
+    private array $token = [];
+
+    public function __construct(private Config $c)
+    {
+        $this->hosts = self::hosts($c);
+    }
+
+    public static function hosts(Config $c): array
+    {
+        $out = [];
+        foreach ((array)$c->get('OMADA_CONTROLLERS', []) as $name => $h) {
+            if (!is_array($h) || empty($h['url'])) continue;
+            $out[(string)$name] = ['url' => rtrim((string)$h['url'], '/'), 'omadac_id' => (string)($h['omadac_id'] ?? ''),
+                'client_id' => (string)($h['client_id'] ?? ''), 'client_secret' => (string)($h['client_secret'] ?? ''),
+                'verify_ssl' => (bool)($h['verify_ssl'] ?? false)];
+        }
+        return $out;
+    }
+
+    // ---------------------------------------------------------------- client
+    private static function http(array $h, string $token = ''): HttpClient
+    {
+        $hd = ['Accept: application/json'];
+        if ($token !== '') $hd[] = 'Authorization: AccessToken=' . $token;
+        return new HttpClient($h['url'], $hd, $h['verify_ssl']);
+    }
+
+    /** แปลงผล {errorCode, msg, result} → result หรือ exception */
+    private static function unwrap(mixed $r): mixed
+    {
+        if (!is_array($r)) throw new \RuntimeException('Omada ตอบกลับไม่ใช่ JSON: ' . mb_substr((string)$r, 0, 200));
+        $code = (int)($r['errorCode'] ?? 0);
+        if ($code !== 0) throw new OmadaError($code, (string)($r['msg'] ?? 'error'));
+        return $r['result'] ?? null;
+    }
+
+    private static function fetchToken(array $h): string
+    {
+        $r = self::unwrap(self::http($h)->request('POST', '/openapi/authorize/token?grant_type=client_credentials',
+            ['omadacId' => $h['omadac_id'], 'client_id' => $h['client_id'], 'client_secret' => $h['client_secret']]));
+        $t = (string)($r['accessToken'] ?? '');
+        if ($t === '') throw new \RuntimeException('Omada ไม่ได้ส่ง accessToken กลับมา');
+        return $t;
+    }
+
+    /** เรียก Open API — ขอ token ใหม่อัตโนมัติ 1 ครั้งเมื่อ token หมดอายุ/ไม่ถูกต้อง */
+    private static function call(array $h, string &$token, string $method, string $path, ?array $body = null): mixed
+    {
+        for ($try = 0; ; $try++) {
+            if ($token === '') $token = self::fetchToken($h);
+            try {
+                return self::unwrap(self::http($h, $token)->request($method, '/openapi/v1/' . rawurlencode($h['omadac_id']) . $path, $body));
+            } catch (OmadaError $e) {
+                if ($try === 0 && in_array($e->getCode(), [-44106, -44111, -44112, -44113, -44116], true)) { $token = ''; continue; }
+                throw $e;
+            } catch (\RuntimeException $e) {
+                if ($try === 0 && str_contains($e->getMessage(), 'HTTP 401')) { $token = ''; continue; }
+                throw $e;
+            }
+        }
+    }
+
+    /** ดึงทุกหน้า (page/pageSize) */
+    private static function all(array $h, string &$token, string $path): array
+    {
+        $out = [];
+        for ($page = 1; $page <= 50; $page++) {
+            $r = self::call($h, $token, 'GET', $path . (str_contains($path, '?') ? '&' : '?') . "page=$page&pageSize=1000");
+            $data = (array)($r['data'] ?? []);
+            array_push($out, ...$data);
+            if (count($data) < 1000 || count($out) >= (int)($r['totalRows'] ?? 0)) break;
+        }
+        return $out;
+    }
+
+    public static function test(array $h): string
+    {
+        $t = '';
+        $sites = self::all($h, $t, '/sites');
+        $dev = 0; $off = 0;
+        foreach (array_slice($sites, 0, 20) as $s) {
+            foreach (self::all($h, $t, '/sites/' . rawurlencode((string)$s['siteId']) . '/devices') as $d) { $dev++; if (!self::online($d)) $off++; }
+        }
+        return 'Open API ✔ · site ' . count($sites) . ' · อุปกรณ์ ' . $dev . ($off ? " (ออฟไลน์ $off)" : '');
+    }
+
+    private static function online(array $d): bool
+    {
+        // 0 = disconnected, 1 = connected, 2 = pending, 3 = heartbeat missed, 4 = isolated
+        return (int)($d['statusCategory'] ?? $d['status'] ?? 0) === 1;
+    }
+
+    // ---------------------------------------------------------------- helpers
+    private function pick(array $a): string { return NetHosts::pick($this->hosts, $a, 'controller', 'Omada controller'); }
+    private function req(string $c, string $m, string $p, ?array $b = null): mixed { $t = &$this->tok($c); return self::call($this->hosts[$c], $t, $m, $p, $b); }
+    private function list(string $c, string $p): array { $t = &$this->tok($c); return self::all($this->hosts[$c], $t, $p); }
+    private function &tok(string $c): string { $this->token[$c] ??= ''; return $this->token[$c]; }
+
+    /** site ที่จะใช้: ระบุชื่อหรือ siteId, ไม่ระบุ = ทุก site */
+    private function sites(string $c, array $a): array
+    {
+        $all = $this->list($c, '/sites');
+        $q = trim((string)($a['site'] ?? ''));
+        if ($q === '') return $all;
+        $m = array_values(array_filter($all, fn($s) => strcasecmp((string)($s['name'] ?? ''), $q) === 0 || ($s['siteId'] ?? '') === $q));
+        if (!$m) throw new \InvalidArgumentException("ไม่พบ site \"$q\" — มี: " . implode(', ', array_column($all, 'name')));
+        return $m;
+    }
+
+    private function siteId(string $c, array $a): string
+    {
+        $s = $this->sites($c, $a);
+        if (count($s) !== 1) throw new \InvalidArgumentException('ต้องระบุ site (มี: ' . implode(', ', array_column($s, 'name')) . ')');
+        return (string)$s[0]['siteId'];
+    }
+
+    /** รวมผลจากทุก controller/site */
+    private function eachSite(array $a, string $sub, callable $map): array
+    {
+        return NetHosts::each(NetHosts::targets($this->hosts, $a, 'controller', 'Omada controller'), 'controller', function ($c) use ($a, $sub, $map) {
+            $rows = [];
+            foreach ($this->sites($c, $a) as $s) {
+                foreach ($this->list($c, '/sites/' . rawurlencode((string)$s['siteId']) . $sub) as $r) $rows[] = ['site' => $s['name'] ?? $s['siteId']] + $map((array)$r);
+            }
+            return $rows;
+        });
+    }
+
+    private static function pickKeys(array $r, array $keys): array
+    {
+        $o = [];
+        foreach ($keys as $k) if (array_key_exists($k, $r)) $o[$k] = $r[$k];
+        return $o;
+    }
+
+    private static function mac(string $m): string
+    {
+        $h = strtoupper(preg_replace('/[^0-9A-Fa-f]/', '', $m) ?? '');
+        if (strlen($h) !== 12) throw new \InvalidArgumentException('MAC ไม่ถูกต้อง');
+        return implode('-', str_split($h, 2));   // รูปแบบที่ Omada ใช้: AA-BB-CC-DD-EE-FF
+    }
+
+    // ---------------------------------------------------------------- tools
+    public function tools(): array
+    {
+        $names = NetHosts::names($this->hosts);
+        $one = ['controller' => ['string', "ชื่อ Omada controller: $names (มีตัวเดียวไม่ต้องระบุ)", false]];
+        $all = ['controller' => ['string', "ชื่อ Omada controller: $names (ไม่ระบุ = ทุกตัว)", false],
+                'site' => ['string', 'ชื่อ site (ไม่ระบุ = ทุก site)', false]];
+        $devKeys = ['name', 'mac', 'ip', 'model', 'type', 'status', 'statusCategory', 'firmwareVersion', 'version', 'uptime', 'clientNum', 'cpuUtil', 'memUtil'];
+        $cliKeys = ['name', 'hostName', 'mac', 'ip', 'ssid', 'apName', 'apMac', 'switchName', 'port', 'rssi', 'snr', 'signalLevel', 'wireless', 'vid', 'activity', 'trafficDown', 'trafficUp', 'uptime', 'authStatus', 'radioId', 'channel'];
+        return [
+            ['name' => 'omada_controllers', 'write' => false, 'description' => 'รายชื่อ Omada controller ที่ตั้งค่าไว้',
+             'fn' => fn() => array_map(fn($n, $h) => ['controller' => $n, 'url' => $h['url']], array_keys($this->hosts), $this->hosts)],
+            ['name' => 'omada_sites', 'write' => false, 'description' => 'site ทั้งหมดใน Omada controller',
+             'params' => ['controller' => $all['controller']],
+             'fn' => fn($a) => NetHosts::each(NetHosts::targets($this->hosts, $a, 'controller', 'Omada controller'), 'controller',
+                 fn($c) => array_map(fn($s) => self::pickKeys((array)$s, ['siteId', 'name', 'region', 'timeZone', 'scenario']), $this->list($c, '/sites')))],
+            ['name' => 'omada_devices', 'write' => false, 'description' => 'อุปกรณ์ Omada (AP/สวิตช์/gateway): ชื่อ, รุ่น, IP, online/offline, firmware, จำนวน client',
+             'params' => $all + ['offline_only' => ['boolean', 'แสดงเฉพาะที่ออฟไลน์', false]],
+             'fn' => function ($a) use ($devKeys) {
+                 $r = $this->eachSite($a, '/devices', fn($d) => ['online' => self::online($d)] + self::pickKeys($d, $devKeys));
+                 if (!empty($a['offline_only'])) {
+                     $f = fn($x) => empty($x['online']);
+                     isset($r['items']) ? $r['items'] = array_values(array_filter($r['items'], $f)) : $r = array_values(array_filter($r, $f));
+                 }
+                 return $r;
+             }],
+            ['name' => 'omada_clients', 'write' => false, 'description' => 'เครื่องที่ต่อ WiFi/สาย ผ่าน Omada: MAC, IP, SSID, AP, สัญญาณ (ค้นด้วย MAC/IP/ชื่อได้)',
+             'params' => $all + ['search' => ['string', 'MAC / IP / ชื่อเครื่อง (ไม่ใส่ = ทั้งหมด)', false]],
+             'fn' => function ($a) use ($cliKeys) {
+                 $r = $this->eachSite($a, '/clients', fn($d) => self::pickKeys($d, $cliKeys));
+                 $q = (string)($a['search'] ?? '');
+                 if (isset($r['items'])) $r['items'] = NetHosts::filter($r['items'], $q); else $r = NetHosts::filter($r, $q);
+                 return $r;
+             }],
+            ['name' => 'omada_device_reboot', 'write' => true,
+             'description' => 'รีบูตอุปกรณ์ Omada หนึ่งตัว (ผู้ใช้ที่ต่อ AP/สวิตช์นั้นจะหลุด 1–3 นาที) — แจ้งผู้ใช้ก่อนขออนุมัติ',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'mac' => ['string', 'MAC ของอุปกรณ์', true]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a);
+                 $this->req($c, 'POST', '/sites/' . rawurlencode($this->siteId($c, $a)) . '/devices/' . self::mac((string)$a['mac']) . '/reboot');
+                 return ['controller' => $c, 'rebooting' => self::mac((string)$a['mac'])];
+             }],
+        ];
+    }
+}
+
+final class OmadaError extends \RuntimeException
+{
+    public function __construct(int $code, string $msg)
+    {
+        $hint = match (true) {
+            in_array($code, [-44106, -44111, -44112, -44113, -44116], true) => ' (token ไม่ถูกต้อง/หมดอายุ)',
+            $code === -1600 || $code === -1005 => ' (สิทธิ์ของ Open API app ไม่พอ)',
+            default => '',
+        };
+        parent::__construct("Omada error $code: $msg$hint", $code);
+    }
+}

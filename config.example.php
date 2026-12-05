@@ -32,10 +32,28 @@ return [
     'PVE_TOKEN_SECRET' => '',
     'PVE_VERIFY_SSL'   => false,
 
-    // pfSense REST API v2 (pfrest)
-    'PFSENSE_URL'        => 'https://192.168.1.1',
+    // pfSense REST API v2 (pfrest) — หลายเครื่อง (เพิ่ม/แก้ได้ที่หน้า admin › อุปกรณ์เครือข่าย)
+    'PFSENSE_HOSTS' => [
+        // 'hq' => ['url' => 'https://192.168.1.1', 'api_key' => '', 'verify_ssl' => false],
+    ],
+    // ค่าเดิม (เครื่องเดียว — ชื่อ "default") ยังใช้ได้
+    'PFSENSE_URL'        => '',
     'PFSENSE_API_KEY'    => '',
     'PFSENSE_VERIFY_SSL' => false,
+
+    // TP-Link Omada Open API (controller 5.9+)
+    'OMADA_CONTROLLERS' => [
+        // 'hq' => ['url' => 'https://192.168.1.5:8043', 'omadac_id' => '', 'client_id' => '', 'client_secret' => '', 'verify_ssl' => false],
+    ],
+
+    // UniFi Network API (ต่อ console) + Site Manager API (cloud)
+    'UNIFI_CONSOLES' => [
+        // 'hq' => ['url' => 'https://192.168.1.1', 'api_key' => '', 'path' => '/proxy/network/integration', 'verify_ssl' => false],
+    ],
+    'UNIFI_SITE_MANAGER_KEY' => '',
+
+    // tool ที่ปิดไว้ (จัดการที่หน้า admin › เปิด/ปิด tool)
+    'DISABLED_TOOLS' => [],
 
     // FreeRADIUS SQL (MariaDB/MySQL)
     'DB_HOST' => '127.0.0.1',
