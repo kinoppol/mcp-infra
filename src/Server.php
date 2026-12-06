@@ -33,7 +33,7 @@ final class Server
                 $this->tools[$t['name']] = [
                     'def' => ['name' => $t['name'], 'description' => $t['description'],
                               'inputSchema' => self::schema($t['params'] ?? [], $t['write'])],
-                    'fn' => $t['fn'], 'write' => $t['write'],
+                    'fn' => $t['fn'], 'write' => $t['write'], 'preview' => $t['preview'] ?? null,
                 ];
             }
         }
@@ -178,6 +178,7 @@ final class Server
             if ($t['write'] && empty($args['confirm'])) {
                 $shown = $args; if (isset($shown['password'])) $shown['password'] = '******';
                 $data = ['preview' => true, 'message' => "จะเรียก $name ด้วยค่า " . json_encode($shown, JSON_UNESCAPED_UNICODE) . ' — ยืนยันกับผู้ใช้แล้วเรียกซ้ำด้วย confirm=true'];
+                if ($t['preview']) $data['plan'] = ($t['preview'])($args);   // แผนจริง (อ่านอย่างเดียว): เครื่องไหนเปลี่ยนค่าอะไร จาก → เป็น
             } else {
                 $data = ($t['fn'])($args);
                 if ($t['write']) Audit::log($this->cfg, $name, $args, 'ok', $this->user);
@@ -189,7 +190,7 @@ final class Server
             if ($t['write']) Audit::log($this->cfg, $name, $args, 'error: ' . $e->getMessage(), $this->user);
         }
         return [
-            'content' => [['type' => 'text', 'text' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)]],
+            'content' => [['type' => 'text', 'text' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE)]],
             'isError' => $isError,
         ];
     }

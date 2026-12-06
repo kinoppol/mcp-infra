@@ -13,6 +13,8 @@ use Mcp\{Config, HttpClient};
  */
 final class Unifi
 {
+    use UnifiExtra;
+
     private const CLOUD = 'https://api.ui.com';
     private array $hosts;
 
@@ -255,6 +257,214 @@ final class Unifi
         return array_diff_key($r, array_flip($drop));
     }
 
+    // ------------------------------------------------- ตั้งค่า WiFi / วิทยุ (legacy API)
+    private const RATES_2G = [1000, 2000, 5500, 6000, 9000, 11000, 12000, 18000, 24000, 36000, 48000, 54000];
+    private const RATES_5G = [6000, 9000, 12000, 18000, 24000, 36000, 48000, 54000];
+    private const BAND = ['2g' => 'ng', '5g' => 'na', '6g' => '6e'];
+
+    /** site_ref ของ site เดียว (ต้องระบุ site ถ้ามีหลาย site) */
+    private function siteRef(string $c, array $a): array
+    {
+        $sites = $this->sites($c, ['site' => $a['site'] ?? '']);
+        if (count($sites) !== 1) throw new \InvalidArgumentException('ต้องระบุ site: ' . implode(', ', array_column($sites, 'name')));
+        return [(string)($sites[0]['internalReference'] ?? 'default'), (string)($sites[0]['name'] ?? '')];
+    }
+
+    /** AP group ของ site: ชื่อ => [mac, …] */
+    private function apGroups(string $c, string $ref): array
+    {
+        $out = [];
+        try {
+            foreach ($this->legacy($c, 'GET', '/v2/api/site/' . rawurlencode($ref) . '/apgroups') as $g) {
+                if (is_array($g) && isset($g['name'])) $out[(string)$g['name']] = array_map('strtolower', (array)($g['device_macs'] ?? []));
+            }
+        } catch (\Throwable) { /* controller รุ่นเก่าไม่มี AP group */ }
+        return $out;
+    }
+
+    /**
+     * เลือก AP เป้าหมาย: macs (คั่นด้วย ,) / ap_group / name_contains / all=true — ต้องระบุอย่างน้อยหนึ่งอย่าง กันแก้ทั้ง site โดยไม่ตั้งใจ
+     * @return list<array> อุปกรณ์จาก stat/device (เฉพาะ AP)
+     */
+    private function targetAps(string $c, string $ref, array $a, bool $requireFilter = true): array
+    {
+        $aps = array_values(array_filter((array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/stat/device')['data'] ?? []),
+            fn($d) => ($d['type'] ?? '') === 'uap'));
+        $macs = array_filter(array_map(fn($m) => strtolower(preg_replace('/[^0-9a-fA-F]/', '', $m) ?? ''), explode(',', (string)($a['macs'] ?? ''))));
+        $group = trim((string)($a['ap_group'] ?? ''));
+        $name = mb_strtolower(trim((string)($a['name_contains'] ?? '')));
+        if ($requireFilter && !$macs && $group === '' && $name === '' && empty($a['all'])) {
+            throw new \InvalidArgumentException('ต้องเลือก AP: macs, ap_group, name_contains หรือ all=true (ทั้ง site)');
+        }
+        $inGroup = null;
+        if ($group !== '') {
+            $groups = $this->apGroups($c, $ref);
+            if (!isset($groups[$group])) throw new \InvalidArgumentException("ไม่พบ AP group \"$group\" — มี: " . (implode(', ', array_keys($groups)) ?: '(ไม่มี)'));
+            $inGroup = array_flip(array_map(fn($m) => str_replace(':', '', $m), $groups[$group]));
+        }
+        $sel = array_values(array_filter($aps, function ($d) use ($macs, $inGroup, $name) {
+            $m = str_replace(':', '', strtolower((string)($d['mac'] ?? '')));
+            if ($macs && !in_array($m, $macs, true)) return false;
+            if ($inGroup !== null && !isset($inGroup[$m])) return false;
+            if ($name !== '' && !str_contains(mb_strtolower((string)($d['name'] ?? '')), $name)) return false;
+            return true;
+        }));
+        if (!$sel) throw new \InvalidArgumentException('ไม่พบ AP ตามเงื่อนไข');
+        return $sel;
+    }
+
+    /** ค่าวิทยุที่อ่านง่ายของ AP หนึ่งตัว */
+    private static function radioView(array $d): array
+    {
+        $r = [];
+        foreach ((array)($d['radio_table'] ?? []) as $x) {
+            $band = array_search($x['radio'] ?? '', self::BAND, true) ?: ($x['radio'] ?? '?');
+            $r[$band] = ['channel' => $x['channel'] ?? 'auto', 'width_mhz' => (int)($x['ht'] ?? 0), 'tx_power_mode' => $x['tx_power_mode'] ?? 'auto',
+                'tx_power_dbm' => $x['tx_power'] ?? null, 'min_rssi' => !empty($x['min_rssi_enabled']) ? (int)($x['min_rssi'] ?? 0) : 'off'];
+        }
+        return ['name' => $d['name'] ?? $d['mac'], 'mac' => $d['mac'] ?? '', 'model' => self::modelName($d), 'online' => (int)($d['state'] ?? 0) === 1,
+            'mesh_enabled' => (bool)($d['mesh_sta_vap_enabled'] ?? false), 'radios' => $r];
+    }
+
+    /** คำนวณ radio_table ใหม่ตามพารามิเตอร์ → [radio_table ใหม่, รายการเปลี่ยน] */
+    private static function radioPlan(array $d, array $a): array
+    {
+        $bands = match ((string)($a['band'] ?? 'both')) { '2g' => ['ng'], '5g' => ['na'], 'both', '' => ['ng', 'na'], default => throw new \InvalidArgumentException('band ต้องเป็น 2g, 5g หรือ both') };
+        $table = (array)($d['radio_table'] ?? []);
+        $changes = [];
+        foreach ($table as $i => $x) {
+            $rd = (string)($x['radio'] ?? '');
+            if (!in_array($rd, $bands, true)) continue;
+            $label = $rd === 'ng' ? '2g' : '5g';
+            $set = function (string $k, mixed $v, string $what) use (&$table, $i, &$changes, $label, $x) {
+                $old = $x[$k] ?? null;
+                if ((string)$old === (string)$v) return;
+                $table[$i][$k] = $v;
+                $changes[] = "$label $what: " . ($old === null || $old === '' ? '-' : (is_bool($old) ? ($old ? 'on' : 'off') : $old)) . ' → ' . (is_bool($v) ? ($v ? 'on' : 'off') : $v);
+            };
+            if (isset($a['tx_power_mode']) && $a['tx_power_mode'] !== '') {
+                $m = strtolower((string)$a['tx_power_mode']);
+                if (!in_array($m, ['auto', 'high', 'medium', 'low'], true)) throw new \InvalidArgumentException('tx_power_mode ต้องเป็น auto, high, medium หรือ low');
+                $set('tx_power_mode', $m, 'tx power');
+            }
+            if (isset($a['width']) && $a['width'] !== '') {
+                $w = (int)$a['width'];
+                $ok = $rd === 'ng' ? [20, 40] : [20, 40, 80, 160];
+                if (!in_array($w, $ok, true)) throw new \InvalidArgumentException("ความกว้างช่อง $w MHz ใช้กับ $label ไม่ได้ (ได้: " . implode('/', $ok) . ')');
+                $set('ht', (string)$w, 'width');
+            }
+            $ch = $rd === 'ng' ? ($a['channel_2g'] ?? null) : ($a['channel_5g'] ?? null);
+            if ($ch !== null && $ch !== '') {
+                $ch = strtolower((string)$ch) === 'auto' ? 'auto' : (int)$ch;
+                if ($rd === 'ng' && $ch !== 'auto' && ($ch < 1 || $ch > 13)) throw new \InvalidArgumentException('ช่อง 2.4 GHz ต้องเป็น 1–13 หรือ auto');
+                $set('channel', $ch, 'channel');
+            }
+            $rssi = $rd === 'ng' ? ($a['min_rssi_2g'] ?? null) : ($a['min_rssi_5g'] ?? null);
+            if ($rssi !== null && $rssi !== '') {
+                $v = (int)$rssi;
+                if ($v === 0) $set('min_rssi_enabled', false, 'min RSSI');
+                else {
+                    if ($v > -60 || $v < -94) throw new \InvalidArgumentException('min RSSI ควรอยู่ระหว่าง -94 ถึง -60 dBm (0 = ปิด)');
+                    $set('min_rssi_enabled', true, 'min RSSI on');
+                    $set('min_rssi', $v, 'min RSSI dBm');
+                }
+            }
+        }
+        $mesh = null;
+        if (isset($a['mesh_enabled']) && $a['mesh_enabled'] !== '' && (bool)$a['mesh_enabled'] !== (bool)($d['mesh_sta_vap_enabled'] ?? false)) {
+            $mesh = (bool)$a['mesh_enabled'];
+            $changes[] = 'mesh uplink: ' . (($d['mesh_sta_vap_enabled'] ?? false) ? 'on' : 'off') . ' → ' . ($mesh ? 'on' : 'off');
+        }
+        return [$table, $changes, $mesh];
+    }
+
+    /** แผน/ผลการตั้งค่าวิทยุ (apply=false = ดูอย่างเดียว) */
+    private function radioApply(array $a, bool $apply): array
+    {
+        $c = $this->pick($a);
+        [$ref, $site] = $this->siteRef($c, $a);
+        $out = [];
+        foreach ($this->targetAps($c, $ref, $a) as $d) {
+            [$table, $changes, $mesh] = self::radioPlan($d, $a);
+            $row = ['ap' => $d['name'] ?? $d['mac'], 'mac' => $d['mac'], 'changes' => $changes ?: ['(ไม่มีอะไรเปลี่ยน)']];
+            if ($apply && $changes) {
+                // ส่ง radio_table ทั้งชุดตามที่ controller คืนมา เปลี่ยนเฉพาะค่าที่ขอ (แบบเดียวกับหน้าเว็บ UniFi) — ไม่ตัดฟิลด์ทิ้ง กันค่าอื่นถูกรีเซ็ต
+                $body = ['radio_table' => array_values($table)];
+                if ($mesh !== null) $body['mesh_sta_vap_enabled'] = $mesh;
+                try {
+                    $this->legacy($c, 'PUT', '/api/s/' . rawurlencode($ref) . '/rest/device/' . rawurlencode((string)$d['_id']), $body);
+                    $row['result'] = 'ok';
+                } catch (\Throwable $e) { $row['result'] = 'error: ' . $e->getMessage(); }
+            }
+            $out[] = $row;
+        }
+        $n = count(array_filter($out, fn($r) => ($r['changes'][0] ?? '') !== '(ไม่มีอะไรเปลี่ยน)'));
+        return ['console' => $c, 'site' => $site, 'ap_count' => count($out), 'ap_changing' => $n,
+            'note' => $apply ? 'AP ที่เปลี่ยนค่าจะ provision ใหม่ — client บนวิทยุนั้นหลุดประมาณ 10–60 วินาที' : 'แผนเท่านั้น ยังไม่ได้เปลี่ยน', 'aps' => $out];
+    }
+
+    /** หา WLAN ด้วยชื่อหรือ _id */
+    private function wlan(string $c, string $ref, string $q): array
+    {
+        $all = (array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/rest/wlanconf')['data'] ?? []);
+        foreach ($all as $w) if (($w['_id'] ?? '') === $q || strcasecmp((string)($w['name'] ?? ''), $q) === 0) return $w;
+        throw new \InvalidArgumentException("ไม่พบ SSID \"$q\" — มี: " . implode(', ', array_column($all, 'name')));
+    }
+
+    private function wlanApply(array $a, bool $apply): array
+    {
+        $c = $this->pick($a);
+        [$ref, $site] = $this->siteRef($c, $a);
+        $w = $this->wlan($c, $ref, (string)($a['ssid'] ?? ''));
+        $body = []; $changes = [];
+        $put = function (string $k, mixed $v, string $what) use (&$body, &$changes, $w) {
+            $old = $w[$k] ?? null;
+            if (json_encode($old) === json_encode($v)) return;
+            $body[$k] = $v;
+            $fmt = fn($x) => is_array($x) ? implode('+', $x) : (is_bool($x) ? ($x ? 'on' : 'off') : (string)($x ?? '-'));
+            $changes[] = "$what: " . $fmt($old) . ' → ' . $fmt($v);
+        };
+        if (isset($a['bands']) && $a['bands'] !== '') {
+            $b = match ((string)$a['bands']) { '2g' => ['2g'], '5g' => ['5g'], 'both' => ['2g', '5g'], default => throw new \InvalidArgumentException('bands ต้องเป็น 2g, 5g หรือ both') };
+            $put('wlan_bands', $b, 'คลื่น');
+            $put('wlan_band', count($b) === 2 ? 'both' : $b[0], 'wlan_band');
+        }
+        foreach (['2g' => ['ng', self::RATES_2G], '5g' => ['na', self::RATES_5G]] as $band => [$k, $rates]) {
+            $v = $a["min_rate_{$band}_mbps"] ?? null;
+            if ($v === null || $v === '') continue;
+            $kbps = (int)round((float)$v * 1000);
+            if ($kbps === 0) { $put("minrate_{$k}_enabled", false, "min data rate $band"); continue; }
+            if (!in_array($kbps, $rates, true)) throw new \InvalidArgumentException("min data rate $band ต้องเป็น " . implode(', ', array_map(fn($r) => $r / 1000, $rates)) . ' Mbps (0 = ปิด)');
+            $put('minrate_setting_preference', 'manual', 'min rate โหมด');
+            $put("minrate_{$k}_enabled", true, "min data rate $band");
+            $put("minrate_{$k}_data_rate_kbps", $kbps, "min data rate $band (kbps)");
+        }
+        foreach (['enabled' => 'เปิดใช้ SSID', 'bss_transition' => 'BSS transition (802.11v)', 'fast_roaming_enabled' => 'fast roaming (802.11r)', 'hide_ssid' => 'ซ่อน SSID'] as $k => $what) {
+            if (isset($a[$k]) && $a[$k] !== '') $put($k, (bool)$a[$k], $what);
+        }
+        $res = ['console' => $c, 'site' => $site, 'ssid' => $w['name'], 'changes' => $changes ?: ['(ไม่มีอะไรเปลี่ยน)']];
+        if ($apply && $body) {
+            $this->legacy($c, 'PUT', '/api/s/' . rawurlencode($ref) . '/rest/wlanconf/' . rawurlencode((string)$w['_id']), $body);
+            $res['result'] = 'ok — AP ที่ปล่อย SSID นี้จะ provision ใหม่ client หลุดสั้น ๆ';
+        } else $res['note'] = $apply ? 'ไม่มีอะไรต้องเปลี่ยน' : 'แผนเท่านั้น ยังไม่ได้เปลี่ยน';
+        return $res;
+    }
+
+    private function meshApply(array $a, bool $apply): array
+    {
+        $c = $this->pick($a);
+        [$ref, $site] = $this->siteRef($c, $a);
+        $set = null;
+        foreach ((array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/get/setting')['data'] ?? []) as $s) if (($s['key'] ?? '') === 'connectivity') $set = $s;
+        if (!$set) throw new \RuntimeException('ไม่พบค่า Wireless Meshing (connectivity) ใน site นี้');
+        $want = (bool)($a['enabled'] ?? false);
+        $res = ['console' => $c, 'site' => $site, 'wireless_meshing' => (!empty($set['enabled']) ? 'on' : 'off') . ' → ' . ($want ? 'on' : 'off')];
+        if ((bool)($set['enabled'] ?? false) === $want) return $res + ['note' => 'ค่าตรงอยู่แล้ว ไม่ต้องเปลี่ยน'];
+        if (!$apply) return $res + ['note' => 'แผนเท่านั้น — ' . ($want ? '' : 'ก่อนปิด ตรวจว่าไม่มี AP ที่ต่อแบบ mesh อยู่ (unifi_radio_settings ดู uplink) ไม่อย่างนั้น AP นั้นจะหลุด')];
+        $this->legacy($c, 'PUT', '/api/s/' . rawurlencode($ref) . '/rest/setting/connectivity/' . rawurlencode((string)$set['_id']), ['enabled' => $want]);
+        return $res + ['result' => 'ok'];
+    }
+
     // ---------------------------------------------------------------- tools
     public function tools(): array
     {
@@ -262,7 +472,7 @@ final class Unifi
         $one = ['console' => ['string', "ชื่อ UniFi console: $names (มีตัวเดียวไม่ต้องระบุ)", false]];
         $all = ['console' => ['string', "ชื่อ UniFi console: $names (ไม่ระบุ = ทุกตัว)", false],
                 'site' => ['string', 'ชื่อ site (ไม่ระบุ = ทุก site)', false]];
-        return [
+        return array_merge([
             ['name' => 'unifi_consoles', 'write' => false, 'description' => 'รายชื่อ UniFi console ที่ตั้งค่าไว้ (Network API)',
              'fn' => fn() => array_map(fn($n, $h) => ['console' => $n, 'url' => $h['url']], array_keys($this->hosts), $this->hosts)],
             ['name' => 'unifi_sites', 'write' => false, 'description' => 'site ทั้งหมดของ UniFi console',
@@ -475,6 +685,64 @@ final class Unifi
                  $this->legacy($c, 'POST', '/api/s/' . rawurlencode($ref) . '/cmd/devmgr', ['cmd' => $on ? 'set-locate' : 'unset-locate', 'mac' => $dev['mac']]);
                  return ['console' => $c, 'device' => $dev['name'] ?? $dev['mac'], 'locate' => (bool)$on];
              }],
+            ['name' => 'unifi_radio_settings', 'write' => false,
+             'description' => 'ค่าวิทยุของ AP UniFi ใน site: ช่อง, ความกว้างช่อง, tx power, min RSSI ต่อคลื่น (2g/5g), mesh uplink, uplink จริง (สาย/mesh) และ Wireless Meshing ของ site — ใช้ก่อน unifi_radio_set · กรองด้วย ap_group / name_contains / macs ได้',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'ap_group' => ['string', 'ชื่อ AP group', false], 'name_contains' => ['string', 'ส่วนของชื่อ AP', false], 'macs' => ['string', 'MAC คั่นด้วย ,', false]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a);
+                 [$ref, $site] = $this->siteRef($c, $a);
+                 $mesh = null;
+                 foreach ((array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/get/setting')['data'] ?? []) as $s) if (($s['key'] ?? '') === 'connectivity') $mesh = !empty($s['enabled']);
+                 $aps = array_map(function ($d) {
+                     $v = self::radioView($d);
+                     $v['uplink'] = (string)($d['uplink']['type'] ?? '') === 'wireless' ? 'mesh (ไร้สาย)' : 'สาย';
+                     return $v;
+                 }, $this->targetAps($c, $ref, $a, false));
+                 return ['console' => $c, 'site' => $site, 'wireless_meshing' => $mesh, 'ap_groups' => array_map('count', $this->apGroups($c, $ref)), 'aps' => $aps];
+             }],
+            ['name' => 'unifi_radio_set', 'write' => true,
+             'description' => 'ตั้งค่าวิทยุของ AP UniFi หลายตัวพร้อมกัน: tx_power_mode, width (MHz), channel_2g/channel_5g, min_rssi_2g/min_rssi_5g (dBm, 0 = ปิด), mesh_enabled (ให้ AP ใช้ mesh uplink ได้ไหม) · เลือก AP ด้วย ap_group / name_contains / macs หรือ all=true · band จำกัดคลื่นที่แก้ (2g/5g/both) · เรียกครั้งแรกโดยไม่ส่ง confirm จะได้แผนว่า AP ไหนเปลี่ยนจากอะไรเป็นอะไร — แสดงแผนให้ผู้ใช้ก่อนขออนุมัติ · client บน AP ที่เปลี่ยนจะหลุด 10–60 วินาที ควรทำนอกเวลาใช้งาน',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true],
+                 'ap_group' => ['string', 'ชื่อ AP group (จาก unifi_radio_settings)', false], 'name_contains' => ['string', 'ส่วนของชื่อ AP เช่น "โรงแรม"', false],
+                 'macs' => ['string', 'MAC คั่นด้วย ,', false], 'all' => ['boolean', 'true = ทุก AP ใน site', false],
+                 'band' => ['string', '2g, 5g หรือ both (ค่าเริ่มต้น both) — ใช้กับ tx_power_mode/width', false],
+                 'tx_power_mode' => ['string', 'auto, high, medium, low', false], 'width' => ['integer', 'ความกว้างช่อง MHz: 2g = 20/40, 5g = 20/40/80/160', false],
+                 'channel_2g' => ['string', 'ช่อง 2.4 GHz (1, 6, 11 หรือ auto)', false], 'channel_5g' => ['string', 'ช่อง 5 GHz หรือ auto', false],
+                 'min_rssi_2g' => ['integer', 'min RSSI 2.4 GHz เช่น -78 (0 = ปิด)', false], 'min_rssi_5g' => ['integer', 'min RSSI 5 GHz เช่น -75 (0 = ปิด)', false],
+                 'mesh_enabled' => ['boolean', 'false = ห้าม AP นี้ใช้ mesh uplink (AP ที่ต่อสายอยู่แล้ว)', false]],
+             'preview' => fn($a) => $this->radioApply($a, false),
+             'fn' => fn($a) => $this->radioApply($a, true)],
+            ['name' => 'unifi_wlans', 'write' => false,
+             'description' => 'SSID (WLAN) ทั้งหมดของ site UniFi: เปิดอยู่ไหม, คลื่น 2g/5g, ความปลอดภัย, AP group, min data rate, 802.11v/r, ซ่อน SSID',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a);
+                 [$ref, $site] = $this->siteRef($c, $a);
+                 $groups = [];
+                 try { foreach ($this->legacy($c, 'GET', '/v2/api/site/' . rawurlencode($ref) . '/apgroups') as $g) if (is_array($g)) $groups[$g['_id'] ?? ''] = $g['name'] ?? ''; } catch (\Throwable) {}
+                 $rows = array_map(fn($w) => ['ssid' => $w['name'] ?? '', 'enabled' => (bool)($w['enabled'] ?? false), 'bands' => implode('+', (array)($w['wlan_bands'] ?? [$w['wlan_band'] ?? 'both'])),
+                     'security' => $w['security'] ?? '', 'wpa_mode' => $w['wpa_mode'] ?? '', 'hidden' => (bool)($w['hide_ssid'] ?? false),
+                     'ap_groups' => ($w['ap_group_mode'] ?? '') === 'all' ? 'ทุก AP' : implode(', ', array_map(fn($id) => $groups[$id] ?? $id, (array)($w['ap_group_ids'] ?? []))),
+                     'min_rate_2g_mbps' => !empty($w['minrate_ng_enabled']) ? ($w['minrate_ng_data_rate_kbps'] ?? 0) / 1000 : 'off',
+                     'min_rate_5g_mbps' => !empty($w['minrate_na_enabled']) ? ($w['minrate_na_data_rate_kbps'] ?? 0) / 1000 : 'off',
+                     'bss_transition' => (bool)($w['bss_transition'] ?? false), 'fast_roaming' => (bool)($w['fast_roaming_enabled'] ?? false)],
+                     (array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/rest/wlanconf')['data'] ?? []));
+                 return ['console' => $c, 'site' => $site, 'wlans' => $rows];
+             }],
+            ['name' => 'unifi_wlan_set', 'write' => true,
+             'description' => 'แก้ SSID (WLAN) ของ UniFi: bands (2g/5g/both), min_rate_2g_mbps / min_rate_5g_mbps (ตัด rate ต่ำ เช่น 2g = 12, 0 = ปิด), enabled, bss_transition, fast_roaming_enabled, hide_ssid · ไม่แก้รหัสผ่าน · เรียกครั้งแรกโดยไม่ส่ง confirm จะได้แผนจาก → เป็น · AP ที่ปล่อย SSID นี้ provision ใหม่ client หลุดสั้น ๆ',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'ssid' => ['string', 'ชื่อ SSID', true],
+                 'bands' => ['string', '2g, 5g หรือ both', false], 'min_rate_2g_mbps' => ['number', '1, 2, 5.5, 6, 9, 11, 12, 18, 24 … (0 = ปิด)', false],
+                 'min_rate_5g_mbps' => ['number', '6, 9, 12, 18, 24 … (0 = ปิด)', false], 'enabled' => ['boolean', 'เปิด/ปิด SSID', false],
+                 'bss_transition' => ['boolean', '802.11v ช่วยย้าย AP', false], 'fast_roaming_enabled' => ['boolean', '802.11r (อุปกรณ์เก่าบางรุ่นต่อไม่ได้)', false],
+                 'hide_ssid' => ['boolean', 'ซ่อนชื่อ SSID', false]],
+             'preview' => fn($a) => $this->wlanApply($a, false),
+             'fn' => fn($a) => $this->wlanApply($a, true)],
+            ['name' => 'unifi_meshing_set', 'write' => true,
+             'description' => 'เปิด/ปิด Wireless Meshing ของทั้ง site UniFi (ปิด = AP ต่อ mesh แทนสายไม่ได้ กันอาการ AP หลุดสายแล้วไปเกาะ mesh) · ก่อนปิดตรวจด้วย unifi_radio_settings ว่าไม่มี AP ที่ uplink เป็น mesh อยู่',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'enabled' => ['boolean', 'true = เปิด, false = ปิด', true]],
+             'preview' => fn($a) => $this->meshApply($a, false),
+             'fn' => fn($a) => $this->meshApply($a, true)],
             ['name' => 'unifi_cloud_overview', 'write' => false, 'description' => 'ภาพรวมจาก UniFi Site Manager (cloud): ทุก console, site และอุปกรณ์ในบัญชี UI รวมตัวที่ออฟไลน์',
              'fn' => function () {
                  $k = $this->cloudKey();
@@ -488,6 +756,6 @@ final class Unifi
                  return ['consoles' => $hosts, 'devices' => $devices,
                      'offline' => array_values(array_filter($devices, fn($d) => strtolower((string)$d['status']) !== 'online'))];
              }],
-        ];
+        ], $this->extraTools($one));
     }
 }

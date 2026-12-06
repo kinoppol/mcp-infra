@@ -6,6 +6,8 @@ use Mcp\{Config, Db};
 /** FreeRADIUS ที่เก็บข้อมูลใน MariaDB (schema มาตรฐานของ rlm_sql) */
 final class Radius
 {
+    use RadiusExtra;
+
     public function __construct(private Config $c) {}
     private function q(string $sql, array $p = []): array { $s = Db::pdo($this->c)->prepare($sql); $s->execute($p); return $s->fetchAll(); }
     private function x(string $sql, array $p = []): int { $s = Db::pdo($this->c)->prepare($sql); $s->execute($p); return $s->rowCount(); }
@@ -13,7 +15,7 @@ final class Radius
     public function tools(): array
     {
         $user = ['username' => ['string', 'ชื่อผู้ใช้', true]];
-        return [
+        return array_merge([
             ['name' => 'radius_online_users', 'write' => false, 'description' => 'ผู้ใช้ที่กำลังออนไลน์ (session ที่ยังไม่ปิด)',
              'fn' => fn() => $this->q("SELECT username, nasipaddress, framedipaddress, callingstationid AS mac, acctstarttime,
                     ROUND(acctinputoctets/1048576,1) AS upload_mb, ROUND(acctoutputoctets/1048576,1) AS download_mb
@@ -65,6 +67,6 @@ final class Radius
                  foreach (['radcheck', 'radreply', 'radusergroup'] as $t) $n += $this->x("DELETE FROM $t WHERE username=?", [$a['username']]);
                  return $n ? "ลบ {$a['username']} แล้ว" : throw new \RuntimeException('ไม่พบผู้ใช้');
              }],
-        ];
+        ], $this->extraTools());
     }
 }

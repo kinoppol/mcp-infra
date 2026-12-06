@@ -12,6 +12,8 @@ use Mcp\{Config, HttpClient};
  */
 final class Omada
 {
+    use OmadaExtra;
+
     private array $hosts;
     /** @var array<string, string> */
     private array $token = [];
@@ -165,7 +167,7 @@ final class Omada
                 'site' => ['string', 'ชื่อ site (ไม่ระบุ = ทุก site)', false]];
         $devKeys = ['name', 'mac', 'ip', 'model', 'type', 'status', 'statusCategory', 'firmwareVersion', 'version', 'uptime', 'clientNum', 'cpuUtil', 'memUtil'];
         $cliKeys = ['name', 'hostName', 'mac', 'ip', 'ssid', 'apName', 'apMac', 'switchName', 'port', 'rssi', 'snr', 'signalLevel', 'wireless', 'vid', 'activity', 'trafficDown', 'trafficUp', 'uptime', 'authStatus', 'radioId', 'channel'];
-        return [
+        return array_merge([
             ['name' => 'omada_controllers', 'write' => false, 'description' => 'รายชื่อ Omada controller ที่ตั้งค่าไว้',
              'fn' => fn() => array_map(fn($n, $h) => ['controller' => $n, 'url' => $h['url']], array_keys($this->hosts), $this->hosts)],
             ['name' => 'omada_sites', 'write' => false, 'description' => 'site ทั้งหมดใน Omada controller',
@@ -247,7 +249,7 @@ final class Omada
             ['name' => 'omada_client_reconnect', 'write' => true, 'description' => 'เตะเครื่องให้ต่อ WiFi ใหม่ (หลุดไม่กี่วินาที)',
              'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'mac' => ['string', 'MAC ของเครื่อง', true]],
              'fn' => fn($a) => $this->clientAction($a, 'reconnect')],
-        ];
+        ], $this->extraTools($one));
     }
 
     private function clientAction(array $a, string $act): array

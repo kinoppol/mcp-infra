@@ -10,6 +10,8 @@ use Mcp\{Config, HttpClient};
  */
 final class Proxmox
 {
+    use ProxmoxExtra;
+
     /** @var array<string, HttpClient> */
     private array $http = [];
     /** @var array<string, array{url:string,token_id:string,token_secret:string,verify_ssl:bool}> */
@@ -136,7 +138,7 @@ final class Proxmox
              'description' => 'สถานะ backup: งาน backup ที่ตั้งไว้, งาน vzdump ล่าสุด (สำเร็จ/ล้มเหลว), และเครื่องที่ไม่มี backup หรือ backup เก่ากว่า max_age_hours (ไม่ระบุ host = ทุกเครื่อง)',
              'params' => $hostAll + ['max_age_hours' => ['integer', 'ถือว่า backup เก่าเกินเมื่อเกินกี่ชั่วโมง (ค่าเริ่มต้น 36)', false]],
              'fn' => fn($a) => $this->backupStatus($a)],
-        ], $this->moreTools($host, $hostAll), $this->lxcCreateTools(), $this->ctTools());
+        ], $this->moreTools($host, $hostAll), $this->lxcCreateTools(), $this->ctTools(), $this->extraTools($host, $hostAll));
     }
 
     // ------------------------------------------------------------------

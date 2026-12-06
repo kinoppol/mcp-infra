@@ -10,6 +10,8 @@ use Mcp\{Config, HttpClient};
  */
 final class Pfsense
 {
+    use PfsenseExtra;
+
     /** @var array<string, HttpClient> */
     private array $http = [];
     private array $hosts;
@@ -100,7 +102,7 @@ final class Pfsense
                  $this->api($h)->request('POST', '/firewall/apply');
                  return ['host' => $h, 'result' => $r['data'] ?? $r];
              }],
-        ], $this->moreTools($one, $all));
+        ], $this->moreTools($one, $all), $this->extraTools($one, $all));
     }
 
     /** หา alias ตามชื่อ */

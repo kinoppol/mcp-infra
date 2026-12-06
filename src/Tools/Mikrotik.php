@@ -13,6 +13,8 @@ use Mcp\{Config, HttpClient};
  */
 final class Mikrotik
 {
+    use MikrotikExtra;
+
     private array $hosts;
 
     public function __construct(private Config $c)
@@ -209,7 +211,7 @@ final class Mikrotik
         $all = ['router' => ['string', "ชื่อเครื่อง MikroTik: $names (ไม่ระบุ = ทุกเครื่อง)", false]];
         $search = ['search' => ['string', 'คำค้น (ไม่ใส่ = ทั้งหมด)', false]];
 
-        return [
+        return array_merge([
             // ======================================================== อ่าน
             ['name' => 'mt_hosts', 'write' => false, 'description' => 'รายชื่อเครื่อง MikroTik (router/สวิตช์) ที่ตั้งค่าไว้ — ใช้เป็นค่า router ของ tool mt_* อื่น',
              'fn' => fn() => array_map(fn($n, $h) => ['router' => $n, 'url' => $h['url']], array_keys($this->hosts), $this->hosts)],
@@ -608,6 +610,6 @@ final class Mikrotik
                  $now = $w['back_online'] ? (string)(((array)$this->get($r, '/system/routerboard'))['current-firmware'] ?? '') : '';
                  return ['router' => $r, 'from' => $cur, 'to' => $up, 'now' => $now, 'success' => $now === $up, 'wait' => $w];
              }],
-        ];
+        ], $this->extraTools($one, $all, $search));
     }
 }
