@@ -636,6 +636,7 @@ final class App
             $m = $e->getMessage();
             if (str_contains($m, 'HTTP 401') || str_contains($m, 'HTTP 403')) $m .= ' — key/secret ไม่ถูกต้อง หรือสิทธิ์ไม่พอ';
             elseif (str_contains($m, 'HTTP 404')) $m .= ' — ไม่พบ API: ตรวจ URL/Path และว่าติดตั้ง/เปิด API แล้ว';
+            elseif (str_contains($m, 'wrong version number')) $m .= ' — พอร์ตนี้เป็น HTTP ไม่ใช่ HTTPS: เปลี่ยน URL เป็น http:// หรือใช้พอร์ต HTTPS ของหน้าเว็บ';
             elseif (str_contains($m, 'SSL') || str_contains($m, 'certificate')) $m .= ' — ใบรับรองเป็น self-signed ให้ปิด "ตรวจใบรับรอง SSL"';
             elseif (str_contains($m, 'timed out') || str_contains($m, 'Could not connect') || str_contains($m, 'Failed to connect')) $m .= ' — เชื่อมต่อไม่ได้: ตรวจ IP/พอร์ต และไฟร์วอลล์';
             $this->json(['ok' => false, 'message' => mb_substr($m, 0, 500)]);
