@@ -4,7 +4,7 @@ $csrf = '<input type="hidden" name="_csrf" value="' . h($app->csrf()) . '">';
 $help = [
     'pfsense' => 'ติดตั้งแพ็กเกจ REST API v2 (github.com/pfrest/pfSense-pkg-RESTAPI) → System › REST API › Settings เปิดใช้ + Authentication = API Key → System › REST API › Keys สร้าง key (ใช้ user สิทธิ์จำกัด) และจำกัด IP ที่เรียกได้ · URL ไม่ต้องใส่ /api/v2',
     'omada' => 'Controller 5.9 ขึ้นไป: Settings › Platform Integration › Open API › Add New App → โหมด Client Credentials, สิทธิ์เริ่มที่ Viewer → คัดลอก Client ID, Client Secret, Omada ID และ Interface Access Address (ใช้เป็น URL) · Cloud-Based Controller ใช้ URL northbound ที่แสดงในหน้านั้น',
-    'unifi' => 'UniFi Network › Settings › Integrations สร้าง API key ของ console นั้น · UDM/UCG/Cloud Key Gen2+/UniFi OS Server ใช้ Path ค่าเริ่มต้น /proxy/network/integration · Network Application ที่ติดตั้งเองบางรุ่นใช้ /integration',
+    'unifi' => 'UniFi Network › Settings (ไอคอนเฟือง) › Control Plane › แท็บ Integrations › Create API Key (Network 9.x ขึ้นไป — ถ้าไม่มีให้อัปเดตที่ Settings › Updates) · key แสดงครั้งเดียว และมีสิทธิ์เท่ากับบัญชีที่สร้าง · UDM/UCG/Cloud Key Gen2+/UniFi OS Server ใช้ Path ค่าเริ่มต้น /proxy/network/integration · Network Application ที่ติดตั้งเองบางรุ่นใช้ /integration',
 ];
 $field = function (array $f, array $v) {
     [$k, $label, $kind, $ph, $req] = $f;
