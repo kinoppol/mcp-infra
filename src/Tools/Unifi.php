@@ -112,6 +112,33 @@ final class Unifi
         });
     }
 
+    /**
+     * API แบบดั้งเดิมของ UniFi Network (/proxy/network/api/...) — ใช้ X-API-KEY เดียวกันได้บน UniFi OS รุ่นใหม่
+     * ใช้เฉพาะสิ่งที่ Network API ทางการยังไม่มี (firmware, locate)
+     */
+    private function legacy(string $c, string $method, string $path, ?array $body = null): array
+    {
+        $h = $this->hosts[$c];
+        $base = $h['url'] . (str_starts_with($h['path'], '/proxy/network') ? '/proxy/network' : '');
+        $r = (new HttpClient($base, ['X-API-KEY: ' . $h['api_key'], 'Accept: application/json'], $h['verify_ssl']))->request($method, $path, $body);
+        if (is_array($r) && (($r['meta']['rc'] ?? 'ok') !== 'ok')) throw new \RuntimeException('UniFi: ' . ($r['meta']['msg'] ?? 'error'));
+        return is_array($r) ? $r : [];
+    }
+
+    /** หา site_ref + อุปกรณ์ตาม MAC */
+    private function legacyDevice(string $c, array $a): array
+    {
+        $sites = $this->sites($c, ['site' => $a['site'] ?? '']);
+        if (count($sites) !== 1) throw new \InvalidArgumentException('ต้องระบุ site');
+        $ref = (string)($sites[0]['internalReference'] ?? 'default');
+        $mac = strtolower(preg_replace('/[^0-9a-fA-F]/', '', (string)$a['mac']) ?? '');
+        if (strlen($mac) !== 12) throw new \InvalidArgumentException('MAC ไม่ถูกต้อง');
+        foreach ((array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/stat/device')['data'] ?? []) as $d) {
+            if (str_replace(':', '', strtolower((string)($d['mac'] ?? ''))) === $mac) return [$ref, $d];
+        }
+        throw new \InvalidArgumentException('ไม่พบอุปกรณ์ MAC นี้ใน site ' . ($sites[0]['name'] ?? $ref));
+    }
+
     private function cloudKey(): string
     {
         $k = (string)$this->c->get('UNIFI_SITE_MANAGER_KEY', '');
@@ -206,6 +233,52 @@ final class Unifi
              }],
             ['name' => 'unifi_cloud_sites', 'write' => false, 'description' => 'site ทั้งหมดในบัญชี UI (Site Manager) พร้อมสถิติจำนวนอุปกรณ์/client',
              'fn' => fn() => self::cloudAll($this->cloudKey(), '/sites')],
+            ['name' => 'unifi_firmware_status', 'write' => false,
+             'description' => 'firmware ของอุปกรณ์ UniFi และเวอร์ชันของ controller: เวอร์ชันปัจจุบัน, มีอัปเดตหรือไม่ (upgradable), เวอร์ชันที่จะอัปเดตเป็น — กรองเฉพาะที่อัปเดตได้ได้',
+             'params' => $all + ['upgradable_only' => ['boolean', 'แสดงเฉพาะที่มี firmware ใหม่', false]],
+             'fn' => function ($a) {
+                 $r = NetHosts::each(NetHosts::targets($this->hosts, $a, 'console', 'UniFi console'), 'console', function ($c) use ($a) {
+                     $rows = [];
+                     foreach ($this->sites($c, $a) as $s) {
+                         $ref = (string)($s['internalReference'] ?? 'default');
+                         foreach ((array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/stat/device')['data'] ?? []) as $d) {
+                             if (!empty($a['upgradable_only']) && empty($d['upgradable'])) continue;
+                             $rows[] = ['site' => $s['name'] ?? $ref, 'site_ref' => $ref, 'name' => $d['name'] ?? '', 'model' => $d['model'] ?? '', 'mac' => $d['mac'] ?? '',
+                                 'state' => (int)($d['state'] ?? 0) === 1 ? 'online' : 'offline', 'version' => $d['version'] ?? '',
+                                 'upgradable' => !empty($d['upgradable']), 'upgrade_to' => $d['upgrade_to_firmware'] ?? null];
+                         }
+                     }
+                     return $rows;
+                 });
+                 $ctrl = [];
+                 foreach (NetHosts::targets($this->hosts, $a, 'console', 'UniFi console') as $c) {
+                     try {
+                         $si = (array)(($this->legacy($c, 'GET', '/api/s/default/stat/sysinfo')['data'] ?? [])[0] ?? []);
+                         $ctrl[$c] = ['network_version' => $si['version'] ?? null, 'update_available' => $si['update_available'] ?? null, 'update_downloaded' => $si['update_downloaded'] ?? null];
+                     } catch (\Throwable $e) { $ctrl[$c] = 'อ่านไม่ได้: ' . mb_substr($e->getMessage(), 0, 120); }
+                 }
+                 return ['controller' => $ctrl, 'devices' => $r];
+             }],
+            ['name' => 'unifi_device_upgrade', 'write' => true,
+             'description' => 'อัปเดต firmware อุปกรณ์ UniFi หนึ่งตัวเป็นเวอร์ชันที่ controller แนะนำ — อุปกรณ์จะรีบูต (ผู้ใช้ที่ต่ออยู่หลุด 2–5 นาที) ทำได้เฉพาะตัวที่ upgradable=true — แจ้งผู้ใช้ก่อนขออนุมัติ',
+             'params' => $one + ['site' => ['string', 'ชื่อ site หรือ site_ref (จาก unifi_firmware_status)', true], 'mac' => ['string', 'MAC ของอุปกรณ์', true]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a);
+                 [$ref, $dev] = $this->legacyDevice($c, $a);
+                 if (empty($dev['upgradable'])) throw new \InvalidArgumentException('อุปกรณ์นี้ไม่มี firmware ใหม่ (upgradable=false) — ไม่ได้สั่งอะไร');
+                 if ((int)($dev['state'] ?? 0) !== 1) throw new \InvalidArgumentException('อุปกรณ์ออฟไลน์อยู่ — สั่งอัปเดตไม่ได้');
+                 $this->legacy($c, 'POST', '/api/s/' . rawurlencode($ref) . '/cmd/devmgr', ['cmd' => 'upgrade', 'mac' => $dev['mac']]);
+                 return ['console' => $c, 'device' => $dev['name'] ?? $dev['mac'], 'from' => $dev['version'] ?? '', 'to' => $dev['upgrade_to_firmware'] ?? '(ตาม controller)', 'result' => 'สั่งอัปเดตแล้ว อุปกรณ์จะรีบูตเองเมื่อติดตั้งเสร็จ'];
+             }],
+            ['name' => 'unifi_device_locate', 'write' => true, 'description' => 'สั่งไฟ LED ของอุปกรณ์ UniFi กระพริบ เพื่อหาตัวเครื่องจริง (on = เริ่ม, off = หยุด) — ไม่กระทบผู้ใช้',
+             'params' => $one + ['site' => ['string', 'ชื่อ site หรือ site_ref', true], 'mac' => ['string', 'MAC ของอุปกรณ์', true], 'on' => ['boolean', 'true = กระพริบ, false = หยุด (ค่าเริ่มต้น true)', false]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a);
+                 [$ref, $dev] = $this->legacyDevice($c, $a);
+                 $on = $a['on'] ?? true;
+                 $this->legacy($c, 'POST', '/api/s/' . rawurlencode($ref) . '/cmd/devmgr', ['cmd' => $on ? 'set-locate' : 'unset-locate', 'mac' => $dev['mac']]);
+                 return ['console' => $c, 'device' => $dev['name'] ?? $dev['mac'], 'locate' => (bool)$on];
+             }],
             ['name' => 'unifi_cloud_overview', 'write' => false, 'description' => 'ภาพรวมจาก UniFi Site Manager (cloud): ทุก console, site และอุปกรณ์ในบัญชี UI รวมตัวที่ออฟไลน์',
              'fn' => function () {
                  $k = $this->cloudKey();

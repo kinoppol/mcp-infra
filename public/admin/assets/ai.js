@@ -4,18 +4,43 @@
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
-/** markdown อย่างง่ายแบบปลอดภัย (escape ก่อนเสมอ): ```code```, `code`, **bold**, หัวข้อ, ลิสต์ */
+/** markdown อย่างง่ายแบบปลอดภัย (escape ก่อนเสมอ): ```code```, `code`, **bold**, หัวข้อ, ลิสต์, ตาราง */
+const inline = t => esc(t)
+  .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+  .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+
+function mdTable(lines) {
+  const cells = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  const rows = lines.filter(l => !/^[\s|:\-]+$/.test(l));   // ตัดบรรทัดคั่น |---|---|
+  const wrap = el('div', 'mdtable-wrap');
+  const t = el('table', 'mdtable');
+  rows.forEach((l, i) => {
+    const tr = el('tr');
+    cells(l).forEach(c => { const td = el(i === 0 ? 'th' : 'td'); td.innerHTML = inline(c); tr.append(td); });
+    (i === 0 ? (t.tHead || t.createTHead()) : (t.tBodies[0] || t.createTBody())).append(tr);
+  });
+  wrap.append(t);
+  return wrap;
+}
+
+function mdText(part) {
+  const html = inline(part)
+    .replace(/^#{1,4} (.+)$/gm, '<b class="mdh">$1</b>')
+    .replace(/^\s*[-*] (.+)$/gm, '• $1');
+  const d = el('div', 'mdtext'); d.innerHTML = html; return d;
+}
+
 function renderText(text) {
   const box = el('div', 'md');
   String(text || '').split(/```/).forEach((part, i) => {
-    if (i % 2 === 1) { const pre = el('pre', 'code', part.replace(/^[\w-]*\n/, '')); box.append(pre); return; }
+    if (i % 2 === 1) { box.append(el('pre', 'code', part.replace(/^[\w-]*\n/, ''))); return; }
     if (!part.trim()) return;
-    const html = esc(part)
-      .replace(/`([^`\n]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
-      .replace(/^#{1,4} (.+)$/gm, '<b class="mdh">$1</b>')
-      .replace(/^\s*[-*] (.+)$/gm, '• $1');
-    const d = el('div', 'mdtext'); d.innerHTML = html; box.append(d);
+    // แยกบล็อกตาราง (บรรทัดที่ขึ้นต้นด้วย | ติดกันตั้งแต่ 2 บรรทัด) ออกจากข้อความปกติ
+    let buf = [], tbl = [];
+    const flushText = () => { const t = buf.join('\n'); if (t.trim()) box.append(mdText(t.replace(/^\n+|\n+$/g, ''))); buf = []; };
+    const flushTbl = () => { if (tbl.length >= 2) { flushText(); box.append(mdTable(tbl)); } else buf.push(...tbl); tbl = []; };
+    part.split('\n').forEach(l => { if (/^\s*\|.*\|\s*$/.test(l)) tbl.push(l); else { flushTbl(); buf.push(l); } });
+    flushTbl(); flushText();
   });
   return box;
 }
