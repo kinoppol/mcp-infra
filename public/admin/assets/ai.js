@@ -299,7 +299,8 @@ function handleEvent(e, ctx) {
   if (e.type === 'tool_done') { const row = turn?.stepMap.get(e.id); if (row) setStep(row, e.ok ? 'ok' : 'bad'); }
   if (e.type === 'message') { ctx.seen.add(e.message.id); addMessage(e.message, true); }
   if (e.type === 'done') {
-    (e.messages || []).forEach(m => { if (!ctx.seen.has(m.id)) addMessage(m, true); });
+    // ข้อความของผู้ใช้แสดงไปแล้วตอนกดส่ง จึงข้าม (กันฟองข้อความซ้ำ)
+    (e.messages || []).forEach(m => { if (m.role !== 'user' && !ctx.seen.has(m.id)) addMessage(m, true); });
     hideThinking();
     showPending(e.pending, e.chat);
     if (!e.ok || e.error) {
