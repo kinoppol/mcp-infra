@@ -277,4 +277,5 @@ body.bare .narrow h1 b{color:var(--sig)}
 .approve-args{margin:4px 0 0 26px}
 .aiauto{max-width:820px;margin:0 auto 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.84rem;padding:6px 12px;border:1px dashed var(--warn);border-radius:10px;background:var(--warnbg)}
 .aiauto .btn{margin-left:auto}
+.aiauto[hidden]{display:none}
 .step-auto{font-size:.72rem;color:var(--warn);margin-left:6px}

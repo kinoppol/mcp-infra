@@ -95,7 +95,7 @@ final class AiContext
         $used = mb_strlen(implode("\n", $lines));
         foreach ($rows as $i => $r) {
             $line = implode(' | ', array_map(fn($c) => self::scalar(((array)$r)[$c] ?? null), $cols));
-            if ($used + mb_strlen($line) + 40 > $limit) { $lines[] = '…(อีก ' . (count($rows) - $i) . ' แถว จากทั้งหมด ' . count($rows) . ' — ใช้ตัวกรองของ tool เพื่อดูเฉพาะที่ต้องการ)'; break; }
+            if ($used + mb_strlen($line) + 40 > $limit) { $lines[] = '…(ตัดไป ' . (count($rows) - $i) . ' แถว — ข้อมูลจริงมีทั้งหมด ' . count($rows) . ' แถว ตามบรรทัดแรก อย่าสรุปจากเฉพาะแถวที่เห็น ใช้ตัวกรองของ tool เพื่อดูส่วนที่ต้องการ)'; break; }
             $lines[] = $line; $used += mb_strlen($line) + 1;
         }
         return implode("\n", $lines);
@@ -107,15 +107,18 @@ final class AiContext
      */
     public static function fit(array $msgs, int $budget, bool $small): array
     {
-        $lastTool = null;
+        // ผล tool ของงานปัจจุบัน (หลังข้อความล่าสุดของผู้ใช้) ได้พื้นที่เต็ม — งานหลายขั้นต้องใช้ผลของขั้นก่อน ๆ
+        // ผลของรอบสนทนาเก่าเท่านั้นที่ถูกย่อสั้น
         $msgs = array_values($msgs);
-        foreach ($msgs as $i => $m) if ($m['role'] === 'tool') $lastTool = $i;
-        foreach ([[$small ? 3500 : 12000, $small ? 500 : 2000], [2000, 300], [1200, 200], [700, 150]] as [$recent, $old]) {
+        $lastUser = 0;
+        foreach ($msgs as $i => $m) if ($m['role'] === 'user') $lastUser = $i;
+        $tiers = $small ? [[3500, 600], [2500, 300], [1600, 200], [1000, 150], [600, 100]] : [[12000, 2000], [6000, 800], [3000, 300], [1500, 200]];
+        foreach ($tiers as [$recent, $old]) {
             $out = array_values($msgs);
             foreach ($out as $i => &$m) {
                 unset($m['raw']);
                 if ($m['role'] === 'tool') {
-                    foreach ($m['results'] as &$r) $r['text'] = self::compact((string)$r['text'], $i === $lastTool ? $recent : $old);
+                    foreach ($m['results'] as &$r) $r['text'] = self::compact((string)$r['text'], $i > $lastUser ? $recent : $old);
                     unset($r);
                 }
                 if ($m['role'] === 'assistant' && $i !== array_key_last($out) && mb_strlen((string)($m['text'] ?? '')) > 1500) $m['text'] = mb_substr($m['text'], 0, 1500) . '…';
