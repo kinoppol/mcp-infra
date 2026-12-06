@@ -55,6 +55,10 @@
 - [x] อุปกรณ์เครือข่าย: pfSense หลายเครื่อง + TP-Link Omada + UniFi (หน้า admin › อุปกรณ์เครือข่าย) — **ยังไม่ได้ทดสอบกับอุปกรณ์จริง**
 - [x] เปิด/ปิด tool รายตัว (หน้า admin › เปิด/ปิด tool → `DISABLED_TOOLS`) · Proxmox tool เพิ่มเป็น 44 ตัว (ทดสอบตัวอ่านกับเครื่องจริงแล้ว;
       pve_node_updates / pve_node_syslog / pve_storage_content ต้องเพิ่มสิทธิ์ token: Sys.Modify, Sys.Syslog, Datastore.Audit)
+- [x] ผู้ช่วย AI กับโมเดลเล็ก (เช่น 8B / 16k token): จำขนาด context จาก error อัตโนมัติ (`mgr_ai_models.context_window`), ย่อผล tool
+      เป็นตาราง + สรุปจำนวน, ตัดประวัติเก่า, ส่งเฉพาะ tool ที่เกี่ยวกับคำถาม และแบ่งงานเป็นขั้นก่อนทำ (`src/Admin/AiContext.php`)
+- [x] UniFi: `unifi_offline_since`, `unifi_events` (system-log v2), `unifi_restart_batch` (รีสตาร์ทเป็นชุดอัตโนมัติ — ทดสอบกับ fake server เท่านั้น),
+      `unifi_wait_device`, firmware tools · เวลาทั้งระบบใช้ `TIMEZONE` (ค่าเริ่มต้น Asia/Bangkok — php.ini ของ XAMPP ตั้ง Europe/Berlin)
 - [x] 2FA (TOTP — Google/Microsoft Authenticator ฯลฯ) เปิด/ปิดได้ที่หน้า บัญชีผู้ใช้ ถามทั้งตอนล็อกอิน admin และ OAuth ของ Claude
       มีรหัสสำรอง 8 ชุด (hash) · secret เข้ารหัสด้วย `logs/ai-secret.key` (ไฟล์นี้หาย = ต้องปิด 2FA ทาง DB:
       `UPDATE mgr_users SET totp_secret=NULL WHERE username='…'`) · QR สร้างในเครื่องด้วย `src/Admin/Qr.php`

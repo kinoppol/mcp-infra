@@ -52,6 +52,9 @@ return [
     ],
     'UNIFI_SITE_MANAGER_KEY' => '',
 
+    // time zone ของเวลาทั้งหมดในระบบ (ค่าเริ่มต้น Asia/Bangkok)
+    'TIMEZONE' => 'Asia/Bangkok',
+
     // tool ที่ปิดไว้ (จัดการที่หน้า admin › เปิด/ปิด tool)
     'DISABLED_TOOLS' => [],
 

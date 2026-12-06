@@ -11,7 +11,8 @@ final class AiStore
     /** สร้างตารางถ้ายังไม่มี (ผู้ใช้ที่ล็อกอินค้างไว้ก่อนอัปเดตจะยังไม่ได้ migrate) */
     public function ensure(): void
     {
-        if (!$this->db->query("SHOW TABLES LIKE 'mgr_ai_providers'")->fetchColumn()) {
+        if (!$this->db->query("SHOW TABLES LIKE 'mgr_ai_providers'")->fetchColumn()
+            || !$this->db->query("SHOW COLUMNS FROM mgr_ai_models LIKE 'context_window'")->fetchColumn()) {
             Store::migrate($this->db, $this->root . '/sql/manager.sql');
         }
     }
@@ -171,7 +172,7 @@ final class AiStore
     /** โมเดล + ผู้ให้บริการ + key สำหรับเรียก API (null ถ้าถูกปิด) */
     public function modelForChat(int $modelRef): ?array
     {
-        $s = $this->db->prepare('SELECT m.id, m.model_id, p.id AS provider_id, p.name AS provider, p.kind, p.base_url, p.preset, p.api_key
+        $s = $this->db->prepare('SELECT m.id, m.model_id, m.context_window, p.id AS provider_id, p.name AS provider, p.kind, p.base_url, p.preset, p.api_key
             FROM mgr_ai_models m JOIN mgr_ai_providers p ON p.id = m.provider_id WHERE m.id = ? AND m.enabled = 1 AND p.enabled = 1');
         $s->execute([$modelRef]);
         $r = $s->fetch();
@@ -224,6 +225,11 @@ final class AiStore
         if (!$this->chat($id, $uid)) return;
         $this->db->prepare('DELETE FROM mgr_ai_messages WHERE chat_id = ?')->execute([$id]);
         $this->db->prepare('DELETE FROM mgr_ai_chats WHERE id = ?')->execute([$id]);
+    }
+
+    public function setModelContext(int $modelId, ?int $tokens): void
+    {
+        $this->db->prepare('UPDATE mgr_ai_models SET context_window = ? WHERE id = ?')->execute([$tokens ?: null, $modelId]);
     }
 
     public function messages(int $chatId): array

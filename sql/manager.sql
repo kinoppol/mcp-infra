@@ -75,9 +75,12 @@ CREATE TABLE IF NOT EXISTS mgr_ai_models (
   model_id VARCHAR(200) NOT NULL,
   label VARCHAR(200) NOT NULL DEFAULT '',
   enabled TINYINT(1) NOT NULL DEFAULT 0,
+  context_window INT UNSIGNED NULL,
   PRIMARY KEY (id),
   UNIQUE KEY uq_model (provider_id, model_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- ขนาด context ของโมเดล (token) — เรียนรู้อัตโนมัติจาก error ของผู้ให้บริการ หรือกรอกเองในหน้า ผู้ให้บริการ AI
+ALTER TABLE mgr_ai_models ADD COLUMN IF NOT EXISTS context_window INT UNSIGNED NULL;
 
 CREATE TABLE IF NOT EXISTS mgr_ai_chats (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,

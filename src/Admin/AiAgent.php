@@ -60,9 +60,19 @@ final class AiAgent
             . "- ก่อนอัปเดตหรือแก้ไข container/VM ที่สำคัญ ให้เสนอ snapshot ก่อน\n"
             . "- ถ้า tool ล้มเหลว ให้อธิบายสาเหตุและวิธีแก้ อย่าลองซ้ำแบบเดิมหลายครั้ง\n"
             . "- หลังสั่งรีสตาร์ท/อัปเดต/power-cycle อุปกรณ์ ให้เรียก tool *_wait_device รอจนกลับมาออนไลน์ก่อนสรุปหรือไปตัวถัดไป อย่าเช็กสถานะทันทีแล้วสรุปว่าค้าง — ถ้า wait หมดเวลา ค่อยรายงานและเสนอทางเลือก\n"
+            . "- ถ้าผู้ใช้ขอรีสตาร์ทอุปกรณ์หลายตัว และยังไม่ได้บอกวิธี ให้เสนอ 2 แบบให้เลือกก่อน: (ก) อัตโนมัติเป็นชุด — ใช้ unifi_restart_batch สั่งทีละ 2–3 ตัว รอจนกลับมาแล้วทำตัวต่อไปเอง ผู้ใช้ไปทำอย่างอื่นได้ (ข) ทีละตัวโดยผู้ใช้ตอบเองทุกตัว · ถ้าผู้ใช้เลือก (ก) ห้ามถามระหว่างทาง ให้รายงานผลรวมตอนจบ\n"
+            . "- ถามว่าอุปกรณ์/site ออฟไลน์ตั้งแต่เมื่อไร ใช้ unifi_offline_since (และ unifi_events ถ้าต้องการรายละเอียดเหตุการณ์)\n"
             . "- การตั้งค่าและสถานะระบบเปลี่ยนได้ตลอด: ทุกครั้งที่ผู้ใช้ถามเรื่องสถานะ ให้เรียก tool ใหม่ อย่าคัดลอกคำตอบหรือ error เดิมจากข้อความก่อนหน้าในห้องนี้\n"
             . "- ระบบที่ตั้งค่าไว้ (ใช้เฉพาะ tool ของระบบเหล่านี้ ถ้าผู้ใช้ถามถึงระบบที่ไม่มี ให้บอกว่ายังไม่ได้ตั้งค่า):\n" . $this->inventory()
-            . '- วันที่ปัจจุบัน: ' . date('Y-m-d');
+            . '- เวลาปัจจุบัน: ' . date('Y-m-d H:i') . ' ' . self::tzLabel() . "
+"
+            . '- เวลาในผลลัพธ์ของ tool ทุกตัวเป็น ' . self::tzLabel() . " (ยกเว้นค่าที่ลงท้ายด้วย Z ซึ่งเป็น UTC ให้แปลงก่อน) — เวลาที่ตอบผู้ใช้ทุกครั้งให้ระบุ time zone เช่น \"00:49 น. (เวลาไทย UTC+7)\"";
+    }
+
+    public static function tzLabel(): string
+    {
+        $tz = date_default_timezone_get();
+        return $tz . ' (UTC' . date('P') . ')';
     }
 
     private function inventory(): string
@@ -73,8 +83,29 @@ final class AiAgent
         foreach ($this->configured() as $k => $names) {
             if (!$names) continue;
             $out .= '  • ' . $label[$k] . (in_array($k, ['radius_', 'unifi_cloud_'], true) ? '' : ': ' . implode(', ', $names)) . "\n";
+            if ($k === 'unifi_' || $k === 'omada_') foreach ($this->siteNames($k) as $ctl => $sites)
+                $out .= "      - $ctl (ชื่อ console/controller ไม่ใช่ชื่อ site) มี site: " . implode(', ', $sites) . "\n";
         }
         return $out ?: "  • (ยังไม่ได้ตั้งค่าระบบใด)\n";
+    }
+
+    /** @var array<string, array<string, list<string>>> ชื่อ site ต่อ controller (แคชตลอดคำขอนี้) */
+    private array $siteCache = [];
+
+    private function siteNames(string $prefix): array
+    {
+        if (isset($this->siteCache[$prefix])) return $this->siteCache[$prefix];
+        $out = [];
+        try {
+            $r = json_decode($this->server->callTool($prefix === 'unifi_' ? 'unifi_sites' : 'omada_sites', [], false)['text'], true);
+            foreach ((array)($r['items'] ?? $r) as $row) {
+                $ctl = (string)($row['console'] ?? $row['controller'] ?? '');
+                $name = (string)($row['name'] ?? '');
+                $ref = (string)($row['internalReference'] ?? '');
+                if ($ctl !== '' && $name !== '') $out[$ctl][] = $name . ($ref !== '' && $ref !== $name ? " (ภายในเรียก $ref)" : '');
+            }
+        } catch (\Throwable) {}
+        return $this->siteCache[$prefix] = $out;
     }
 
     /** ส่งข้อความใหม่ของผู้ใช้ */
@@ -97,7 +128,11 @@ final class AiAgent
                 ($this->log)('ai_tool_denied', $c['name'], json_encode($c['args'], JSON_UNESCAPED_UNICODE));
                 continue;
             }
-            $results[] = $this->exec($c, $isWrite);
+            $this->emit(['type' => 'tool_start', 'id' => $c['id'], 'name' => $c['name']]);
+            \Mcp\Tools\Progress::$listener = fn(string $t) => $this->emit(['type' => 'tool_progress', 'id' => $c['id'], 'text' => $t]);
+            $results[] = $res = $this->exec($c, $isWrite);
+            \Mcp\Tools\Progress::$listener = null;
+            $this->emit(['type' => 'tool_done', 'id' => $c['id'], 'name' => $c['name'], 'ok' => !$res['is_error']]);
         }
         $first = $this->ai->addMessage($chat['id'], ['role' => 'tool', 'results' => $results]);
         $this->ai->updateChat($chat['id'], ['pending' => null]);
@@ -114,25 +149,66 @@ final class AiAgent
         return ['id' => $c['id'], 'name' => $c['name'], 'text' => $text, 'is_error' => $r['isError']];
     }
 
+    /** context ไม่เกินนี้ถือเป็นโมเดลเล็ก: แบ่งงานเป็นขั้น, ส่งเฉพาะ tool ที่เกี่ยวข้อง, ย่อผลลัพธ์มากขึ้น */
+    private const SMALL_CTX = 32768;
+
     private function loop(array $chat, bool $useTools, int $firstNewId): array
     {
-        @set_time_limit(600);
+        @set_time_limit(900);
         $model = $this->ai->modelForChat((int)$chat['model_ref']) ?? throw new \RuntimeException('โมเดลของห้องนี้ถูกปิดหรือถูกลบ — เลือกโมเดลใหม่');
         $client = new AiClient($model['kind'], $model['base_url'], $model['api_key'], $model['preset']);
-        $tools = $useTools ? array_map(fn($t) => ['name' => $t['name'], 'description' => $t['description'], 'schema' => $t['schema']], $this->toolsForModel()) : [];
+        $ctx = (int)($model['context_window'] ?? 0);
+        $allTools = $useTools ? $this->toolsForModel() : [];
+        $label = $model['provider'] . ' / ' . $model['model_id'];
         $pending = null;
         $error = null;
+        $retried = false;
+        $plan = $this->currentPlan($chat['id']);
+
+        // โมเดลเล็ก + ข้อความใหม่ของผู้ใช้: วางแผนแบ่งเป็นขั้นย่อยก่อน
+        $first = $this->ai->messages($chat['id']);
+        $lastMsg = end($first) ?: [];
+        if ($ctx > 0 && $ctx <= self::SMALL_CTX && $useTools && ($lastMsg['role'] ?? '') === 'user' && (int)$lastMsg['id'] === $firstNewId) {
+            $plan = $this->makePlan($client, $model, (string)$lastMsg['text'], $chat['id'], $label);
+        }
 
         for ($i = 0; $i < self::MAX_STEPS; $i++) {
-            $this->emit(['type' => 'thinking', 'step' => $i + 1]);
+            $small = $ctx > 0 && $ctx <= self::SMALL_CTX;
+            $msgs = array_values(array_filter($this->ai->messages($chat['id']), fn($m) => empty($m['plan'])));
+            $tools = $allTools;
+            if ($small && $tools) {
+                $lastUser = '';
+                foreach (array_reverse($msgs) as $m) if ($m['role'] === 'user') { $lastUser = (string)$m['text']; break; }
+                $tools = AiContext::route($tools, $lastUser . ' ' . implode(' ', $plan ?? []), AiContext::recentGroups($msgs), intdiv($ctx, 4))
+                    ?? array_values(array_filter($tools, fn($t) => empty($t['write'])));
+            }
+            $defs = array_map(fn($t) => ['name' => $t['name'], 'description' => $t['description'], 'schema' => $t['schema']], $tools);
+            $system = $this->system() . ($small ? $this->smallHints($plan) : '');
+            $budget = $ctx > 0 ? $ctx - AiContext::tokens($defs) - AiContext::tokens($system) - min(2500, intdiv($ctx, 6)) : PHP_INT_MAX;
+            [$send] = AiContext::fit($msgs, max(1200, $budget), $small);
+
+            $this->emit(['type' => 'thinking', 'step' => $i + 1, 'tools' => count($defs), 'small' => $small]);
             try {
-                $r = $client->chat($model['model_id'], $this->system(), $this->ai->messages($chat['id']), $tools);
+                $r = $client->chat($model['model_id'], $system, $send, $defs);
             } catch (\Throwable $e) {
+                // เกินขนาด context: จำขนาดจริงของโมเดลไว้ แล้วลองใหม่แบบโมเดลเล็ก 1 ครั้ง
+                if (!$retried && preg_match('/(?:maximum context length|context length|context window|max_model_len)\D{0,30}(\d{4,7})/i', $e->getMessage(), $m)) {
+                    $retried = true;
+                    $ctx = (int)$m[1];
+                    $this->ai->setModelContext((int)$model['id'], $ctx);
+                    $this->emit(['type' => 'tool_progress', 'id' => '', 'text' => "โมเดลนี้รับได้ {$ctx} token — กำลังย่อข้อมูลและแบ่งงานให้พอดี…"]);
+                    if ($plan === null && $useTools && $ctx <= self::SMALL_CTX) {
+                        $q = '';
+                        foreach (array_reverse($msgs) as $mm) if ($mm['role'] === 'user') { $q = (string)$mm['text']; break; }
+                        if ($q !== '') $plan = $this->makePlan($client, $model, $q, $chat['id'], $label);
+                    }
+                    $i--;
+                    continue;
+                }
                 $error = $e->getMessage();
                 break;
             }
-            $am = ['role' => 'assistant', 'text' => $r['text'], 'calls' => $r['calls'], 'raw' => $r['raw'],
-                'usage' => $r['usage'], 'model' => $model['provider'] . ' / ' . $model['model_id']];
+            $am = ['role' => 'assistant', 'text' => $r['text'], 'calls' => $r['calls'], 'raw' => $r['raw'], 'usage' => $r['usage'], 'model' => $label];
             $am['id'] = $this->ai->addMessage($chat['id'], $am);
             $this->emit(['type' => 'message', 'message' => self::present([$am])[0]]);
             $this->ai->updateChat($chat['id'], ['tokens' => $r['usage']]);
@@ -159,6 +235,52 @@ final class AiAgent
 
         return ['messages' => self::present(array_values(array_filter($this->ai->messages($chat['id']), fn($m) => $m['id'] >= $firstNewId)), $this->server),
                 'pending' => $pending ? self::presentPending($pending, $this->server) : null, 'error' => $error];
+    }
+
+    private function smallHints(?array $plan): string
+    {
+        $h = "- โมเดลนี้มีพื้นที่จำกัด: เรียก tool ครั้งละ 1 ตัว ใช้ตัวกรองของ tool (เช่น site, offline_only, upgradable_only, search) ให้ได้ข้อมูลน้อยที่สุดที่พอตอบ และตอบให้กระชับ\n";
+        if ($plan) {
+            $h .= "- แผนการทำงาน (ทำทีละขั้นตามลำดับ ดูจากผลลัพธ์ที่ได้แล้วว่าถึงขั้นไหน เมื่อครบทุกขั้นจึงสรุปคำตอบสุดท้ายครั้งเดียว):\n";
+            foreach ($plan as $k => $step) $h .= '  ' . ($k + 1) . '. ' . $step . "\n";
+        }
+        return $h;
+    }
+
+    /** แผนของคำถามล่าสุด (ถ้ามี) — ใช้ต่อหลังผู้ใช้กดอนุมัติ */
+    private function currentPlan(int $chatId): ?array
+    {
+        foreach (array_reverse($this->ai->messages($chatId)) as $m) {
+            if (!empty($m['plan']) && is_array($m['steps'] ?? null)) return $m['steps'];
+            if ($m['role'] === 'user') return null;
+        }
+        return null;
+    }
+
+    /** ให้โมเดลแบ่งคำขอเป็นขั้นย่อย (ไม่ส่ง tool → ใช้ token น้อย) แล้วบันทึกเป็นข้อความแผนให้ผู้ใช้เห็น */
+    private function makePlan(AiClient $client, array $model, string $question, int $chatId, string $label): ?array
+    {
+        $this->emit(['type' => 'tool_progress', 'id' => '', 'text' => 'กำลังแบ่งงานเป็นขั้นย่อย…']);
+        $sys = "คุณเป็นผู้วางแผนงานดูแลระบบไอที ระบบที่มี:\n" . $this->inventory()
+            . "แบ่งคำขอของผู้ใช้เป็นขั้นตอนย่อย 1–5 ขั้น แต่ละขั้นต้องทำได้ด้วยการเรียก tool 1–2 ครั้ง (เช่น 'ดูรายการ AP ที่ออฟไลน์ใน Site2')\n"
+            . "เขียนแต่ละขั้นเป็นภาษาคนสั้น ๆ (ไม่ต้องเขียนชื่อคำสั่งหรือพารามิเตอร์) ใช้ชื่อ site/เครื่องตามที่มีจริงด้านบน\n"
+            . "ตอบเฉพาะรายการขั้นตอน บรรทัดละขั้น ขึ้นต้นด้วยตัวเลข ไม่ต้องอธิบาย ถ้าคำของ่ายหรือเป็นการทักทาย ตอบขั้นเดียว";
+        try {
+            $r = $client->chat($model['model_id'], $sys, [['role' => 'user', 'text' => $question]], []);
+        } catch (\Throwable) {
+            return null;   // วางแผนไม่ได้ก็ทำแบบปกติ
+        }
+        $steps = [];
+        foreach (preg_split('/\R/', (string)$r['text']) as $line) {
+            if (preg_match('/^\s*(?:\d+[.)]|[-*•])\s*(.{4,200})$/u', $line, $m)) $steps[] = trim($m[1], " *");
+        }
+        $steps = array_slice($steps, 0, 5);
+        if (count($steps) < 2) return null;
+        $pm = ['role' => 'assistant', 'plan' => true, 'steps' => $steps, 'calls' => [], 'usage' => $r['usage'], 'model' => $label,
+            'text' => "**แบ่งงานเป็น " . count($steps) . " ขั้น**\n" . implode("\n", array_map(fn($k, $s) => ($k + 1) . ". $s", array_keys($steps), $steps))];
+        $pm['id'] = $this->ai->addMessage($chatId, $pm);
+        $this->emit(['type' => 'message', 'message' => self::present([$pm])[0]]);
+        return $steps;
     }
 
     /** แปลงข้อความเป็นข้อมูลสำหรับหน้าเว็บ (ไม่ส่ง raw/thinking ออกไป) */

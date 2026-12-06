@@ -112,6 +112,106 @@ final class Unifi
         });
     }
 
+    private static function ago(int $sec): string
+    {
+        if ($sec < 3600) return intdiv($sec, 60) . ' นาที';
+        if ($sec < 86400) return intdiv($sec, 3600) . ' ชม. ' . intdiv($sec % 3600, 60) . ' นาที';
+        return intdiv($sec, 86400) . ' วัน ' . intdiv($sec % 86400, 3600) . ' ชม.';
+    }
+
+    /** รีสตาร์ทแบบหน้าต่างเลื่อน: มีตัวกำลังรีบูตพร้อมกันไม่เกิน batch_size ตัว ตัวไหนกลับมาก็สั่งตัวถัดไป */
+    private function restartBatch(array $a): array
+    {
+        $c = $this->pick($a); $h = $this->hosts[$c];
+        $sites = $this->sites($c, ['site' => $a['site'] ?? '']);
+        if (count($sites) !== 1) throw new \InvalidArgumentException('ต้องระบุ site');
+        $site = $sites[0]; $ref = (string)($site['internalReference'] ?? 'default'); $sid = (string)$site['id'];
+        $batch = max(1, min(10, (int)($a['batch_size'] ?? 2)));
+        $timeout = max(120, min(1800, (int)($a['timeout_per_device'] ?? 600)));
+        $maxStuck = max(1, (int)($a['max_stuck'] ?? 3));
+        $cycle = !empty($a['power_cycle_stuck']);
+        $norm = fn($m) => strtolower(preg_replace('/[^0-9a-fA-F]/', '', (string)$m) ?? '');
+
+        $legacy = fn() => (array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/stat/device')['data'] ?? []);
+        $devs = $legacy();
+        $ids = [];   // mac → id ของ Network API (ใช้สั่ง RESTART / power-cycle)
+        $imodel = [];   // ชื่อรุ่นแบบที่แสดงใน UI (เช่น UAP LR) จาก Network API
+        foreach (self::all($h, '/sites/' . rawurlencode($sid) . '/devices') as $d) { $ids[$norm($d['macAddress'] ?? '')] = $d['id']; $imodel[$norm($d['macAddress'] ?? '')] = (string)($d['model'] ?? ''); }
+        $byMac = []; foreach ($devs as $d) $byMac[$norm($d['mac'] ?? '')] = $d;
+
+        // เลือกเป้าหมาย
+        $want = array_filter(array_map('trim', explode(',', (string)($a['devices'] ?? ''))));
+        $sel = array_values(array_filter($devs, function ($d) use ($a, $want, $norm, $imodel) {
+            $isSw = ($d['type'] ?? '') === 'usw' || ($d['type'] ?? '') === 'ugw' || ($d['type'] ?? '') === 'udm';
+            if ($isSw && empty($a['include_switches'])) return false;
+            if ($want) {
+                foreach ($want as $w) if (strcasecmp($w, (string)($d['name'] ?? '')) === 0 || ($norm($w) !== '' && strlen($norm($w)) === 12 && $norm($w) === $norm($d['mac'] ?? ''))) return true;
+                return false;
+            }
+            if (!empty($a['model']) && stripos((string)($d['model'] ?? '') . ' ' . ($imodel[$norm($d['mac'] ?? '')] ?? '') . ' ' . self::modelName($d), (string)$a['model']) === false) return false;
+            if (!empty($a['name_contains']) && mb_stripos((string)($d['name'] ?? ''), (string)$a['name_contains']) === false) return false;
+            return true;
+        }));
+        if (!$sel) throw new \InvalidArgumentException('ไม่พบอุปกรณ์ตามที่ระบุใน site ' . ($site['name'] ?? $ref));
+        if (!$want && empty($a['model']) && empty($a['name_contains'])) throw new \InvalidArgumentException('ต้องระบุ devices หรือตัวกรอง model / name_contains (กันสั่งทั้ง site โดยไม่ตั้งใจ)');
+        usort($sel, fn($x, $y) => (int)(($x['type'] ?? '') === 'usw') <=> (int)(($y['type'] ?? '') === 'usw'));   // AP ก่อนสวิตช์
+
+        $queue = []; $results = [];
+        foreach ($sel as $d) {
+            $m = $norm($d['mac'] ?? '');
+            if ((int)($d['state'] ?? 0) !== 1) { $results[$m] = ['name' => $d['name'] ?? $m, 'result' => 'ข้าม (ออฟไลน์อยู่ก่อนแล้ว)']; continue; }
+            if (!isset($ids[$m])) { $results[$m] = ['name' => $d['name'] ?? $m, 'result' => 'ข้าม (หา id ใน Network API ไม่เจอ)']; continue; }
+            $queue[] = $m;
+        }
+        @set_time_limit(count($queue) * $timeout + 900);
+        $t0 = time(); $inflight = []; $stuck = 0; $stopped = false;
+        while ($queue || $inflight) {
+            while (!$stopped && $queue && count($inflight) < $batch) {
+                $m = array_shift($queue); $d = $byMac[$m];
+                try {
+                    self::http($h)->request('POST', '/sites/' . rawurlencode($sid) . '/devices/' . rawurlencode($ids[$m]) . '/actions', ['action' => 'RESTART']);
+                    $inflight[$m] = ['start' => time(), 'cycled' => false, 'name' => $d['name'] ?? $m];
+                } catch (\Throwable $e) { $results[$m] = ['name' => $d['name'] ?? $m, 'result' => 'สั่งไม่สำเร็จ: ' . mb_substr($e->getMessage(), 0, 100)]; }
+            }
+            if ($stopped && !$inflight) break;
+            if (!$inflight) continue;
+            sleep(15);
+            try { $now = []; foreach ($legacy() as $d) $now[$norm($d['mac'] ?? '')] = $d; } catch (\Throwable) { $now = []; }
+            foreach ($inflight as $m => $f) {
+                $el = time() - $f['start']; $d = $now[$m] ?? null;
+                if ($d && (int)($d['state'] ?? 0) === 1 && $el >= 30 && (int)($d['uptime'] ?? PHP_INT_MAX) <= $el + 60) {
+                    $results[$m] = ['name' => $f['name'], 'result' => 'กลับมาแล้ว', 'seconds' => $el] + ($f['cycled'] ? ['note' => 'หลัง power-cycle'] : []);
+                    unset($inflight[$m]); continue;
+                }
+                if ($el < $timeout) continue;
+                $up = (array)($byMac[$m]['uplink'] ?? $byMac[$m]['last_uplink'] ?? []);
+                if ($cycle && !$f['cycled'] && !empty($up['uplink_mac']) && isset($up['uplink_remote_port'], $ids[$norm($up['uplink_mac'])])) {
+                    try {
+                        self::http($h)->request('POST', '/sites/' . rawurlencode($sid) . '/devices/' . rawurlencode($ids[$norm($up['uplink_mac'])]) . '/interfaces/ports/' . (int)$up['uplink_remote_port'] . '/actions', ['action' => 'POWER_CYCLE']);
+                        $inflight[$m] = ['start' => time(), 'cycled' => true, 'name' => $f['name']];
+                        Progress::emit("{$f['name']} ค้าง — power-cycle พอร์ต {$up['uplink_remote_port']} ของ " . ($byMac[$norm($up['uplink_mac'])]['name'] ?? 'สวิตช์') . ' แล้วรอต่อ');
+                        continue;
+                    } catch (\Throwable) {}
+                }
+                $results[$m] = ['name' => $f['name'], 'result' => 'ค้าง (ไม่กลับมาใน ' . $timeout . ' วินาที)', 'uplink' => !empty($up['uplink_mac']) ? (($byMac[$norm($up['uplink_mac'])]['name'] ?? $up['uplink_mac']) . ' port ' . ($up['uplink_remote_port'] ?? '?')) : null];
+                unset($inflight[$m]);
+                if (++$stuck >= $maxStuck) $stopped = true;
+            }
+            $done = count(array_filter($results, fn($r) => $r['result'] === 'กลับมาแล้ว'));
+            $wait = implode(', ', array_map(fn($f) => $f['name'] . ' ' . intdiv(time() - $f['start'], 60) . ':' . str_pad((string)((time() - $f['start']) % 60), 2, '0', STR_PAD_LEFT), $inflight));
+            Progress::emit('รีสตาร์ทเป็นชุด: กลับมา ' . $done . '/' . (count($sel)) . ($inflight ? ' · รอ ' . $wait : '') . ($queue ? ' · คิว ' . count($queue) : '') . ($stuck ? ' · ค้าง ' . $stuck : '') . ($stopped ? ' · หยุดสั่งตัวใหม่แล้ว' : ''));
+        }
+        foreach ($queue as $m) $results[$m] = ['name' => $byMac[$m]['name'] ?? $m, 'result' => 'ยังไม่ได้สั่ง (หยุดเพราะค้างครบ ' . $maxStuck . ' ตัว)'];
+        $ok = count(array_filter($results, fn($r) => $r['result'] === 'กลับมาแล้ว'));
+        return ['console' => $c, 'site' => $site['name'] ?? $ref, 'total' => count($sel), 'back_online' => $ok, 'stuck' => $stuck,
+            'stopped_early' => $stopped, 'minutes' => round((time() - $t0) / 60, 1), 'devices' => array_values($results)];
+    }
+
+    private static function modelName(array $d): string
+    {
+        return (string)($d['model_name'] ?? $d['shortname'] ?? '');
+    }
+
     /**
      * API แบบดั้งเดิมของ UniFi Network (/proxy/network/api/...) — ใช้ X-API-KEY เดียวกันได้บน UniFi OS รุ่นใหม่
      * ใช้เฉพาะสิ่งที่ Network API ทางการยังไม่มี (firmware, locate)
@@ -234,7 +334,7 @@ final class Unifi
             ['name' => 'unifi_cloud_sites', 'write' => false, 'description' => 'site ทั้งหมดในบัญชี UI (Site Manager) พร้อมสถิติจำนวนอุปกรณ์/client',
              'fn' => fn() => self::cloudAll($this->cloudKey(), '/sites')],
             ['name' => 'unifi_wait_device', 'write' => false,
-             'description' => 'รอจนอุปกรณ์ UniFi กลับมา ONLINE หลังรีสตาร์ท/อัปเดต/power-cycle (เช็กทุก 15 วินาที) — คืนผลว่ากลับมาหรือไม่ ใช้เวลาเท่าไร และ uptime ใหม่ · ใช้ทุกครั้งหลังสั่งรีสตาร์ทก่อนไปตัวถัดไป',
+             'description' => 'รอจนอุปกรณ์ UniFi กลับมา ONLINE หลังรีสตาร์ท/อัปเดต/power-cycle (เช็กทุก 15 วินาที) — คืนผลว่ากลับมาหรือไม่ ใช้เวลาเท่าไร และ uptime ใหม่ · ใช้ทุกครั้งหลังสั่งรีสตาร์ทก่อนไปตัวถัดไป (ไม่ใช้กับเครื่องที่ออฟไลน์อยู่ก่อนสั่ง)',
              'params' => $one + ['site_id' => ['string', 'site_id (จาก unifi_devices)', true], 'device_id' => ['string', 'id ของอุปกรณ์', true],
                           'timeout_seconds' => ['integer', 'รอนานสุดกี่วินาที (ค่าเริ่มต้น 360, สูงสุด 900)', false],
                           'min_wait_seconds' => ['integer', 'รออย่างน้อยกี่วินาทีก่อนถือว่ากลับมาแล้ว (ค่าเริ่มต้น 45 — กันอ่านสถานะก่อนเครื่องเริ่มรีบูต)', false]],
@@ -254,6 +354,76 @@ final class Unifi
                      return [$rebooted, $msg, ['name' => $d['name'] ?? '', 'state' => $st, 'uptime_sec' => $up, 'ip' => $d['ipAddress'] ?? null]];
                  });
              }],
+            ['name' => 'unifi_offline_since', 'write' => false,
+             'description' => 'อุปกรณ์ UniFi ที่ออฟไลน์: เห็นครั้งล่าสุดเมื่อไร, ออฟไลน์มานานเท่าไร, ต่ออยู่กับสวิตช์ตัวไหนพอร์ตไหน + สรุปต่อ site (ทั้ง site ออฟไลน์ตั้งแต่เมื่อไร) — ใช้ตอบ "ออฟไลน์ไปเมื่อไร / ตั้งแต่เมื่อใด / หลุดตั้งแต่ตอนไหน" (since, last seen)',
+             'params' => $all,
+             'fn' => fn($a) => NetHosts::each(NetHosts::targets($this->hosts, $a, 'console', 'UniFi console'), 'console', function ($c) use ($a) {
+                 $out = [];
+                 foreach ($this->sites($c, $a) as $s) {
+                     $ref = (string)($s['internalReference'] ?? 'default');
+                     $devs = (array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/stat/device')['data'] ?? []);
+                     $byMac = array_column($devs, 'name', 'mac');
+                     $off = array_values(array_filter($devs, fn($d) => (int)($d['state'] ?? 0) !== 1));
+                     $seen = array_filter(array_map(fn($d) => (int)($d['last_seen'] ?? 0), $off));
+                     $list = array_map(function ($d) use ($byMac) {
+                         $ls = (int)($d['last_seen'] ?? 0); $up = (array)($d['last_uplink'] ?? $d['uplink'] ?? []);
+                         return ['name' => $d['name'] ?? $d['mac'], 'model' => $d['model'] ?? '', 'ip' => $d['ip'] ?? '', 'mac' => $d['mac'] ?? '',
+                             'last_seen' => $ls ? date('Y-m-d H:i', $ls) : null, 'offline_for' => $ls ? self::ago(time() - $ls) : null,
+                             'uplink' => !empty($up['uplink_mac']) ? (($byMac[$up['uplink_mac']] ?? $up['uplink_mac']) . (isset($up['uplink_remote_port']) ? ' port ' . $up['uplink_remote_port'] : '')) : null];
+                     }, $off);
+                     usort($list, fn($x, $y) => strcmp((string)$y['last_seen'], (string)$x['last_seen']));
+                     $out[] = ['site' => $s['name'] ?? $ref, 'devices' => count($devs), 'offline' => count($off),
+                         'all_offline' => $devs && count($off) === count($devs),
+                         'latest_offline_at' => $seen ? date('Y-m-d H:i', max($seen)) : null, 'earliest_offline_at' => $seen ? date('Y-m-d H:i', min($seen)) : null,
+                         // กลุ่มที่หลุดใกล้กัน (ภายใน 30 นาทีก่อนตัวสุดท้าย) = เหตุการณ์ล่าสุด เช่น ลิงก์/ไฟดับ
+                         'recent_outage' => $seen ? ['at' => date('Y-m-d H:i', min(array_filter($seen, fn($t) => $t >= max($seen) - 1800))),
+                             'devices' => count(array_filter($seen, fn($t) => $t >= max($seen) - 1800)), 'offline_for' => self::ago(time() - max($seen))] : null,
+                         'offline_devices' => $list];
+                 }
+                 return $out;
+             })],
+            ['name' => 'unifi_events', 'write' => false,
+             'description' => 'log ระบบของ UniFi (เช่น อุปกรณ์หลุด/กลับมา, รีสตาร์ท, PoE auto-recovery, admin เข้าใช้) ย้อนหลังตามชั่วโมง — ค้นคำได้ · type: all | device-alert | critical | admin-activity | client-alert | update',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'type' => ['string', 'ประเภท log (ค่าเริ่มต้น all)', false],
+                          'hours' => ['integer', 'ย้อนหลังกี่ชั่วโมง (ค่าเริ่มต้น 24, สูงสุด 720)', false], 'search' => ['string', 'คำค้น เช่น ชื่ออุปกรณ์', false],
+                          'limit' => ['integer', 'จำนวนสูงสุด (ค่าเริ่มต้น 30)', false]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a);
+                 $sites = $this->sites($c, ['site' => $a['site'] ?? '']);
+                 if (count($sites) !== 1) throw new \InvalidArgumentException('ต้องระบุ site');
+                 $ref = (string)($sites[0]['internalReference'] ?? 'default');
+                 $type = preg_match('/^[a-z-]{2,30}$/', (string)($a['type'] ?? '')) ? $a['type'] : 'all';
+                 $hours = max(1, min(720, (int)($a['hours'] ?? 24)));
+                 $limit = max(1, min(200, (int)($a['limit'] ?? 30)));
+                 $q = mb_strtolower(trim((string)($a['search'] ?? '')));
+                 $rows = [];
+                 for ($page = 0; $page < 10 && count($rows) < $limit; $page++) {
+                     $r = $this->legacy($c, 'POST', '/v2/api/site/' . rawurlencode($ref) . '/system-log/' . $type,
+                         ['pageNumber' => $page, 'pageSize' => 100, 'timestampFrom' => (time() - $hours * 3600) * 1000, 'timestampTo' => time() * 1000]);
+                     $data = (array)($r['data'] ?? (array_is_list($r) ? $r : []));
+                     foreach ($data as $e) {
+                         $msg = (string)($e['message'] ?? '');
+                         if ($msg === '') $msg = preg_replace_callback('/\{(\w+)\}/', fn($m) => (string)($e['parameters'][$m[1]]['name'] ?? $e['parameters'][$m[1]]['id'] ?? $m[0]), (string)($e['message_raw'] ?? ''));
+                         if ($q !== '' && !str_contains(mb_strtolower($msg . ' ' . ($e['event'] ?? '')), $q)) continue;
+                         $ts = (int)($e['timestamp'] ?? $e['time'] ?? 0);
+                         $rows[] = ['time' => $ts ? date('Y-m-d H:i', intdiv($ts, $ts > 1e11 ? 1000 : 1)) : null, 'category' => $e['category'] ?? '', 'event' => $e['event'] ?? $e['key'] ?? '', 'message' => $msg];
+                         if (count($rows) >= $limit) break;
+                     }
+                     if (count($data) < 100) break;
+                 }
+                 return ['console' => $c, 'site' => $sites[0]['name'] ?? $ref, 'hours' => $hours, 'events' => $rows];
+             }],
+            ['name' => 'unifi_restart_batch', 'write' => true,
+             'description' => 'รีสตาร์ทอุปกรณ์ UniFi หลายตัวแบบอัตโนมัติเป็นชุด: สั่งพร้อมกันไม่เกิน batch_size ตัว แล้วรอ เมื่อมีตัวกลับมาออนไลน์จึงสั่งตัวถัดไป ทำต่อเองจนครบโดยไม่ต้องถามผู้ใช้ (หยุดเองถ้าค้างเกิน max_stuck ตัว) — ใช้เมื่อผู้ใช้เลือกโหมดอัตโนมัติ · ข้ามเครื่องที่ออฟไลน์อยู่แล้ว · สวิตช์ต้องใส่ include_switches เพราะกระทบทั้งตึก',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true],
+                          'devices' => ['string', 'ชื่อหรือ MAC คั่นด้วยจุลภาค (ไม่ใส่ = ใช้ตัวกรองด้านล่าง)', false],
+                          'model' => ['string', 'กรองตามรุ่น เช่น UAP LR, U6+, AC Mesh', false], 'name_contains' => ['string', 'กรองตามชื่อ เช่น DOM', false],
+                          'include_switches' => ['boolean', 'รวมสวิตช์ด้วย (สั่งหลัง AP ทั้งหมด) ค่าเริ่มต้น false', false],
+                          'batch_size' => ['integer', 'สั่งพร้อมกันกี่ตัว (ค่าเริ่มต้น 2, สูงสุด 10)', false],
+                          'timeout_per_device' => ['integer', 'รอแต่ละตัวนานสุดกี่วินาที (ค่าเริ่มต้น 600)', false],
+                          'max_stuck' => ['integer', 'หยุดสั่งตัวใหม่เมื่อค้างครบกี่ตัว (ค่าเริ่มต้น 3)', false],
+                          'power_cycle_stuck' => ['boolean', 'ตัวที่ค้างเกินเวลา ให้ power-cycle พอร์ต PoE ของสวิตช์ที่ต่ออยู่ 1 ครั้งแล้วรอต่อ (ค่าเริ่มต้น false)', false]],
+             'fn' => fn($a) => $this->restartBatch($a)],
             ['name' => 'unifi_firmware_status', 'write' => false,
              'description' => 'firmware ของอุปกรณ์ UniFi และเวอร์ชันของ controller: เวอร์ชันปัจจุบัน, มีอัปเดตหรือไม่ (upgradable), เวอร์ชันที่จะอัปเดตเป็น — กรองเฉพาะที่อัปเดตได้ได้',
              'params' => $all + ['upgradable_only' => ['boolean', 'แสดงเฉพาะที่มี firmware ใหม่', false]],

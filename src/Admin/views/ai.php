@@ -17,7 +17,7 @@ $examples = ['สรุปสถานะเครื่อง Proxmox ทุก
     <?php if ($chat): ?>
       <div class="aihead">
         <b title="<?= h($chat['title']) ?>"><?= h($chat['title']) ?></b>
-        <span class="muted small">token เข้า <?= number_format((int)$chat['tokens_in']) ?> · ออก <?= number_format((int)$chat['tokens_out']) ?></span>
+        <span class="muted small" title="เวลาที่ผู้ช่วยและ tool แสดงเป็น time zone นี้">🕒 <?= h(Mcp\Admin\AiAgent::tzLabel()) ?> · token เข้า <?= number_format((int)$chat['tokens_in']) ?> · ออก <?= number_format((int)$chat['tokens_out']) ?></span>
         <form method="post" action="<?= h($app->url('aichatdelete')) ?>" class="inline" data-confirm="ลบบทสนทนานี้?">
           <input type="hidden" name="_csrf" value="<?= h($app->csrf()) ?>"><input type="hidden" name="chat" value="<?= (int)$chat['id'] ?>">
           <button class="btn sm sec">ลบ</button>
@@ -55,7 +55,7 @@ $examples = ['สรุปสถานะเครื่อง Proxmox ทุก
             <?php endforeach; if ($g !== null) echo '</optgroup>'; ?>
           </select>
           <label class="check small" title="ให้ผู้ช่วยเรียก tool ดูข้อมูลจริง (ปิดถ้าโมเดลไม่รองรับ tool calling)"><input type="checkbox" name="tools" value="1" checked> tools</label>
-          <span class="muted small aihint">Enter ส่ง · Shift+Enter ขึ้นบรรทัด</span>
+          <span class="muted small aihint" title="time zone ของเวลาในคำตอบ">🕒 <?= h(Mcp\Admin\AiAgent::tzLabel()) ?> · Enter ส่ง · Shift+Enter ขึ้นบรรทัด</span>
           <button class="sendbtn" title="ส่ง" aria-label="ส่ง" <?= $models ? '' : 'disabled' ?>>
             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M12 19V5M5 12l7-7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
           </button>
