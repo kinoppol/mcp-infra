@@ -18,6 +18,7 @@ $v = fn(string $f) => @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/' .
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="csrf" content="<?= h($app->csrf()) ?>">
 <title><?= h($title) ?> · MCP Manager</title>
+<link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=<?= $v('favicon.svg') ?>">
 <link rel="stylesheet" href="assets/style.css?v=<?= $v('style.css') ?>">
 <script src="assets/app.js?v=<?= $v('app.js') ?>" defer></script>
 </head>
