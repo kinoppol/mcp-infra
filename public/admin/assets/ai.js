@@ -82,124 +82,305 @@ if (modelForm) {
 const log = document.getElementById('ailog');
 const form = document.getElementById('aiform');
 const pendBox = document.getElementById('aipending');
-const status = document.getElementById('aistatus');
+const scroller = document.querySelector('.aiscroll');
 let busy = false;
+let turn = null;            // ช่องคำตอบของผู้ช่วยรอบปัจจุบัน (รวมหลายข้อความ assistant/tool ต่อกัน)
 
-function addMessage(m) {
-  if (m.role === 'user') {
-    const d = el('div', 'msg user'); d.append(renderText(m.text)); log.append(d); return d;
+const TOOL_LABEL = { pve: 'Proxmox', pf: 'pfSense', omada: 'Omada', unifi: 'UniFi', radius: 'RADIUS', wifi: 'WiFi', diagnose: 'วินิจฉัย' };
+const toolGroup = n => TOOL_LABEL[n.split('_')[0]] || 'tool';
+const nearBottom = () => !scroller || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 140;
+const toBottom = (force) => { if (scroller && (force || nearBottom())) scroller.scrollTop = scroller.scrollHeight; };
+
+function svgIcon(kind) {
+  const p = { ok: 'M5 12.5l4.5 4.5L19 7.5', bad: 'M6 6l12 12M18 6L6 18', copy: 'M9 9h10v10H9zM5 15V5h10' }[kind];
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('width', '14'); s.setAttribute('height', '14');
+  s.innerHTML = `<path d="${p}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`;
+  return s;
+}
+
+function newTurn() {
+  const t = el('div', 'turn bot');
+  t.append(el('div', 'avatar', '▚'));
+  const body = el('div', 'tbody');
+  t.append(body);
+  log.append(t);
+  turn = { root: t, body, steps: null, stepMap: new Map(), thinking: null, metaModel: '', usage: [0, 0] };
+  return turn;
+}
+
+function ensureSteps() {
+  if (turn.steps) return turn.steps;
+  const det = el('details', 'steps');
+  const sum = el('summary');
+  sum.append(el('span', 'steps-label', 'กำลังใช้ tool'));
+  det.append(sum, el('div', 'steps-list'));
+  turn.body.insertBefore(det, turn.thinking || null);
+  turn.steps = det;
+  return det;
+}
+
+function updateStepsLabel() {
+  if (!turn?.steps) return;
+  const rows = [...turn.stepMap.values()];
+  const running = rows.filter(r => r.dataset.state === 'run').length;
+  const bad = rows.filter(r => r.dataset.state === 'bad').length;
+  const label = turn.steps.querySelector('.steps-label');
+  label.textContent = running ? `กำลังใช้ tool (${rows.length - running}/${rows.length})` : `ใช้ tool ${rows.length} ครั้ง` + (bad ? ` · ผิดพลาด ${bad}` : '');
+  turn.steps.classList.toggle('live', running > 0);
+}
+
+function stepRow(id, name, args) {
+  let row = turn.stepMap.get(id);
+  if (row) return row;
+  const list = ensureSteps().querySelector('.steps-list');
+  row = el('details', 'step');
+  row.dataset.state = 'wait';
+  const sum = el('summary');
+  sum.append(el('span', 'step-ico'), el('span', 'step-group', toolGroup(name)), el('span', 'step-name', name));
+  row.append(sum);
+  if (args && Object.keys(args).length) row.append(el('pre', 'code', JSON.stringify(args, null, 2)));
+  list.append(row);
+  turn.stepMap.set(id, row);
+  updateStepsLabel();
+  return row;
+}
+
+function setStep(row, state) {
+  row.dataset.state = state;
+  const ico = row.querySelector('.step-ico');
+  ico.replaceChildren();
+  if (state === 'ok') ico.append(svgIcon('ok'));
+  if (state === 'bad') ico.append(svgIcon('bad'));
+  updateStepsLabel();
+}
+
+function showThinking(label) {
+  if (!turn) newTurn();
+  if (!turn.thinking) {
+    const t = el('div', 'thinking');
+    t.append(el('span', 'dots'), el('span', 'shimmer'), el('span', 'elapsed'));
+    t.querySelector('.dots').innerHTML = '<i></i><i></i><i></i>';
+    turn.body.append(t);
+    turn.thinking = t;
+    const t0 = Date.now();
+    t._timer = setInterval(() => { const s = Math.round((Date.now() - t0) / 1000); t.querySelector('.elapsed').textContent = s >= 3 ? s + ' วิ' : ''; }, 1000);
   }
+  turn.thinking.querySelector('.shimmer').textContent = label;
+  turn.body.append(turn.thinking);   // ย้ายไปท้ายสุดเสมอ
+  toBottom();
+}
+
+function hideThinking() {
+  if (!turn?.thinking) return;
+  clearInterval(turn.thinking._timer);
+  turn.thinking.remove();
+  turn.thinking = null;
+}
+
+/** แสดงข้อความแบบพิมพ์ทีละส่วน (เฉพาะคำตอบสด ไม่ใช้กับประวัติ) */
+function typeInto(box, text, done) {
+  const full = String(text || '');
+  if (full.length < 40) { box.replaceChildren(renderText(full)); done?.(); return; }
+  let n = 0;
+  const step = Math.max(3, Math.ceil(full.length / 90));
+  const tick = () => {
+    n = Math.min(full.length, n + step);
+    box.replaceChildren(renderText(full.slice(0, n) + (n < full.length ? ' ▍' : '')));
+    toBottom();
+    if (n < full.length) setTimeout(tick, 16); else done?.();
+  };
+  tick();
+}
+
+function addMeta(m) {
+  turn.root.querySelector('.tmeta')?.remove();
+  const meta = el('div', 'tmeta');
+  const copy = el('button', 'iconbtn'); copy.type = 'button'; copy.title = 'คัดลอกคำตอบ'; copy.append(svgIcon('copy'));
+  copy.onclick = async () => {
+    const txt = [...turn.root.querySelectorAll('.answer')].map(a => a.dataset.raw).join('\n\n');
+    if (await copyText(txt)) { copy.replaceChildren(svgIcon('ok')); setTimeout(() => copy.replaceChildren(svgIcon('copy')), 1400); }
+  };
+  meta.append(copy);
+  if (m.model) meta.append(el('span', null, m.model + (m.usage ? ` · token ${m.usage[0]}→${m.usage[1]}` : '')));
+  turn.body.append(meta);
+}
+
+function addMessage(m, live) {
+  if (m.role === 'user') {
+    hideThinking();
+    turn = null;
+    const d = el('div', 'turn user');
+    d.append(el('div', 'ububble'));
+    d.firstChild.append(renderText(m.text));
+    log.append(d);
+    return d;
+  }
+  if (!turn) newTurn();
   if (m.role === 'assistant') {
-    const d = el('div', 'msg bot');
-    if (m.text) d.append(renderText(m.text));
-    (m.calls || []).forEach(c => {
-      const det = el('details', 'call');
-      det.dataset.call = c.id;
-      det.append(el('summary', null, '🔧 ' + c.name));
-      det.append(el('pre', 'code', JSON.stringify(c.args, null, 2)));
-      d.append(det);
-    });
-    if (m.model) d.append(el('div', 'meta', m.model + (m.usage ? ` · token ${m.usage[0]}→${m.usage[1]}` : '')));
-    log.append(d); return d;
+    (m.calls || []).forEach(c => stepRow(c.id, c.name, c.args));
+    if (m.text && m.text.trim()) {
+      hideThinking();
+      const a = el('div', 'answer'); a.dataset.raw = m.text;
+      turn.body.append(a);
+      if (live) typeInto(a, m.text); else a.append(renderText(m.text));
+    }
+    if (m.model && !(m.calls || []).length) addMeta(m);
+    if ((m.calls || []).length && live) showThinking('กำลังเตรียมเรียก tool…');
   }
   if (m.role === 'tool') {
     (m.results || []).forEach(r => {
-      const target = log.querySelector(`details.call[data-call="${CSS.escape(r.id)}"]`);
+      const row = stepRow(r.id, r.name, null);
+      row.querySelector('.result')?.remove();
       const res = el('div', 'result' + (r.is_error ? ' bad' : ''));
-      res.append(el('div', 'small muted', r.denied ? '⛔ ไม่ได้รับอนุมัติ' : (r.is_error ? '✖ ผิดพลาด' : '✔ ผลลัพธ์')));
+      res.append(el('div', 'small muted', r.denied ? 'ไม่ได้รับอนุมัติ' : (r.is_error ? 'ผิดพลาด' : 'ผลลัพธ์')));
       res.append(el('pre', 'code', pretty(r.text)));
-      if (target) {
-        target.append(res);
-        target.querySelector('summary').textContent += r.denied ? '  ⛔' : (r.is_error ? '  ✖' : '  ✔');
-      } else { const d = el('div', 'msg bot'); d.append(el('b', null, r.name)); d.append(res); log.append(d); }
+      row.append(res);
+      setStep(row, r.is_error || r.denied ? 'bad' : 'ok');
     });
   }
+  toBottom();
 }
 
 function showPending(list, chatId) {
   pendBox.replaceChildren();
   if (!list || !list.length) return;
-  const card = el('div', 'card warn approve');
-  card.append(el('b', null, 'ผู้ช่วยขอรันคำสั่งต่อไปนี้ — ตรวจสอบแล้วกดอนุมัติ'));
+  hideThinking();
+  const card = el('div', 'approve');
+  card.append(el('div', 'approve-h', 'ผู้ช่วยขออนุญาตรันคำสั่งต่อไปนี้'));
   list.forEach(c => {
     const row = el('div', 'approw');
     const lab = el('label', 'check');
     const cb = el('input'); cb.type = 'checkbox'; cb.checked = true; cb.dataset.id = c.id;
-    if (!c.write) { cb.disabled = true; }
-    lab.append(cb, el('span', null, (c.write ? '✏️ ' : '👁 ') + c.name + (c.write ? ' (แก้ไขระบบ)' : ' (อ่านอย่างเดียว)')));
+    if (!c.write) cb.disabled = true;
+    lab.append(cb, el('span', 'step-name', c.name), el('span', 'tag' + (c.write ? ' warntext' : ''), c.write ? 'แก้ไขระบบ' : 'อ่านอย่างเดียว'));
     row.append(lab, el('pre', 'code', JSON.stringify(c.args, null, 2)));
     card.append(row);
   });
   const btns = el('div', 'btns');
-  const ok = el('button', 'btn ok', 'อนุมัติที่เลือก'), no = el('button', 'btn danger', 'ไม่อนุมัติทั้งหมด');
+  const ok = el('button', 'btn ok', 'อนุมัติที่เลือก'), no = el('button', 'btn danger', 'ไม่อนุมัติ');
   ok.type = no.type = 'button';
   const decide = async all => {
     const dec = {};
     card.querySelectorAll('input[data-id]').forEach(cb => { dec[cb.dataset.id] = all === false ? false : cb.checked; });
     ok.disabled = no.disabled = true;
+    pendBox.replaceChildren();
+    if (!turn) newTurn();
+    showThinking(all === false ? 'กำลังแจ้งผู้ช่วย…' : 'กำลังรันคำสั่งที่อนุมัติ…');
     await call('aiapprove', { chat: chatId, decisions: JSON.stringify(dec) });
   };
   ok.onclick = () => decide(true);
   no.onclick = () => decide(false);
   btns.append(ok, no); card.append(btns);
   pendBox.append(card);
-  card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  toBottom(true);
 }
 
 function setBusy(on) {
   busy = on;
-  form.querySelector('button').disabled = on;
-  form.text.disabled = on;
-  clearInterval(setBusy.t);
-  if (on) {
-    const t0 = Date.now();
-    status.textContent = 'กำลังทำงาน…';
-    setBusy.t = setInterval(() => { status.textContent = `กำลังทำงาน… ${Math.round((Date.now() - t0) / 1000)} วินาที`; }, 1000);
-  } else status.textContent = '';
+  form.querySelector('.sendbtn').disabled = on;
+  form.classList.toggle('busy', on);
 }
 
-async function call(page, data, optimistic) {
-  setBusy(true);
-  try {
-    const r = await post(page, data);
-    optimistic?.remove();
-    if (r.chat && String(form.chat.value) !== String(r.chat)) {
-      form.chat.value = r.chat;
-      history.replaceState(null, '', 'index.php?p=ai&chat=' + r.chat);
-      log.querySelector('.aiempty')?.remove();
+function handleEvent(e, ctx) {
+  if (e.type === 'start' || (e.type === 'done' && e.chat)) {
+    if (e.chat && String(form.chat.value) !== String(e.chat)) {
+      form.chat.value = e.chat;
+      history.replaceState(null, '', 'index.php?p=ai&chat=' + e.chat);
     }
-    (r.messages || []).forEach(addMessage);
-    showPending(r.pending, r.chat);
-    if (!r.ok || r.error) {
-      const d = el('div', 'msg err', '✖ ' + r.error); log.append(d);
-      if (!r.messages && optimistic) form.text.value = data.text || '';
+  }
+  if (e.type === 'thinking') showThinking(e.step > 1 ? 'กำลังวิเคราะห์ผลลัพธ์…' : 'กำลังคิด…');
+  if (e.type === 'tool_start') {
+    const row = stepRow(e.id, e.name, null);
+    setStep(row, 'run');
+    turn.steps.open = false;
+    showThinking('กำลังเรียก ' + e.name + '…');
+  }
+  if (e.type === 'tool_done') { const row = turn?.stepMap.get(e.id); if (row) setStep(row, e.ok ? 'ok' : 'bad'); }
+  if (e.type === 'message') { ctx.seen.add(e.message.id); addMessage(e.message, true); }
+  if (e.type === 'done') {
+    (e.messages || []).forEach(m => { if (!ctx.seen.has(m.id)) addMessage(m, true); });
+    hideThinking();
+    showPending(e.pending, e.chat);
+    if (!e.ok || e.error) {
+      if (!turn) newTurn();
+      turn.body.append(el('div', 'aierr', e.error));
+      if (ctx.text && !(e.messages || []).length) form.text.value = ctx.text;
+    }
+    ctx.done = true;
+  }
+}
+
+async function call(page, data, text) {
+  setBusy(true);
+  const ctx = { seen: new Set(), done: false, text };
+  try {
+    const fd = new FormData();
+    fd.append('_csrf', csrf); fd.append('stream', '1');
+    for (const [k, v] of Object.entries(data)) fd.append(k, v);
+    const r = await fetch('index.php?p=' + page, { method: 'POST', body: fd, headers: { 'X-CSRF-Token': csrf } });
+    const ctype = r.headers.get('Content-Type') || '';
+    if (ctype.includes('ndjson') && r.body) {
+      const reader = r.body.getReader(), dec = new TextDecoder();
+      let buf = '';
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        let nl;
+        while ((nl = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+          if (line) { try { handleEvent(JSON.parse(line), ctx); } catch (_) { /* บรรทัดเสีย ข้าม */ } }
+        }
+      }
+      if (buf.trim()) { try { handleEvent(JSON.parse(buf), ctx); } catch (_) {} }
+      if (!ctx.done) throw new Error('การเชื่อมต่อขาดก่อนได้ผลลัพธ์');
+    } else {
+      const t = await r.text();
+      let j; try { j = JSON.parse(t); } catch (_) { throw new Error('เซิร์ฟเวอร์ตอบกลับผิดรูปแบบ (HTTP ' + r.status + ')'); }
+      handleEvent({ type: 'done', ...j }, ctx);
     }
   } catch (err) {
-    log.append(el('div', 'msg err', '✖ ' + err.message + ' (ถ้าใช้เวลานานมาก ให้รีเฟรชหน้าเพื่อดูผลล่าสุด)'));
+    hideThinking();
+    if (!turn) newTurn();
+    turn.body.append(el('div', 'aierr', err.message + ' — งานอาจยังทำต่อบนเซิร์ฟเวอร์ รีเฟรชหน้าเพื่อดูผลล่าสุด'));
   }
   setBusy(false);
-  log.lastElementChild?.scrollIntoView({ block: 'end', behavior: 'smooth' });
+  toBottom();
   form.text.focus();
+}
+
+function autoGrow() {
+  const t = form.text;
+  t.style.height = 'auto';
+  t.style.height = Math.min(t.scrollHeight, 220) + 'px';
 }
 
 if (form) {
   const data = JSON.parse(document.getElementById('aidata').textContent || '{}');
-  (data.messages || []).forEach(addMessage);
+  (data.messages || []).forEach(m => addMessage(m, false));
   showPending(data.pending, form.chat.value);
-  log.lastElementChild?.scrollIntoView({ block: 'end' });
+  toBottom(true);
 
   form.addEventListener('submit', e => {
     e.preventDefault();
     const text = form.text.value.trim();
     if (!text || busy) return;
-    if (pendBox.childElementCount) { alert('มีคำขออนุมัติค้างอยู่ — กดอนุมัติหรือไม่อนุมัติก่อน'); return; }
+    if (pendBox.childElementCount) { pendBox.querySelector('.approve')?.classList.add('shake'); setTimeout(() => pendBox.querySelector('.approve')?.classList.remove('shake'), 500); return; }
     log.querySelector('.aiempty')?.remove();
-    const opt = addMessage({ role: 'user', text });
-    opt.classList.add('sending');
-    form.text.value = '';
-    call('aisend', { chat: form.chat.value, text, model: form.model.value, tools: form.tools.checked ? '1' : '0' }, opt);
+    addMessage({ role: 'user', text }, true);
+    form.text.value = ''; autoGrow();
+    newTurn();
+    showThinking('กำลังคิด…');
+    toBottom(true);
+    call('aisend', { chat: form.chat.value, text, model: form.model.value, tools: form.tools.checked ? '1' : '0' }, text);
   });
   form.text.addEventListener('keydown', e => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+  });
+  form.text.addEventListener('input', autoGrow);
+  document.addEventListener('click', e => {
+    const ex = e.target.closest('.aichip');
+    if (ex) { form.text.value = ex.textContent; autoGrow(); form.text.focus(); }
   });
 }

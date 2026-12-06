@@ -11,11 +11,45 @@ final class AiAgent
     private const MAX_STEPS = 12;
     private const MAX_TOOL_TEXT = 20000;
     private Server $server;
+    /** @var ?\Closure(array $event):void แจ้งความคืบหน้าระหว่างทำงาน (หน้าเว็บแสดง กำลังคิด / กำลังเรียก tool) */
+    public ?\Closure $progress = null;
 
     /** @param \Closure(string $action, string $detail, string $output):void $log */
-    public function __construct(private AiStore $ai, Config $cfg, private \Closure $log)
+    public function __construct(private AiStore $ai, private Config $cfg, private \Closure $log)
     {
         $this->server = new Server($cfg);
+    }
+
+    private function emit(array $e): void
+    {
+        if ($this->progress) ($this->progress)($e);
+    }
+
+    /** ระบบที่ตั้งค่าไว้จริง: prefix ของ tool => รายชื่อเครื่อง */
+    private function configured(): array
+    {
+        $c = $this->cfg;
+        return [
+            'pve_' => array_keys(\Mcp\Tools\Proxmox::hosts($c)),
+            'pf_' => array_keys(\Mcp\Tools\Pfsense::hosts($c)),
+            'omada_' => array_keys(\Mcp\Tools\Omada::hosts($c)),
+            'unifi_cloud_' => (string)$c->get('UNIFI_SITE_MANAGER_KEY', '') !== '' ? ['cloud'] : [],
+            'unifi_' => array_keys(\Mcp\Tools\Unifi::hosts($c)),
+            'radius_' => (string)$c->get('DB_HOST', '') !== '' ? ['db'] : [],
+        ];
+    }
+
+    /** ส่งเฉพาะ tool ของระบบที่ตั้งค่าไว้ (ลด token และกันโมเดลเรียก tool ของระบบที่ไม่มี) */
+    private function toolsForModel(): array
+    {
+        $conf = $this->configured();
+        $wifi = $conf['omada_'] || $conf['unifi_'];
+        return array_values(array_filter($this->server->aiTools(), function ($t) use ($conf, $wifi) {
+            $n = $t['name'];
+            if ($n === 'wifi_find_client') return $wifi;
+            foreach ($conf as $prefix => $names) if (str_starts_with($n, $prefix)) return (bool)$names;
+            return true;
+        }));
     }
 
     private function system(): string
@@ -25,7 +59,20 @@ final class AiAgent
             . "- tool ที่แก้ไขระบบ ระบบหน้าเว็บจะขออนุมัติจากผู้ใช้ให้เองก่อนรัน ไม่ต้องส่งพารามิเตอร์ confirm และไม่ต้องถามยืนยันซ้ำในข้อความ\n"
             . "- ก่อนอัปเดตหรือแก้ไข container/VM ที่สำคัญ ให้เสนอ snapshot ก่อน\n"
             . "- ถ้า tool ล้มเหลว ให้อธิบายสาเหตุและวิธีแก้ อย่าลองซ้ำแบบเดิมหลายครั้ง\n"
+            . "- ระบบที่ตั้งค่าไว้ (ใช้เฉพาะ tool ของระบบเหล่านี้ ถ้าผู้ใช้ถามถึงระบบที่ไม่มี ให้บอกว่ายังไม่ได้ตั้งค่า):\n" . $this->inventory()
             . '- วันที่ปัจจุบัน: ' . date('Y-m-d');
+    }
+
+    private function inventory(): string
+    {
+        $label = ['pve_' => 'Proxmox VE (host)', 'pf_' => 'pfSense (host)', 'omada_' => 'TP-Link Omada (controller)',
+            'unifi_' => 'UniFi Network (console) — คำว่า site / AP / WiFi / สวิตช์ ส่วนใหญ่หมายถึง UniFi ใช้ unifi_sites ดูชื่อ site', 'unifi_cloud_' => 'UniFi Site Manager (cloud)', 'radius_' => 'FreeRADIUS'];
+        $out = '';
+        foreach ($this->configured() as $k => $names) {
+            if (!$names) continue;
+            $out .= '  • ' . $label[$k] . (in_array($k, ['radius_', 'unifi_cloud_'], true) ? '' : ': ' . implode(', ', $names)) . "\n";
+        }
+        return $out ?: "  • (ยังไม่ได้ตั้งค่าระบบใด)\n";
     }
 
     /** ส่งข้อความใหม่ของผู้ใช้ */
@@ -70,19 +117,22 @@ final class AiAgent
         @set_time_limit(600);
         $model = $this->ai->modelForChat((int)$chat['model_ref']) ?? throw new \RuntimeException('โมเดลของห้องนี้ถูกปิดหรือถูกลบ — เลือกโมเดลใหม่');
         $client = new AiClient($model['kind'], $model['base_url'], $model['api_key'], $model['preset']);
-        $tools = $useTools ? array_map(fn($t) => ['name' => $t['name'], 'description' => $t['description'], 'schema' => $t['schema']], $this->server->aiTools()) : [];
+        $tools = $useTools ? array_map(fn($t) => ['name' => $t['name'], 'description' => $t['description'], 'schema' => $t['schema']], $this->toolsForModel()) : [];
         $pending = null;
         $error = null;
 
         for ($i = 0; $i < self::MAX_STEPS; $i++) {
+            $this->emit(['type' => 'thinking', 'step' => $i + 1]);
             try {
                 $r = $client->chat($model['model_id'], $this->system(), $this->ai->messages($chat['id']), $tools);
             } catch (\Throwable $e) {
                 $error = $e->getMessage();
                 break;
             }
-            $this->ai->addMessage($chat['id'], ['role' => 'assistant', 'text' => $r['text'], 'calls' => $r['calls'], 'raw' => $r['raw'],
-                'usage' => $r['usage'], 'model' => $model['provider'] . ' / ' . $model['model_id']]);
+            $am = ['role' => 'assistant', 'text' => $r['text'], 'calls' => $r['calls'], 'raw' => $r['raw'],
+                'usage' => $r['usage'], 'model' => $model['provider'] . ' / ' . $model['model_id']];
+            $am['id'] = $this->ai->addMessage($chat['id'], $am);
+            $this->emit(['type' => 'message', 'message' => self::present([$am])[0]]);
             $this->ai->updateChat($chat['id'], ['tokens' => $r['usage']]);
             if (!$r['calls']) break;
 
@@ -91,7 +141,15 @@ final class AiAgent
                 $this->ai->updateChat($chat['id'], ['pending' => $pending]);
                 break;
             }
-            $this->ai->addMessage($chat['id'], ['role' => 'tool', 'results' => array_map(fn($c) => $this->exec($c, false), $r['calls'])]);
+            $results = [];
+            foreach ($r['calls'] as $c) {
+                $this->emit(['type' => 'tool_start', 'id' => $c['id'], 'name' => $c['name']]);
+                $results[] = $res = $this->exec($c, false);
+                $this->emit(['type' => 'tool_done', 'id' => $c['id'], 'name' => $c['name'], 'ok' => !$res['is_error']]);
+            }
+            $tm = ['role' => 'tool', 'results' => $results];
+            $tm['id'] = $this->ai->addMessage($chat['id'], $tm);
+            $this->emit(['type' => 'message', 'message' => self::present([$tm])[0]]);
             if ($i === self::MAX_STEPS - 1) $error = 'หยุดเพราะเรียก tool ต่อเนื่องเกิน ' . self::MAX_STEPS . ' รอบ — พิมพ์ "ทำต่อ" เพื่อให้ทำต่อ';
         }
 

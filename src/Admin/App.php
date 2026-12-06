@@ -714,8 +714,10 @@ final class App
         if ($cid === 0) $cid = $this->ai()->createChat($uid, mb_substr(preg_replace('/\s+/', ' ', $text), 0, 60), $modelRef);
         else $this->ai()->updateChat($cid, ['model_ref' => $modelRef]);
         $chat = $this->ai()->chat($cid, $uid) ?? $this->json(['ok' => false, 'error' => 'ไม่พบห้องสนทนา']);
+        $agent = $this->agent();
+        $this->streamStart($agent, $cid);
         try {
-            $r = $this->agent()->send($chat, $text, ($_POST['tools'] ?? '1') === '1');
+            $r = $agent->send($chat, $text, ($_POST['tools'] ?? '1') === '1');
         } catch (\Throwable $e) {
             $this->json(['ok' => false, 'error' => $e->getMessage(), 'chat' => $cid]);
         }
@@ -727,8 +729,10 @@ final class App
         $chat = $this->ai()->chat((int)($_POST['chat'] ?? 0), (int)$_SESSION['uid']) ?? $this->json(['ok' => false, 'error' => 'ไม่พบห้องสนทนา']);
         $dec = json_decode((string)($_POST['decisions'] ?? '{}'), true);
         session_write_close();
+        $agent = $this->agent();
+        $this->streamStart($agent, (int)$chat['id']);
         try {
-            $r = $this->agent()->resolve($chat, is_array($dec) ? array_map('boolval', $dec) : []);
+            $r = $agent->resolve($chat, is_array($dec) ? array_map('boolval', $dec) : []);
         } catch (\Throwable $e) {
             $this->json(['ok' => false, 'error' => $e->getMessage(), 'chat' => $chat['id']]);
         }
@@ -908,8 +912,38 @@ final class App
         $_SESSION['flash'] = [$type, $msg];
     }
 
+    private bool $streaming = false;
+
+    /**
+     * stream=1: ตอบเป็น NDJSON (หนึ่งบรรทัดต่อเหตุการณ์) ให้หน้าเว็บแสดง กำลังคิด / กำลังเรียก tool ระหว่างรอ
+     * บรรทัดสุดท้ายคือผลลัพธ์เต็ม (type=done) — json() จะเขียนบรรทัดนั้นเอง
+     */
+    private function streamStart(AiAgent $agent, int $chatId): void
+    {
+        if (($_POST['stream'] ?? '') !== '1') return;
+        $this->streaming = true;
+        @ini_set('zlib.output_compression', '0');
+        @ini_set('output_buffering', '0');
+        if (function_exists('apache_setenv')) @apache_setenv('no-gzip', '1');
+        while (ob_get_level() > 0) @ob_end_clean();
+        header('Content-Type: application/x-ndjson; charset=utf-8');
+        header('Cache-Control: no-cache, no-transform');
+        header('X-Accel-Buffering: no');
+        ignore_user_abort(true);   // ปิดแท็บกลางทาง งานยังทำต่อจนจบ (ผลบันทึกในห้องสนทนา)
+        $emit = function (array $e): void {
+            echo json_encode($e, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), "\n";
+            @flush();
+        };
+        $emit(['type' => 'start', 'chat' => $chatId]);
+        $agent->progress = $emit;
+    }
+
     private function json(array $d): never
     {
+        if ($this->streaming) {
+            echo json_encode(['type' => 'done'] + $d, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), "\n";
+            exit;
+        }
         header('Content-Type: application/json; charset=utf-8');
         echo json_encode($d, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
         exit;
