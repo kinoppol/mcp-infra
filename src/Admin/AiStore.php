@@ -12,7 +12,8 @@ final class AiStore
     public function ensure(): void
     {
         if (!$this->db->query("SHOW TABLES LIKE 'mgr_ai_providers'")->fetchColumn()
-            || !$this->db->query("SHOW COLUMNS FROM mgr_ai_models LIKE 'context_window'")->fetchColumn()) {
+            || !$this->db->query("SHOW COLUMNS FROM mgr_ai_models LIKE 'context_window'")->fetchColumn()
+            || !$this->db->query("SHOW COLUMNS FROM mgr_ai_chats LIKE 'auto_approve'")->fetchColumn()) {
             Store::migrate($this->db, $this->root . '/sql/manager.sql');
         }
     }
@@ -197,6 +198,7 @@ final class AiStore
         if (!$r) return null;
         $r['id'] = (int)$r['id'];
         $r['pending'] = $r['pending'] ? json_decode($r['pending'], true) : null;
+        $r['auto_approve'] = !empty($r['auto_approve']) ? json_decode($r['auto_approve'], true) : null;
         return $r;
     }
 
@@ -210,9 +212,9 @@ final class AiStore
     {
         $sets = []; $v = [];
         foreach ($f as $k => $val) {
-            if (!in_array($k, ['model_ref', 'pending', 'title'], true)) continue;
+            if (!in_array($k, ['model_ref', 'pending', 'title', 'auto_approve'], true)) continue;
             $sets[] = "$k = ?";
-            $v[] = $k === 'pending' ? ($val === null ? null : json_encode($val, JSON_UNESCAPED_UNICODE)) : $val;
+            $v[] = in_array($k, ['pending', 'auto_approve'], true) ? ($val === null ? null : json_encode($val, JSON_UNESCAPED_UNICODE)) : $val;
         }
         if (isset($f['tokens'])) { $sets[] = 'tokens_in = tokens_in + ?, tokens_out = tokens_out + ?'; $v[] = (int)$f['tokens'][0]; $v[] = (int)$f['tokens'][1]; }
         $sets[] = 'updated_at = NOW()';

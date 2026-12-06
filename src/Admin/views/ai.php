@@ -44,6 +44,7 @@ $examples = ['สรุปสถานะเครื่อง Proxmox ทุก
       <div id="aipending"></div>
     </div>
 
+    <div id="aiauto" class="aiauto" hidden></div>
     <form id="aiform" class="aiform">
       <input type="hidden" name="chat" value="<?= $chat ? (int)$chat['id'] : 0 ?>">
       <div class="composer">
@@ -64,5 +65,5 @@ $examples = ['สรุปสถานะเครื่อง Proxmox ทุก
     </form>
   </section>
 </div>
-<script type="application/json" id="aidata"><?= json_encode(['messages' => $messages, 'pending' => $pending], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) ?></script>
+<script type="application/json" id="aidata"><?= json_encode(['messages' => $messages, 'pending' => $pending, 'auto' => $chat['auto_approve']['tools'] ?? []], JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_INVALID_UTF8_SUBSTITUTE) ?></script>
 <script src="assets/ai.js?v=<?= @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/ai.js') ?>" defer></script>

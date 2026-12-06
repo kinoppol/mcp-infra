@@ -271,3 +271,10 @@ body.bare .narrow h1 b{color:var(--sig)}
 .mdtable th,.mdtable td{padding:7px 12px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top}
 .mdtable th{font:600 .74rem var(--mono);letter-spacing:.04em;color:var(--mut);background:var(--bg);text-transform:none}
 .mdtable tr:last-child td{border-bottom:0}
+
+.approve-target{margin:4px 0 0 26px;font-weight:600;color:var(--ink)}
+.approve-target.bad{color:var(--bad)}
+.approve-args{margin:4px 0 0 26px}
+.aiauto{max-width:820px;margin:0 auto 6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:.84rem;padding:6px 12px;border:1px dashed var(--warn);border-radius:10px;background:var(--warnbg)}
+.aiauto .btn{margin-left:auto}
+.step-auto{font-size:.72rem;color:var(--warn);margin-left:6px}

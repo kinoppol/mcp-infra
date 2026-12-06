@@ -113,13 +113,26 @@ final class AiAgent
     {
         if ($chat['pending']) throw new \RuntimeException('มีคำขออนุมัติค้างอยู่ — กดอนุมัติหรือไม่อนุมัติก่อน');
         $first = $this->ai->addMessage($chat['id'], ['role' => 'user', 'text' => $text]);
+        // ข้อความใหม่ = งานใหม่ → การอนุมัติล่วงหน้าของงานก่อนหมดอายุ
+        if (!empty($chat['auto_approve'])) { $this->ai->updateChat($chat['id'], ['auto_approve' => null]); $chat['auto_approve'] = null; }
         return $this->loop($chat, $useTools, $first);
     }
 
     /** ผู้ใช้ตัดสินใจคำขออนุมัติ: $decisions = [call_id => bool] */
-    public function resolve(array $chat, array $decisions): array
+    public function resolve(array $chat, array $decisions, bool $remember = false): array
     {
         $p = $chat['pending'] ?? throw new \RuntimeException('ไม่มีคำขอที่รออนุมัติ');
+        if ($remember) {
+            // อนุมัติ tool เหล่านี้ล่วงหน้าจนกว่าผู้ใช้จะส่งข้อความใหม่
+            $names = [];
+            foreach ($p['calls'] as $c) if ($this->server->isWrite($c['name']) && !empty($decisions[$c['id']])) $names[] = $c['name'];
+            if ($names) {
+                $auto = ['tools' => array_values(array_unique(array_merge($chat['auto_approve']['tools'] ?? [], $names)))];
+                $this->ai->updateChat($chat['id'], ['auto_approve' => $auto]);
+                $chat['auto_approve'] = $auto;
+                ($this->log)('ai_auto_approve', implode(', ', $auto['tools']), '');
+            }
+        }
         $results = [];
         foreach ($p['calls'] as $c) {
             $isWrite = $this->server->isWrite($c['name']);
@@ -214,16 +227,19 @@ final class AiAgent
             $this->ai->updateChat($chat['id'], ['tokens' => $r['usage']]);
             if (!$r['calls']) break;
 
-            if (array_filter($r['calls'], fn($c) => $this->server->isWrite($c['name']))) {
+            $writes = array_filter($r['calls'], fn($c) => $this->server->isWrite($c['name']));
+            $autoOk = $writes && !array_filter($writes, fn($c) => !in_array($c['name'], $chat['auto_approve']['tools'] ?? [], true));
+            if ($writes && !$autoOk) {
                 $pending = ['calls' => $r['calls'], 'use_tools' => $useTools];
                 $this->ai->updateChat($chat['id'], ['pending' => $pending]);
                 break;
             }
             $results = [];
             foreach ($r['calls'] as $c) {
-                $this->emit(['type' => 'tool_start', 'id' => $c['id'], 'name' => $c['name']]);
+                $isW = $this->server->isWrite($c['name']);
+                $this->emit(['type' => 'tool_start', 'id' => $c['id'], 'name' => $c['name'], 'auto' => $isW, 'label' => $isW ? $this->describeCall($c) : null]);
                 \Mcp\Tools\Progress::$listener = fn(string $t) => $this->emit(['type' => 'tool_progress', 'id' => $c['id'], 'text' => $t]);
-                $results[] = $res = $this->exec($c, false);
+                $results[] = $res = $this->exec($c, $isW);
                 \Mcp\Tools\Progress::$listener = null;
                 $this->emit(['type' => 'tool_done', 'id' => $c['id'], 'name' => $c['name'], 'ok' => !$res['is_error']]);
             }
@@ -234,7 +250,44 @@ final class AiAgent
         }
 
         return ['messages' => self::present(array_values(array_filter($this->ai->messages($chat['id']), fn($m) => $m['id'] >= $firstNewId)), $this->server),
-                'pending' => $pending ? self::presentPending($pending, $this->server) : null, 'error' => $error];
+                'pending' => $pending ? $this->pendingView($pending) : null, 'error' => $error, 'auto' => $chat['auto_approve']['tools'] ?? []];
+    }
+
+    /** @var array<string, array<string,string>> แคชชื่ออุปกรณ์/เครื่อง สำหรับแสดงในการ์ดอนุมัติ */
+    private array $nameCache = [];
+
+    /** บอกว่า tool call นี้จะกระทำกับอุปกรณ์/เครื่องชื่ออะไร (ให้ผู้ใช้ตรวจก่อนอนุมัติ — โมเดลเล็กอาจใส่ id ผิด) */
+    public function describeCall(array $c): string
+    {
+        $a = $c['args'] ?? [];
+        try {
+            if (str_starts_with($c['name'], 'unifi_') && (isset($a['device_id']) || isset($a['mac']))) {
+                $map = $this->nameCache['unifi'] ??= (function () {
+                    $m = [];
+                    $r = json_decode($this->server->callTool('unifi_devices', [], false)['text'], true);
+                    foreach ((array)($r['items'] ?? $r) as $d) {
+                        $label = ($d['name'] ?? '?') . ' (' . ($d['model'] ?? '') . ' · ' . ($d['state'] ?? '') . ' · ' . ($d['site'] ?? '') . ')';
+                        if (!empty($d['id'])) $m[$d['id']] = $label;
+                        if (!empty($d['macAddress'])) $m[strtolower(preg_replace('/[^0-9a-f]/i', '', $d['macAddress']))] = $label;
+                    }
+                    return $m;
+                })();
+                $key = isset($a['device_id']) ? (string)$a['device_id'] : strtolower(preg_replace('/[^0-9a-f]/i', '', (string)$a['mac']));
+                return '→ ' . ($map[$key] ?? 'ไม่พบอุปกรณ์ id/MAC นี้') . (isset($a['port']) ? ' พอร์ต ' . (int)$a['port'] : '');
+            }
+            if (str_starts_with($c['name'], 'pve_') && isset($a['vmid'])) {
+                $map = $this->nameCache['pve'] ??= (function () {
+                    $m = [];
+                    $r = json_decode($this->server->callTool('pve_list_guests', [], false)['text'], true);
+                    foreach ((array)($r['items'] ?? $r) as $g) $m[($g['host'] ?? '') . ':' . ($g['vmid'] ?? '')] = ($g['name'] ?? '?') . ' (' . ($g['type'] ?? '') . ' · ' . ($g['status'] ?? '') . ')';
+                    return $m;
+                })();
+                $hosts = array_keys(\Mcp\Tools\Proxmox::hosts($this->cfg));
+                $h = (string)($a['host'] ?? (count($hosts) === 1 ? $hosts[0] : ''));
+                return '→ ' . ($map[$h . ':' . (int)$a['vmid']] ?? "VMID {$a['vmid']} บน " . ($h ?: '?'));
+            }
+        } catch (\Throwable) {}
+        return '';
     }
 
     private function smallHints(?array $plan): string
@@ -307,6 +360,7 @@ final class AiAgent
 
     public function pendingView(?array $p): ?array
     {
-        return $p ? self::presentPending($p, $this->server) : null;
+        if (!$p) return null;
+        return array_map(fn($c) => $c + ['label' => $c['write'] ? $this->describeCall($c) : ''], self::presentPending($p, $this->server));
     }
 }

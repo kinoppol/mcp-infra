@@ -81,6 +81,8 @@ CREATE TABLE IF NOT EXISTS mgr_ai_models (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 -- ขนาด context ของโมเดล (token) — เรียนรู้อัตโนมัติจาก error ของผู้ให้บริการ หรือกรอกเองในหน้า ผู้ให้บริการ AI
 ALTER TABLE mgr_ai_models ADD COLUMN IF NOT EXISTS context_window INT UNSIGNED NULL;
+-- อนุมัติ tool แก้ไขระบบล่วงหน้าจนจบงานปัจจุบัน (ล้างเมื่อผู้ใช้ส่งข้อความใหม่)
+ALTER TABLE mgr_ai_chats ADD COLUMN IF NOT EXISTS auto_approve TEXT NULL;
 
 CREATE TABLE IF NOT EXISTS mgr_ai_chats (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -88,6 +90,7 @@ CREATE TABLE IF NOT EXISTS mgr_ai_chats (
   title VARCHAR(200) NOT NULL DEFAULT '',
   model_ref INT UNSIGNED NULL,
   pending MEDIUMTEXT NULL,
+  auto_approve TEXT NULL,
   tokens_in INT UNSIGNED NOT NULL DEFAULT 0,
   tokens_out INT UNSIGNED NOT NULL DEFAULT 0,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,

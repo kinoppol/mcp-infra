@@ -16,7 +16,7 @@ final class App
         'login', 'logout', 'setup', 'dashboard', 'requirements', 'servers', 'server', 'serverform', 'serversave', 'serverdelete',
         'servertoggle', 'servertest', 'run', 'presets', 'mobile', 'history', 'account', 'exportjson',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest', 'network', 'netsave', 'netdelete', 'nettest', 'netcloudkey', 'tools', 'toolssave',
-        'ai', 'aisend', 'aiapprove', 'aichatdelete',
+        'ai', 'aisend', 'aiapprove', 'aichatdelete', 'aiautoclear',
         'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
     ];
     private const PUBLIC = ['login', 'setup'];
@@ -732,11 +732,19 @@ final class App
         $agent = $this->agent();
         $this->streamStart($agent, (int)$chat['id']);
         try {
-            $r = $agent->resolve($chat, is_array($dec) ? array_map('boolval', $dec) : []);
+            $r = $agent->resolve($chat, is_array($dec) ? array_map('boolval', $dec) : [], ($_POST['remember'] ?? '') === '1');
         } catch (\Throwable $e) {
             $this->json(['ok' => false, 'error' => $e->getMessage(), 'chat' => $chat['id']]);
         }
         $this->json(['ok' => true, 'chat' => $chat['id']] + $r);
+    }
+
+    private function pageAiAutoClear(): never
+    {
+        $chat = $this->ai()->chat((int)($_POST['chat'] ?? 0), (int)$_SESSION['uid']) ?? $this->json(['ok' => false, 'error' => 'ไม่พบห้องสนทนา']);
+        $this->ai()->updateChat($chat['id'], ['auto_approve' => null]);
+        $this->store()->log((string)$_SESSION['user'], 'ai_auto_approve_clear', (string)$chat['id']);
+        $this->json(['ok' => true]);
     }
 
     private function pageAiChatDelete(): void

@@ -279,26 +279,47 @@ function showPending(list, chatId) {
     const cb = el('input'); cb.type = 'checkbox'; cb.checked = true; cb.dataset.id = c.id;
     if (!c.write) cb.disabled = true;
     lab.append(cb, el('span', 'step-name', c.name), el('span', 'tag' + (c.write ? ' warntext' : ''), c.write ? 'แก้ไขระบบ' : 'อ่านอย่างเดียว'));
-    row.append(lab, el('pre', 'code', JSON.stringify(c.args, null, 2)));
+    row.append(lab);
+    if (c.label) row.append(el('div', 'approve-target' + (/ไม่พบ/.test(c.label) ? ' bad' : ''), c.label));
+    const det = el('details', 'approve-args'); det.append(el('summary', null, 'พารามิเตอร์'), el('pre', 'code', JSON.stringify(c.args, null, 2)));
+    row.append(det);
     card.append(row);
   });
   const btns = el('div', 'btns');
-  const ok = el('button', 'btn ok', 'อนุมัติที่เลือก'), no = el('button', 'btn danger', 'ไม่อนุมัติ');
-  ok.type = no.type = 'button';
-  const decide = async all => {
+  const ok = el('button', 'btn ok', 'อนุมัติครั้งนี้'), no = el('button', 'btn danger', 'ไม่อนุมัติ');
+  const names = [...new Set(list.filter(c => c.write).map(c => c.name))];
+  const always = el('button', 'btn sec', 'อนุมัติตลอดงานนี้');
+  always.title = 'ไม่ต้องถามอีกสำหรับ ' + names.join(', ') + ' จนกว่าคุณจะพิมพ์ข้อความใหม่';
+  ok.type = no.type = always.type = 'button';
+  const decide = async (all, remember) => {
     const dec = {};
     card.querySelectorAll('input[data-id]').forEach(cb => { dec[cb.dataset.id] = all === false ? false : cb.checked; });
     ok.disabled = no.disabled = true;
     pendBox.replaceChildren();
     if (!turn) newTurn();
     showThinking(all === false ? 'กำลังแจ้งผู้ช่วย…' : 'กำลังรันคำสั่งที่อนุมัติ…');
-    await call('aiapprove', { chat: chatId, decisions: JSON.stringify(dec) });
+    await call('aiapprove', { chat: chatId, decisions: JSON.stringify(dec), remember: remember ? '1' : '0' });
   };
-  ok.onclick = () => decide(true);
-  no.onclick = () => decide(false);
-  btns.append(ok, no); card.append(btns);
+  ok.onclick = () => decide(true, false);
+  always.onclick = () => decide(true, true);
+  no.onclick = () => decide(false, false);
+  btns.append(ok, always, no);
+  card.append(btns);
+  if (names.length) card.append(el('div', 'small muted', '"อนุมัติตลอดงานนี้" = ผู้ช่วยรัน ' + names.join(', ') + ' ต่อได้เองโดยไม่ถาม จนกว่าคุณจะพิมพ์ข้อความใหม่ (ยกเลิกได้ทุกเมื่อ) — ตรวจชื่ออุปกรณ์ด้านบนให้ถูกก่อน'));
   pendBox.append(card);
   toBottom(true);
+}
+
+function showAuto(list) {
+  const bar = document.getElementById('aiauto');
+  if (!bar) return;
+  bar.replaceChildren();
+  bar.hidden = !(list && list.length);
+  if (bar.hidden) return;
+  bar.append(el('span', null, 'อนุมัติอัตโนมัติอยู่: '), el('b', null, list.join(', ')), el('span', 'muted', ' — จนกว่าจะพิมพ์ข้อความใหม่'));
+  const x = el('button', 'btn sm sec', 'ยกเลิก'); x.type = 'button';
+  x.onclick = async () => { x.disabled = true; try { await post('aiautoclear', { chat: form.chat.value }); showAuto([]); } catch (_) { x.disabled = false; } };
+  bar.append(x);
 }
 
 function setBusy(on) {
@@ -317,6 +338,7 @@ function handleEvent(e, ctx) {
   if (e.type === 'thinking') showThinking(e.step > 1 ? 'กำลังวิเคราะห์ผลลัพธ์…' : 'กำลังคิด…');
   if (e.type === 'tool_start') {
     const row = stepRow(e.id, e.name, null);
+    if (e.auto && !row.querySelector('.step-auto')) row.querySelector('summary').append(el('span', 'step-auto', 'อนุมัติอัตโนมัติ' + (e.label ? ' ' + e.label : '')));
     setStep(row, 'run');
     turn.steps.open = false;
     showThinking('กำลังเรียก ' + e.name + '…');
@@ -329,6 +351,7 @@ function handleEvent(e, ctx) {
     (e.messages || []).forEach(m => { if (m.role !== 'user' && !ctx.seen.has(m.id)) addMessage(m, true); });
     hideThinking();
     showPending(e.pending, e.chat);
+    showAuto(e.auto || []);
     if (!e.ok || e.error) {
       if (!turn) newTurn();
       turn.body.append(el('div', 'aierr', e.error));
@@ -387,6 +410,7 @@ if (form) {
   const data = JSON.parse(document.getElementById('aidata').textContent || '{}');
   (data.messages || []).forEach(m => addMessage(m, false));
   showPending(data.pending, form.chat.value);
+  showAuto(data.auto || []);
   toBottom(true);
 
   form.addEventListener('submit', e => {
@@ -395,6 +419,7 @@ if (form) {
     if (!text || busy) return;
     if (pendBox.childElementCount) { pendBox.querySelector('.approve')?.classList.add('shake'); setTimeout(() => pendBox.querySelector('.approve')?.classList.remove('shake'), 500); return; }
     log.querySelector('.aiempty')?.remove();
+    showAuto([]);
     addMessage({ role: 'user', text }, true);
     form.text.value = ''; autoGrow();
     newTurn();
