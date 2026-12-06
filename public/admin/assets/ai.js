@@ -321,6 +321,7 @@ function handleEvent(e, ctx) {
     turn.steps.open = false;
     showThinking('กำลังเรียก ' + e.name + '…');
   }
+  if (e.type === 'tool_progress') showThinking(e.text);
   if (e.type === 'tool_done') { const row = turn?.stepMap.get(e.id); if (row) setStep(row, e.ok ? 'ok' : 'bad'); }
   if (e.type === 'message') { ctx.seen.add(e.message.id); addMessage(e.message, true); }
   if (e.type === 'done') {

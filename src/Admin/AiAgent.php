@@ -8,7 +8,7 @@ use Mcp\{Config, Server};
 /** วนรอบสนทนา: ส่งให้โมเดล → รัน tool → ส่งผลกลับ; tool ที่แก้ไขระบบหยุดรอผู้ใช้อนุมัติ */
 final class AiAgent
 {
-    private const MAX_STEPS = 12;
+    private const MAX_STEPS = 30;   // ไล่รีสตาร์ททีละตัว (สั่ง + รอ) ใช้หลายรอบ
     private const MAX_TOOL_TEXT = 20000;
     private Server $server;
     /** @var ?\Closure(array $event):void แจ้งความคืบหน้าระหว่างทำงาน (หน้าเว็บแสดง กำลังคิด / กำลังเรียก tool) */
@@ -59,6 +59,7 @@ final class AiAgent
             . "- tool ที่แก้ไขระบบ ระบบหน้าเว็บจะขออนุมัติจากผู้ใช้ให้เองก่อนรัน ไม่ต้องส่งพารามิเตอร์ confirm และไม่ต้องถามยืนยันซ้ำในข้อความ\n"
             . "- ก่อนอัปเดตหรือแก้ไข container/VM ที่สำคัญ ให้เสนอ snapshot ก่อน\n"
             . "- ถ้า tool ล้มเหลว ให้อธิบายสาเหตุและวิธีแก้ อย่าลองซ้ำแบบเดิมหลายครั้ง\n"
+            . "- หลังสั่งรีสตาร์ท/อัปเดต/power-cycle อุปกรณ์ ให้เรียก tool *_wait_device รอจนกลับมาออนไลน์ก่อนสรุปหรือไปตัวถัดไป อย่าเช็กสถานะทันทีแล้วสรุปว่าค้าง — ถ้า wait หมดเวลา ค่อยรายงานและเสนอทางเลือก\n"
             . "- การตั้งค่าและสถานะระบบเปลี่ยนได้ตลอด: ทุกครั้งที่ผู้ใช้ถามเรื่องสถานะ ให้เรียก tool ใหม่ อย่าคัดลอกคำตอบหรือ error เดิมจากข้อความก่อนหน้าในห้องนี้\n"
             . "- ระบบที่ตั้งค่าไว้ (ใช้เฉพาะ tool ของระบบเหล่านี้ ถ้าผู้ใช้ถามถึงระบบที่ไม่มี ให้บอกว่ายังไม่ได้ตั้งค่า):\n" . $this->inventory()
             . '- วันที่ปัจจุบัน: ' . date('Y-m-d');
@@ -145,7 +146,9 @@ final class AiAgent
             $results = [];
             foreach ($r['calls'] as $c) {
                 $this->emit(['type' => 'tool_start', 'id' => $c['id'], 'name' => $c['name']]);
+                \Mcp\Tools\Progress::$listener = fn(string $t) => $this->emit(['type' => 'tool_progress', 'id' => $c['id'], 'text' => $t]);
                 $results[] = $res = $this->exec($c, false);
+                \Mcp\Tools\Progress::$listener = null;
                 $this->emit(['type' => 'tool_done', 'id' => $c['id'], 'name' => $c['name'], 'ok' => !$res['is_error']]);
             }
             $tm = ['role' => 'tool', 'results' => $results];

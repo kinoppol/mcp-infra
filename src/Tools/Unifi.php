@@ -186,7 +186,7 @@ final class Unifi
              'params' => $one + ['site_id' => ['string', 'site_id (จาก unifi_devices)', true], 'device_id' => ['string', 'id ของอุปกรณ์ (จาก unifi_devices)', true]],
              'fn' => fn($a) => self::http($this->hosts[$this->pick($a)])->request('GET', '/sites/' . rawurlencode($a['site_id']) . '/devices/' . rawurlencode($a['device_id']) . '/statistics/latest')],
             ['name' => 'unifi_device_restart', 'write' => true,
-             'description' => 'รีสตาร์ทอุปกรณ์ UniFi หนึ่งตัว (ผู้ใช้ที่ต่อ AP/สวิตช์นั้นจะหลุดสักครู่) — แจ้งผู้ใช้ก่อนขออนุมัติ',
+             'description' => 'รีสตาร์ทอุปกรณ์ UniFi หนึ่งตัว (ผู้ใช้ที่ต่อ AP/สวิตช์นั้นจะหลุดสักครู่) — แจ้งผู้ใช้ก่อนขออนุมัติ · หลังสั่งแล้วให้เรียก unifi_wait_device เพื่อรอจนกลับมาออนไลน์ (AP ใช้ 2–5 นาที รุ่นเก่า UAP/AC อาจนานกว่า) — อย่าเช็กสถานะทันที',
              'params' => $one + ['site_id' => ['string', 'site_id (จาก unifi_devices)', true], 'device_id' => ['string', 'id ของอุปกรณ์ (จาก unifi_devices)', true]],
              'fn' => function ($a) {
                  $c = $this->pick($a);
@@ -211,7 +211,7 @@ final class Unifi
                  unset($it);
                  return ['found' => count($items), 'clients' => $items] + (isset($r['errors']) ? ['errors' => $r['errors']] : []);
              }],
-            ['name' => 'unifi_port_power_cycle', 'write' => true, 'description' => 'power-cycle พอร์ต PoE ของสวิตช์ UniFi (แก้ AP/กล้องค้าง — อุปกรณ์ที่พอร์ตนั้นจะดับแล้วติดใหม่)',
+            ['name' => 'unifi_port_power_cycle', 'write' => true, 'description' => 'power-cycle พอร์ต PoE ของสวิตช์ UniFi (แก้ AP/กล้องค้าง — อุปกรณ์ที่พอร์ตนั้นจะดับแล้วติดใหม่) · หลังสั่งแล้วให้เรียก unifi_wait_device เพื่อรอจนกลับมาออนไลน์ (AP ใช้ 2–5 นาที รุ่นเก่า UAP/AC อาจนานกว่า) — อย่าเช็กสถานะทันที',
              'params' => $one + ['site_id' => ['string', 'site_id', true], 'device_id' => ['string', 'id ของสวิตช์', true], 'port' => ['integer', 'หมายเลขพอร์ต', true]],
              'fn' => function ($a) {
                  $c = $this->pick($a);
@@ -233,6 +233,27 @@ final class Unifi
              }],
             ['name' => 'unifi_cloud_sites', 'write' => false, 'description' => 'site ทั้งหมดในบัญชี UI (Site Manager) พร้อมสถิติจำนวนอุปกรณ์/client',
              'fn' => fn() => self::cloudAll($this->cloudKey(), '/sites')],
+            ['name' => 'unifi_wait_device', 'write' => false,
+             'description' => 'รอจนอุปกรณ์ UniFi กลับมา ONLINE หลังรีสตาร์ท/อัปเดต/power-cycle (เช็กทุก 15 วินาที) — คืนผลว่ากลับมาหรือไม่ ใช้เวลาเท่าไร และ uptime ใหม่ · ใช้ทุกครั้งหลังสั่งรีสตาร์ทก่อนไปตัวถัดไป',
+             'params' => $one + ['site_id' => ['string', 'site_id (จาก unifi_devices)', true], 'device_id' => ['string', 'id ของอุปกรณ์', true],
+                          'timeout_seconds' => ['integer', 'รอนานสุดกี่วินาที (ค่าเริ่มต้น 360, สูงสุด 900)', false],
+                          'min_wait_seconds' => ['integer', 'รออย่างน้อยกี่วินาทีก่อนถือว่ากลับมาแล้ว (ค่าเริ่มต้น 45 — กันอ่านสถานะก่อนเครื่องเริ่มรีบูต)', false]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a); $h = $this->hosts[$c];
+                 $base = '/sites/' . rawurlencode($a['site_id']) . '/devices/' . rawurlencode($a['device_id']);
+                 $timeout = max(60, min(900, (int)($a['timeout_seconds'] ?? 360)));
+                 $min = max(0, min($timeout, (int)($a['min_wait_seconds'] ?? 45)));
+                 return ['console' => $c] + Progress::poll($min, $timeout, 15, function (int $el) use ($h, $base) {
+                     $d = (array)self::http($h)->request('GET', $base);
+                     $st = strtoupper((string)($d['state'] ?? '?'));
+                     $up = null;
+                     if ($st === 'ONLINE') { try { $up = self::http($h)->request('GET', $base . '/statistics/latest')['uptimeSec'] ?? null; } catch (\Throwable) {} }
+                     // ถือว่ากลับมาเมื่อ ONLINE และรีบูตภายใน ~15 นาทีที่ผ่านมา (uptime น้อย) หรืออ่าน uptime ไม่ได้
+                     $rebooted = $st === 'ONLINE' && ($up === null || (int)$up <= $el + 900);
+                     $msg = ($d['name'] ?? '') . ' ' . $st . ($up !== null ? " uptime {$up}s" : '') . ($st === 'ONLINE' && !$rebooted ? ' (ออนไลน์อยู่แต่ยังไม่ได้รีบูต — คำสั่งอาจยังไม่ถึงอุปกรณ์)' : '');
+                     return [$rebooted, $msg, ['name' => $d['name'] ?? '', 'state' => $st, 'uptime_sec' => $up, 'ip' => $d['ipAddress'] ?? null]];
+                 });
+             }],
             ['name' => 'unifi_firmware_status', 'write' => false,
              'description' => 'firmware ของอุปกรณ์ UniFi และเวอร์ชันของ controller: เวอร์ชันปัจจุบัน, มีอัปเดตหรือไม่ (upgradable), เวอร์ชันที่จะอัปเดตเป็น — กรองเฉพาะที่อัปเดตได้ได้',
              'params' => $all + ['upgradable_only' => ['boolean', 'แสดงเฉพาะที่มี firmware ใหม่', false]],
@@ -260,7 +281,7 @@ final class Unifi
                  return ['controller' => $ctrl, 'devices' => $r];
              }],
             ['name' => 'unifi_device_upgrade', 'write' => true,
-             'description' => 'อัปเดต firmware อุปกรณ์ UniFi หนึ่งตัวเป็นเวอร์ชันที่ controller แนะนำ — อุปกรณ์จะรีบูต (ผู้ใช้ที่ต่ออยู่หลุด 2–5 นาที) ทำได้เฉพาะตัวที่ upgradable=true — แจ้งผู้ใช้ก่อนขออนุมัติ',
+             'description' => 'อัปเดต firmware อุปกรณ์ UniFi หนึ่งตัวเป็นเวอร์ชันที่ controller แนะนำ — อุปกรณ์จะรีบูต (ผู้ใช้ที่ต่ออยู่หลุด 2–5 นาที) ทำได้เฉพาะตัวที่ upgradable=true — แจ้งผู้ใช้ก่อนขออนุมัติ · หลังสั่งให้เรียก unifi_wait_device (timeout_seconds 600) — การอัปเดตใช้ 3–10 นาที',
              'params' => $one + ['site' => ['string', 'ชื่อ site หรือ site_ref (จาก unifi_firmware_status)', true], 'mac' => ['string', 'MAC ของอุปกรณ์', true]],
              'fn' => function ($a) {
                  $c = $this->pick($a);

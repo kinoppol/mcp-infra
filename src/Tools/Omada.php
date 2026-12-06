@@ -191,12 +191,29 @@ final class Omada
                  return $r;
              }],
             ['name' => 'omada_device_reboot', 'write' => true,
-             'description' => 'รีบูตอุปกรณ์ Omada หนึ่งตัว (ผู้ใช้ที่ต่อ AP/สวิตช์นั้นจะหลุด 1–3 นาที) — แจ้งผู้ใช้ก่อนขออนุมัติ',
+             'description' => 'รีบูตอุปกรณ์ Omada หนึ่งตัว (ผู้ใช้ที่ต่อ AP/สวิตช์นั้นจะหลุด 1–3 นาที) — แจ้งผู้ใช้ก่อนขออนุมัติ · หลังสั่งให้เรียก omada_wait_device เพื่อรอจนกลับมา อย่าเช็กสถานะทันที',
              'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'mac' => ['string', 'MAC ของอุปกรณ์', true]],
              'fn' => function ($a) {
                  $c = $this->pick($a);
                  $this->req($c, 'POST', '/sites/' . rawurlencode($this->siteId($c, $a)) . '/devices/' . self::mac((string)$a['mac']) . '/reboot');
                  return ['controller' => $c, 'rebooting' => self::mac((string)$a['mac'])];
+             }],
+            ['name' => 'omada_wait_device', 'write' => false,
+             'description' => 'รอจนอุปกรณ์ Omada กลับมาออนไลน์หลังรีบูต (เช็กทุก 15 วินาที) — ใช้ทุกครั้งหลังสั่งรีบูตก่อนไปตัวถัดไป',
+             'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'mac' => ['string', 'MAC ของอุปกรณ์', true],
+                          'timeout_seconds' => ['integer', 'รอนานสุดกี่วินาที (ค่าเริ่มต้น 360, สูงสุด 900)', false],
+                          'min_wait_seconds' => ['integer', 'รออย่างน้อยกี่วินาที (ค่าเริ่มต้น 45)', false]],
+             'fn' => function ($a) {
+                 $c = $this->pick($a); $sid = rawurlencode($this->siteId($c, $a)); $mac = self::mac((string)$a['mac']);
+                 $timeout = max(60, min(900, (int)($a['timeout_seconds'] ?? 360)));
+                 return ['controller' => $c] + Progress::poll(max(0, (int)($a['min_wait_seconds'] ?? 45)), $timeout, 15, function () use ($c, $sid, $mac) {
+                     foreach ($this->list($c, "/sites/$sid/devices") as $d) {
+                         if (strtoupper((string)($d['mac'] ?? '')) !== $mac) continue;
+                         $on = self::online((array)$d);
+                         return [$on, ($d['name'] ?? $mac) . ($on ? ' ออนไลน์' : ' ออฟไลน์'), self::pickKeys((array)$d, ['name', 'mac', 'ip', 'status', 'statusCategory', 'uptime'])];
+                     }
+                     return [false, 'ไม่พบอุปกรณ์ในรายการ'];
+                 });
              }],
             ['name' => 'omada_client_find', 'write' => false, 'description' => 'หาเครื่องหนึ่งด้วย MAC/IP/ชื่อ ในทุก controller/site — บอก site, SSID, AP/สวิตช์ที่ต่อ และสัญญาณ',
              'params' => ['query' => ['string', 'MAC / IP / ชื่อเครื่อง', true]],
