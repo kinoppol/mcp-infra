@@ -4,7 +4,7 @@ $csrf = '<input type="hidden" name="_csrf" value="' . h($app->csrf()) . '">';
 $help = [
     'pfsense' => 'ติดตั้งแพ็กเกจ REST API v2 (github.com/pfrest/pfSense-pkg-RESTAPI) → System › REST API › Settings เปิดใช้ + Authentication = API Key → System › REST API › Keys สร้าง key (ใช้ user สิทธิ์จำกัด) และจำกัด IP ที่เรียกได้ · URL ไม่ต้องใส่ /api/v2',
     'omada' => 'Controller 5.9 ขึ้นไป: Settings › Platform Integration › Open API › Add New App → โหมด Client Credentials, สิทธิ์เริ่มที่ Viewer → คัดลอก Client ID, Client Secret, Omada ID และ Interface Access Address (ใช้เป็น URL) · Cloud-Based Controller ใช้ URL northbound ที่แสดงในหน้านั้น',
-    'unifi' => 'UniFi Network › Settings (ไอคอนเฟือง) › Control Plane › แท็บ Integrations › Create API Key (Network 9.x ขึ้นไป — ถ้าไม่มีให้อัปเดตที่ Settings › Updates) · key แสดงครั้งเดียว และมีสิทธิ์เท่ากับบัญชีที่สร้าง · UDM/UCG/Cloud Key Gen2+/UniFi OS Server ใช้ Path ค่าเริ่มต้น /proxy/network/integration · Network Application ที่ติดตั้งเองบางรุ่นใช้ /integration',
+    'unifi' => 'สร้าง Network API key: UniFi Network › Settings (เฟือง) › Control Plane › แท็บ Integrations › Create API Key — key แสดงครั้งเดียว และมีสิทธิ์เท่ากับบัญชีที่สร้าง (ใช้บัญชี View Only ถ้าต้องการแค่อ่าน) · ถ้า Control Plane มีแค่ Console / Backups / Storage / Push Notifications: ล็อกอินด้วยบัญชี Owner หรือ Super Admin และอัปเดต UniFi OS ของ console ที่ Settings › Updates (console จะรีบูต) — ระหว่างนี้ใช้ Site Manager key ด้านล่างดูภาพรวมได้ · Path: UDM/UCG/Cloud Key Gen2+/UniFi OS Server เว้นว่าง (/proxy/network/integration) · Network Application ที่ติดตั้งเองบางรุ่นใช้ /integration · ใบรับรอง self-signed (Chrome ขึ้น Not secure) ไม่ต้องติ๊กตรวจ SSL · ถ้าเครื่องนี้อยู่วงเดียวกับ console ใช้ IP ภายใน ไม่ต้องเปิด console สู่อินเทอร์เน็ต',
 ];
 $field = function (array $f, array $v) {
     [$k, $label, $kind, $ph, $req] = $f;
@@ -71,7 +71,7 @@ $field = function (array $f, array $v) {
   <div class="bar"><span><b>UniFi Site Manager (cloud)</b> <span class="muted small">ภาพรวมทุก console ในบัญชี UI · อ่านอย่างเดียว</span></span>
     <span class="status"><?php if ($cloudKey !== ''): ?><span class="badge online">ตั้งแล้ว</span> <button type="button" class="btn sm sec" data-net-test="unifi-cloud" data-name="cloud">ทดสอบ</button><?php else: ?><span class="badge">ยังไม่ได้ตั้ง</span><?php endif; ?>
       <span class="muted small msg"></span></span></div>
-  <p class="help">สร้าง key ที่ unifi.ui.com › API (แสดงครั้งเดียว ต้องคัดลอกเก็บทันที)</p>
+  <p class="help">ใช้ได้เมื่อ console เปิด Remote Access (Settings › Control Plane › Console) — ล็อกอิน unifi.ui.com ด้วยบัญชีที่ผูก console › เมนู API › Create API Key แล้วคัดลอกทันที (แสดงครั้งเดียว) · เรียกผ่าน api.ui.com จึงไม่ต้องเปิดพอร์ต console · อ่านอย่างเดียว: tool unifi_cloud_overview / unifi_cloud_sites — ดู client หรือรีสตาร์ท AP ต้องใช้ Network API key ด้านบน</p>
   <form method="post" action="<?= h($app->url('netcloudkey')) ?>" class="btns">
     <?= $csrf ?>
     <input type="password" name="key" autocomplete="new-password" placeholder="<?= $cloudKey !== '' ? 'ใส่ key ใหม่เพื่อแทนที่' : 'Site Manager API key' ?>" style="max-width:340px">

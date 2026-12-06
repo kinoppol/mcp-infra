@@ -15,6 +15,8 @@
 
 ทั้งสองชุดยืนยันตัวตนด้วย header `X-API-KEY: <key>`
 - Network API key: สร้างใน UniFi Network › Settings › (Control Plane ›) **Integrations** ของแต่ละ console
+  (พบ 2026-12-06: UCK G2 Plus + Network 11.1.61 — Control Plane มีแค่ Console/Backups/Storage/Push Notifications ไม่มี Integrations
+   → ต้องใช้บัญชี Owner/Super Admin และ/หรืออัปเดต UniFi OS ของ console; ระหว่างนี้ใช้ Site Manager key)
 - Site Manager API key: สร้างที่ unifi.ui.com › **API** (แสดงครั้งเดียว ต้องคัดลอกเก็บทันที) · จำกัด 10,000 req/นาที (v1)
 - Site Manager มี route แบบ proxy ส่งคำขอผ่าน api.ui.com ไปยัง `/proxy/<path>` ของ console ปลายทาง
   → **ต้องทดสอบ** ว่าใช้เรียก Network API ของ console ผ่าน cloud ได้หรือไม่ (ถ้าได้ จะจัดการ console ที่อยู่หลัง NAT ได้โดยไม่ต้องเปิดพอร์ต)
