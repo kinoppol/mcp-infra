@@ -46,6 +46,11 @@ return [
         // 'hq' => ['url' => 'https://192.168.1.5:8043', 'omadac_id' => '', 'client_id' => '', 'client_secret' => '', 'verify_ssl' => false],
     ],
 
+    // MikroTik RouterOS (router/สวิตช์ CRS) — URL: apis://IP (API TLS 8729, v6/v7) · api://IP (8728 ไม่เข้ารหัส) · https://IP (REST, v7.1+)
+    'MIKROTIK_HOSTS' => [
+        // 'core' => ['url' => 'apis://192.168.88.1', 'username' => 'mcp', 'password' => '', 'verify_ssl' => false],
+    ],
+
     // UniFi Network API (ต่อ console) + Site Manager API (cloud)
     'UNIFI_CONSOLES' => [
         // 'hq' => ['url' => 'https://192.168.1.1', 'api_key' => '', 'path' => '/proxy/network/integration', 'verify_ssl' => false],

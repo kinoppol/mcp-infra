@@ -1,20 +1,34 @@
 <?php
 namespace Mcp;
 
-use Mcp\Tools\{Proxmox, Radius, Pfsense, Omada, Unifi, Diagnose};
+use Mcp\Tools\{Proxmox, Radius, Pfsense, Omada, Unifi, Mikrotik, Diagnose};
 
 final class Server
 {
     const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
+    /** ชนิดอุปกรณ์ที่ admin มอบหมายให้ผู้ใช้ได้: id => [ชื่อ, prefix ของ tool] (prefix ยาวก่อน) */
+    public const DEVICE_TYPES = [
+        'pve' => ['Proxmox VE', 'pve_'], 'pf' => ['pfSense', 'pf_'], 'mt' => ['MikroTik', 'mt_'],
+        'omada' => ['TP-Link Omada', 'omada_'], 'unifi_cloud' => ['UniFi Site Manager (cloud)', 'unifi_cloud_'], 'unifi' => ['UniFi', 'unifi_'],
+        'radius' => ['FreeRADIUS', 'radius_'],
+    ];
     /** @var array<string, array{def: array, fn: callable, write: bool}> */
     private array $tools = [];
+    /** config ที่ module ใช้ — ถูกจำกัดเหลือเฉพาะเครื่องที่ได้รับมอบหมาย */
+    private Config $mcfg;
 
-    public function __construct(private Config $cfg)
+    /** @param ?array $user ผู้เรียก (Access principal) — null = ภายในระบบ/CLI ไม่จำกัดบทบาท */
+    public function __construct(private Config $cfg, private ?array $user = null)
     {
         $off = array_flip((array)$cfg->get('DISABLED_TOOLS', []));
-        foreach (self::modules($cfg) as $module) {
+        $canWrite = !$cfg->get('READ_ONLY') && Access::canWrite($user);
+        $scoped = isset($user['devices']) && is_array($user['devices']);
+        $this->mcfg = $scoped ? self::scoped($cfg, $user['devices']) : $cfg;
+        $have = $scoped ? self::devices($this->mcfg) : null;
+        foreach (self::modules($this->mcfg) as $module) {
             foreach ($module->tools() as $t) {
-                if ($t['write'] && $cfg->get('READ_ONLY')) continue;
+                if ($t['write'] && !$canWrite) continue;   // READ_ONLY หรือบทบาท viewer
+                if ($have !== null && !self::toolAllowed($t['name'], $have)) continue;   // ไม่มีเครื่องชนิดนี้ที่ได้รับมอบหมาย
                 if (isset($off[$t['name']])) continue;   // ปิดไว้ที่หน้า admin › เปิด/ปิด tool
                 $this->tools[$t['name']] = [
                     'def' => ['name' => $t['name'], 'description' => $t['description'],
@@ -29,7 +43,47 @@ final class Server
     public static function modules(Config $cfg): array
     {
         return ['Proxmox VE' => new Proxmox($cfg), 'FreeRADIUS' => new Radius($cfg), 'pfSense' => new Pfsense($cfg),
-            'TP-Link Omada' => new Omada($cfg), 'UniFi' => new Unifi($cfg), 'วินิจฉัย' => new Diagnose($cfg)];
+            'TP-Link Omada' => new Omada($cfg), 'UniFi' => new Unifi($cfg), 'MikroTik' => new Mikrotik($cfg), 'วินิจฉัย' => new Diagnose($cfg)];
+    }
+
+    /** อุปกรณ์ทั้งหมดใน config: ชนิด => รายชื่อเครื่อง */
+    public static function devices(Config $c): array
+    {
+        return [
+            'pve' => array_keys(Proxmox::hosts($c)), 'pf' => array_keys(Pfsense::hosts($c)), 'mt' => array_keys(Mikrotik::hosts($c)),
+            'omada' => array_keys(Omada::hosts($c)), 'unifi_cloud' => (string)$c->get('UNIFI_SITE_MANAGER_KEY', '') !== '' ? ['cloud'] : [],
+            'unifi' => array_keys(Unifi::hosts($c)),
+            'radius' => (string)$c->get('DB_HOST', '') !== '' && !$c->get('RADIUS_DENIED') ? ['db'] : [],
+        ];
+    }
+
+    /** config ที่เหลือเฉพาะเครื่องใน $allow (ชนิด => รายชื่อ) — เครื่องอื่นเหมือนไม่มีอยู่ */
+    public static function scoped(Config $c, array $allow): Config
+    {
+        $keep = fn(string $key, string $t) => array_intersect_key((array)$c->get($key, []), array_flip(array_map('strval', $allow[$t] ?? [])));
+        $has = fn(string $t, string $n) => in_array($n, $allow[$t] ?? [], true);
+        $o = ['PVE_HOSTS' => $keep('PVE_HOSTS', 'pve'), 'PFSENSE_HOSTS' => $keep('PFSENSE_HOSTS', 'pf'), 'MIKROTIK_HOSTS' => $keep('MIKROTIK_HOSTS', 'mt'),
+            'OMADA_CONTROLLERS' => $keep('OMADA_CONTROLLERS', 'omada'), 'UNIFI_CONSOLES' => $keep('UNIFI_CONSOLES', 'unifi')];
+        if (!$has('pve', 'default')) $o['PVE_URL'] = '';        // ค่าเดิมแบบเครื่องเดียว (ชื่อ default)
+        if (!$has('pf', 'default')) $o['PFSENSE_URL'] = '';
+        if (!$has('unifi_cloud', 'cloud')) $o['UNIFI_SITE_MANAGER_KEY'] = '';
+        if (!$has('radius', 'db')) $o['RADIUS_DENIED'] = true;
+        return $c->with($o);
+    }
+
+    /** tool นี้ใช้ได้ไหมเมื่อมีเครื่องตาม $have */
+    private static function toolAllowed(string $name, array $have): bool
+    {
+        if ($name === 'wifi_find_client') return (bool)($have['omada'] || $have['unifi']);
+        if ($name === 'diagnose_user') return (bool)$have['radius'];   // เริ่มจากบัญชีใน RADIUS
+        foreach (self::DEVICE_TYPES as $t => [, $prefix]) if (str_starts_with($name, $prefix)) return (bool)$have[$t];
+        return true;   // tool วินิจฉัยรวม ใช้เฉพาะระบบที่เข้าถึงได้อยู่แล้ว
+    }
+
+    /** config ที่ module ใช้ (จำกัดตามการมอบหมายแล้ว) */
+    public function config(): Config
+    {
+        return $this->mcfg;
     }
 
     /** ทุก tool (รวมที่ปิดไว้) สำหรับหน้า admin: กลุ่ม => [[name, description, write]] */
@@ -110,7 +164,7 @@ final class Server
             'protocolVersion' => in_array($v, self::PROTOCOL_VERSIONS, true) ? $v : self::PROTOCOL_VERSIONS[0],
             'capabilities' => ['tools' => ['listChanged' => false]],
             'serverInfo' => ['name' => 'infra-mcp-php', 'version' => '1.0.0'],
-            'instructions' => 'จัดการ Proxmox VE, FreeRADIUS, pfSense และ WiFi controller (TP-Link Omada, UniFi). Tool ที่แก้ไขระบบต้องส่ง confirm=true หลังได้รับการยืนยันจากผู้ใช้.',
+            'instructions' => 'จัดการ Proxmox VE, FreeRADIUS, pfSense, MikroTik (router/สวิตช์) และ WiFi controller (TP-Link Omada, UniFi). Tool ที่แก้ไขระบบต้องส่ง confirm=true หลังได้รับการยืนยันจากผู้ใช้.',
         ];
     }
 
@@ -126,13 +180,13 @@ final class Server
                 $data = ['preview' => true, 'message' => "จะเรียก $name ด้วยค่า " . json_encode($shown, JSON_UNESCAPED_UNICODE) . ' — ยืนยันกับผู้ใช้แล้วเรียกซ้ำด้วย confirm=true'];
             } else {
                 $data = ($t['fn'])($args);
-                if ($t['write']) Audit::log($this->cfg, $name, $args, 'ok');
+                if ($t['write']) Audit::log($this->cfg, $name, $args, 'ok', $this->user);
             }
             $isError = false;
         } catch (\Throwable $e) {
             $data = ['error' => $e->getMessage()];
             $isError = true;
-            if ($t['write']) Audit::log($this->cfg, $name, $args, 'error: ' . $e->getMessage());
+            if ($t['write']) Audit::log($this->cfg, $name, $args, 'error: ' . $e->getMessage(), $this->user);
         }
         return [
             'content' => [['type' => 'text', 'text' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES)]],

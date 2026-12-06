@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 namespace Mcp\Admin;
 
-use Mcp\{Config, OAuth};
+use Mcp\{Access, Config, OAuth};
 
 require_once __DIR__ . '/helpers.php';
 
@@ -18,8 +18,18 @@ final class App
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest', 'network', 'netsave', 'netdelete', 'nettest', 'netcloudkey', 'tools', 'toolssave',
         'ai', 'aisend', 'aiapprove', 'aichatdelete', 'aiautoclear',
         'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
+        'users', 'usersave', 'userdelete', 'tokencreate', 'tokendelete',
     ];
     private const PUBLIC = ['login', 'setup'];
+    /** หน้าที่เฉพาะ admin: ตั้งค่าระบบ, ดู/แก้ secret, รันคำสั่งบนเซิร์ฟเวอร์, จัดการผู้ใช้ */
+    private const ADMIN_ONLY = [
+        'requirements', 'run', 'servers', 'server', 'serverform', 'serversave', 'serverdelete', 'servertoggle', 'servertest', 'exportjson', 'presets',
+        'proxmox', 'proxmoxsave', 'proxmoxdelete', 'netsave', 'netdelete', 'netcloudkey', 'toolssave',
+        'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
+        'users', 'usersave', 'userdelete',
+    ];
+    /** ผู้ใช้ที่ล็อกอินอยู่ (โหลดจากฐานข้อมูลทุกคำขอ — ปิดใช้งาน/เปลี่ยนบทบาทมีผลทันที) */
+    private ?array $me = null;
 
     public function __construct(private string $root)
     {
@@ -48,6 +58,18 @@ final class App
             if (!$installed && $p !== 'setup') $this->redirect('setup');
             if ($installed && $p === 'setup') $this->redirect('login');
             if ($installed && !in_array($p, self::PUBLIC, true) && empty($_SESSION['uid'])) $this->redirect('login');
+            if ($installed && !empty($_SESSION['uid']) && $p !== 'logout') {
+                $this->store()->ensureUsers();
+                $this->me = $this->store()->userById((int)$_SESSION['uid']);
+                if (!$this->me || !empty($this->me['disabled'])) {
+                    $_SESSION = [];
+                    session_regenerate_id(true);
+                    $this->flash('err', 'บัญชีนี้ถูกปิดใช้งานหรือถูกลบ — ติดต่อผู้ดูแลระบบ');
+                    $this->redirect('login');
+                }
+                $_SESSION['user'] = $this->me['username'];
+                if (in_array($p, self::ADMIN_ONLY, true) && !$this->isAdmin()) $this->fail(403, 'หน้านี้สำหรับผู้ดูแลระบบ (admin) เท่านั้น');
+            }
 
             if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $t = (string)($_POST['_csrf'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
@@ -81,7 +103,9 @@ final class App
                 usleep(700000);
                 $err = 'รหัสไม่ถูกต้อง';
             } else {
+                $this->store()->ensureUsers();
                 $u = $this->store()->user(trim((string)($_POST['username'] ?? '')));
+                if ($u && !empty($u['disabled'])) $u = null;   // บัญชีที่ถูกปิดใช้งาน — ตอบเหมือนรหัสผิด
                 if ($u && password_verify((string)($_POST['password'] ?? ''), $u['password_hash'])) {
                     if (!empty($u['totp_secret'])) {
                         session_regenerate_id(true);
@@ -148,6 +172,8 @@ final class App
         $u = $st->user((string)$_SESSION['user']);
         if (!$u) $this->fail(404, 'ไม่พบผู้ใช้');
         $newCodes = null;
+        $newToken = $_SESSION['new_token'] ?? null;   // แสดงครั้งเดียวหลังสร้าง
+        unset($_SESSION['new_token']);
         if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $act = (string)($_POST['act'] ?? 'password');
             $pwOk = password_verify((string)($_POST['old'] ?? $_POST['password'] ?? ''), $u['password_hash']);
@@ -205,7 +231,113 @@ final class App
         }
         $recLeft = count(json_decode((string)($u['totp_recovery'] ?? '[]'), true) ?: []);
         $this->render('account', ['title' => 'บัญชีผู้ใช้', 'u' => $u, 'on2fa' => !empty($u['totp_secret']),
-            'setup' => $setup, 'newCodes' => $newCodes, 'recLeft' => $recLeft]);
+            'setup' => $setup, 'newCodes' => $newCodes, 'recLeft' => $recLeft,
+            'tokens' => $st->tokens((int)$u['id']), 'newToken' => $newToken, 'mcpUrl' => $this->publicUrl()]);
+    }
+
+    // ============================================== token ส่วนตัว (MCP client)
+    private function pageTokenCreate(): void
+    {
+        $name = trim((string)($_POST['name'] ?? ''));
+        if (!preg_match('/^[\p{L}\p{N} _.\-]{1,64}$/u', $name)) { $this->flash('err', 'ตั้งชื่อ token 1–64 ตัว เช่น "Claude Code โน้ตบุ๊ก"'); $this->redirect('account'); }
+        $days = (int)($_POST['days'] ?? 90);
+        if (!in_array($days, [0, 7, 30, 90, 365], true)) $days = 90;
+        $token = Access::newToken();
+        $this->store()->createToken((int)$this->me['id'], $name, $token, $days ?: null);
+        $this->store()->log($this->me['username'], 'token_create', $name . ' · ' . ($days ? "$days วัน" : 'ไม่หมดอายุ'));
+        $_SESSION['new_token'] = ['name' => $name, 'token' => $token];
+        $this->redirect('account', ['t' => 1]);
+    }
+
+    private function pageTokenDelete(): void
+    {
+        if ($this->store()->deleteToken((int)($_POST['id'] ?? 0), (int)$this->me['id'])) {
+            $this->store()->log($this->me['username'], 'token_revoke', (string)($_POST['name'] ?? ''));
+            $this->flash('ok', 'ยกเลิก token แล้ว — client ที่ใช้ token นี้จะเชื่อมต่อไม่ได้ทันที');
+        }
+        $this->redirect('account', ['t' => 1]);
+    }
+
+    // ================================================ จัดการผู้ใช้ (admin)
+    private function pageUsers(): void
+    {
+        $edit = isset($_GET['edit']) ? $this->store()->userById((int)$_GET['edit']) : null;
+        $this->render('users', ['title' => 'ผู้ใช้งาน', 'users' => $this->store()->users(), 'edit' => $edit, 'add' => isset($_GET['add']), 'meId' => (int)$this->me['id'],
+            'devices' => \Mcp\Server::devices($this->cfg), 'assigned' => $this->store()->allAssigned()]);
+    }
+
+    private function pageUserSave(): void
+    {
+        $st = $this->store();
+        $id = (int)($_POST['id'] ?? 0);
+        $role = (string)($_POST['role'] ?? 'viewer');
+        $display = mb_substr(trim((string)($_POST['display_name'] ?? '')), 0, 120);
+        $pw = (string)($_POST['password'] ?? '');
+        $back = fn(string $err) => [$this->flash('err', $err), $this->redirect('users', $id ? ['edit' => $id] : ['add' => 1])];
+        if (!Access::validRole($role)) $back('บทบาทไม่ถูกต้อง');
+        if ($pw !== '' && strlen($pw) < 8) $back('รหัสผ่านต้องยาวอย่างน้อย 8 ตัวอักษร');
+
+        if ($id === 0) {
+            $name = trim((string)($_POST['username'] ?? ''));
+            if (!preg_match('/^[A-Za-z0-9_.-]{3,64}$/', $name)) $back('ชื่อผู้ใช้ต้องยาว 3–64 ตัว (A-Z a-z 0-9 _ . -)');
+            if ($st->user($name)) $back("มีผู้ใช้ชื่อ $name แล้ว");
+            if ($pw === '') $back('ตั้งรหัสผ่านเริ่มต้นก่อน');
+            $newId = $st->createUser($name, $pw, $role, $display);
+            $this->saveDevices($newId, ['device_scope' => 'all']);
+            $st->log($this->me['username'], 'user_create', "$name ($role)");
+            $this->flash('ok', "เพิ่มผู้ใช้ $name แล้ว — แจ้งรหัสผ่านเริ่มต้นให้เจ้าของบัญชีทางช่องทางที่ปลอดภัย และให้เปลี่ยนรหัส/เปิด 2FA ที่หน้า บัญชีผู้ใช้");
+            $this->redirect('users');
+        }
+
+        $u = $st->userById($id) ?? $this->fail(404, 'ไม่พบผู้ใช้');
+        $disabled = !empty($_POST['disabled']);
+        $self = $id === (int)$this->me['id'];
+        if ($self && ($role !== 'admin' || $disabled)) $back('ลดสิทธิ์หรือปิดบัญชีของตัวเองไม่ได้ — ให้ admin คนอื่นทำ');
+        $wasActiveAdmin = $u['role'] === 'admin' && empty($u['disabled']);
+        if ($wasActiveAdmin && ($role !== 'admin' || $disabled) && $st->activeAdmins() <= 1) $back('ต้องเหลือ admin ที่ใช้งานได้อย่างน้อย 1 คน');
+
+        $st->updateUser($id, ['role' => $role, 'display_name' => $display, 'disabled' => (int)$disabled]);
+        $changes = [];
+        $devChange = $this->saveDevices($id, $u);
+        if ($devChange !== '') $changes[] = $devChange;
+        if ($role !== $u['role']) $changes[] = "บทบาท {$u['role']} → $role";
+        if ($disabled !== !empty($u['disabled'])) $changes[] = $disabled ? 'ปิดใช้งาน' : 'เปิดใช้งาน';
+        if ($pw !== '') { $st->setPassword($id, $pw); $st->revokeSessions($id); $changes[] = 'ตั้งรหัสผ่านใหม่'; }
+        if (!empty($_POST['reset2fa']) && !empty($u['totp_secret'])) { $st->set2fa($id, null); $changes[] = 'ปิด 2FA'; }
+        if ($disabled && empty($u['disabled'])) $st->revokeSessions($id);   // ตัด Claude เว็บ/มือถือที่เชื่อมไว้
+        $st->log($this->me['username'], 'user_update', $u['username'] . ($changes ? ': ' . implode(', ', $changes) : ''));
+        $this->flash('ok', 'บันทึกผู้ใช้ ' . $u['username'] . ' แล้ว' . ($changes ? ' (' . implode(', ', $changes) . ')' : ''));
+        $this->redirect('users');
+    }
+
+    /** บันทึกขอบเขตอุปกรณ์จากฟอร์ม (device_scope + dev[] = "ชนิด:ชื่อ") — คืนข้อความสรุปการเปลี่ยนแปลง */
+    private function saveDevices(int $id, array $old): string
+    {
+        $scope = ($_POST['device_scope'] ?? 'all') === 'assigned' ? 'assigned' : 'all';
+        $known = \Mcp\Server::devices($this->cfg);
+        $pick = [];
+        foreach ((array)($_POST['dev'] ?? []) as $v) {
+            [$t, $n] = array_pad(explode(':', (string)$v, 2), 2, '');
+            if (in_array($n, $known[$t] ?? [], true)) $pick[$t][] = $n;   // รับเฉพาะเครื่องที่มีอยู่จริง
+        }
+        $before = $this->store()->assigned($id);
+        $this->store()->updateUser($id, ['device_scope' => $scope]);
+        $this->store()->setAssigned($id, $pick);
+        $count = array_sum(array_map('count', $pick));
+        if ($scope === ($old['device_scope'] ?? 'all') && ($scope === 'all' || $pick == $before)) return '';
+        return $scope === 'all' ? 'ดูแลทุกเครื่อง' : "มอบหมาย $count เครื่อง";
+    }
+
+    private function pageUserDelete(): void
+    {
+        $st = $this->store();
+        $u = $st->userById((int)($_POST['id'] ?? 0)) ?? $this->fail(404, 'ไม่พบผู้ใช้');
+        if ((int)$u['id'] === (int)$this->me['id']) { $this->flash('err', 'ลบบัญชีของตัวเองไม่ได้'); $this->redirect('users'); }
+        if ($u['role'] === 'admin' && empty($u['disabled']) && $st->activeAdmins() <= 1) { $this->flash('err', 'ต้องเหลือ admin ที่ใช้งานได้อย่างน้อย 1 คน'); $this->redirect('users'); }
+        $st->deleteUser((int)$u['id']);
+        $st->log($this->me['username'], 'user_delete', $u['username']);
+        $this->flash('ok', 'ลบผู้ใช้ ' . $u['username'] . ' แล้ว (รวม token และห้องสนทนา AI ของเขา)');
+        $this->redirect('users');
     }
 
     // ==================================================================== setup
@@ -472,6 +604,7 @@ final class App
     private function pageProxmoxTest(): never
     {
         $name = (string)($_POST['name'] ?? '');
+        if (!$this->netAllowed('pve', $name)) $this->json(['ok' => false, 'message' => 'คุณไม่ได้รับมอบหมายให้ดูแลเครื่องนี้']);
         $all = \Mcp\Tools\Proxmox::hosts($this->cfg);
         if (!isset($all[$name])) $this->json(['ok' => false, 'message' => 'ไม่พบเครื่องนี้']);
         try {
@@ -509,7 +642,7 @@ final class App
         };
     }
 
-    // ================================================== อุปกรณ์เครือข่าย (pfSense / Omada / UniFi ใน config.php)
+    // ================================================== อุปกรณ์เครือข่าย (pfSense / Omada / UniFi / MikroTik ใน config.php)
     /** ชนิด => [ชื่อ, คีย์ใน config, ชื่อพารามิเตอร์ของ tool, ฟิลด์ [key, label, kind(text|secret|bool), placeholder, required]] */
     public const NET = [
         'pfsense' => ['pfSense', 'PFSENSE_HOSTS', 'host', [
@@ -527,6 +660,11 @@ final class App
             ['api_key', 'Network API key', 'secret', '', true],
             ['path', 'Path ของ API', 'text', '/proxy/network/integration', false],
             ['verify_ssl', 'ตรวจใบรับรอง SSL', 'bool', '', false]]],
+        'mikrotik' => ['MikroTik', 'MIKROTIK_HOSTS', 'router', [
+            ['url', 'URL (https:// = REST v7 · apis:// = API v6/v7)', 'text', 'apis://192.168.88.1', true],
+            ['username', 'Username', 'text', 'mcp', true],
+            ['password', 'Password', 'secret', '', true],
+            ['verify_ssl', 'ตรวจใบรับรอง SSL', 'bool', '', false]]],
     ];
 
     private function netHosts(string $type): array
@@ -535,6 +673,7 @@ final class App
             'pfsense' => \Mcp\Tools\Pfsense::hosts($this->cfg),
             'omada' => \Mcp\Tools\Omada::hosts($this->cfg),
             'unifi' => \Mcp\Tools\Unifi::hosts($this->cfg),
+            'mikrotik' => \Mcp\Tools\Mikrotik::hosts($this->cfg),
         };
     }
 
@@ -552,13 +691,40 @@ final class App
             $lists[$t] = (array)$this->cfg->get($def[1], []);
             $legacy[$t] = array_diff_key($this->netHosts($t), $lists[$t]);   // เช่น pfSense จาก PFSENSE_URL เดิม
         }
+        foreach (self::NET as $t => $def) {   // ผู้ปฏิบัติงานที่ถูกจำกัดเห็นเฉพาะเครื่องที่ได้รับมอบหมาย
+            $lists[$t] = array_filter($lists[$t], fn($n) => $this->netAllowed($t, (string)$n), ARRAY_FILTER_USE_KEY);
+            $legacy[$t] = array_filter($legacy[$t], fn($n) => $this->netAllowed($t, (string)$n), ARRAY_FILTER_USE_KEY);
+        }
         $edit = null;
         if (isset($_GET['type'], $_GET['edit'], self::NET[$_GET['type']]) && isset($lists[$_GET['type']][$_GET['edit']])) {
             $edit = ['type' => $_GET['type'], 'name' => (string)$_GET['edit'], 'v' => $lists[$_GET['type']][$_GET['edit']]];
         }
-        $this->render('network', ['title' => 'อุปกรณ์เครือข่าย', 'lists' => $lists, 'legacy' => $legacy, 'edit' => $edit,
+        // ตารางรวมทุกอุปกรณ์ (รวม Proxmox) + ผู้ที่ได้รับมอบหมาย
+        $owners = [];
+        if ($this->isAdmin()) {
+            $names = array_column($this->store()->users(), null, 'id');
+            foreach ($this->store()->allAssigned() as $uid => $byType) {
+                $u = $names[$uid] ?? null;
+                if (!$u || $u['role'] === 'admin' || $u['device_scope'] !== 'assigned') continue;
+                foreach ($byType as $dt => $ns) foreach ($ns as $n) $owners["$dt:$n"][] = $u['username'] . ($u['disabled'] ? ' (ปิด)' : '');
+            }
+        }
+        $dtypeOf = ['pfsense' => 'pf', 'mikrotik' => 'mt', 'omada' => 'omada', 'unifi' => 'unifi'];
+        $rows = [];
+        foreach ($this->pveHosts() as $n => $hh) {
+            if (!$this->netAllowed('pve', (string)$n)) continue;
+            $rows[] = ['type' => 'pve', 'label' => 'Proxmox VE', 'name' => (string)$n, 'url' => (string)($hh['url'] ?? ''), 'legacy' => false, 'owners' => $owners["pve:$n"] ?? []];
+        }
+        foreach (self::NET as $t => $def) {
+            foreach ($lists[$t] as $n => $hh) $rows[] = ['type' => $t, 'label' => $def[0], 'name' => (string)$n, 'url' => (string)($hh['url'] ?? ''), 'legacy' => false, 'owners' => $owners[$dtypeOf[$t] . ":$n"] ?? []];
+            foreach ($legacy[$t] as $n => $hh) $rows[] = ['type' => $t, 'label' => $def[0], 'name' => (string)$n, 'url' => (string)($hh['url'] ?? ''), 'legacy' => true, 'owners' => $owners[$dtypeOf[$t] . ":$n"] ?? []];
+        }
+        if ((string)$this->cfg->get('UNIFI_SITE_MANAGER_KEY', '') !== '' && $this->netAllowed('unifi-cloud', 'cloud')) {
+            $rows[] = ['type' => 'unifi-cloud', 'label' => 'UniFi Site Manager', 'name' => 'cloud', 'url' => 'https://api.ui.com', 'legacy' => false, 'owners' => $owners['unifi_cloud:cloud'] ?? []];
+        }
+        $this->render('network', ['title' => 'อุปกรณ์เครือข่าย', 'lists' => $lists, 'legacy' => $legacy, 'edit' => $edit, 'rows' => $rows,
             'add' => isset($_GET['add'], self::NET[$_GET['add']]) ? (string)$_GET['add'] : '',
-            'cloudKey' => (string)$this->cfg->get('UNIFI_SITE_MANAGER_KEY', ''),
+            'cloudKey' => $this->netAllowed('unifi-cloud', 'cloud') ? (string)$this->cfg->get('UNIFI_SITE_MANAGER_KEY', '') : '',
             'writable' => is_writable($this->root . '/config.php') || (!is_file($this->root . '/config.php') && is_writable($this->root))]);
     }
 
@@ -580,7 +746,8 @@ final class App
             if ($kind === 'secret' && $v === '') $v = (string)($old[$f] ?? '');   // เว้นว่าง = ใช้ค่าเดิม
             if ($f === 'url') {
                 $v = rtrim($v, '/');
-                if (!preg_match('#^https?://[^\s/]+(:\d+)?(/[^\s]*)?$#i', $v)) $errs[] = 'URL ต้องขึ้นต้นด้วย https://';
+                $schemes = $t === 'mikrotik' ? 'https?|apis?' : 'https?';
+                if (!preg_match('#^(' . $schemes . ')://[^\s/]+(:\d+)?(/[^\s]*)?$#i', $v)) $errs[] = $t === 'mikrotik' ? 'URL ต้องขึ้นต้นด้วย https://, apis:// หรือ api://' : 'URL ต้องขึ้นต้นด้วย https://';
             }
             if ($f === 'path' && $v !== '' && !preg_match('#^/[A-Za-z0-9/_-]*$#', $v)) $errs[] = 'Path ต้องขึ้นต้นด้วย /';
             if ($req && $v === '') $errs[] = "ต้องใส่ $flabel";
@@ -617,6 +784,7 @@ final class App
         @set_time_limit(90);
         $t = (string)($_POST['type'] ?? '');
         $name = (string)($_POST['name'] ?? '');
+        if (!$this->netAllowed($t, $name)) $this->json(['ok' => false, 'message' => 'คุณไม่ได้รับมอบหมายให้ดูแลเครื่องนี้']);
         try {
             if ($t === 'unifi-cloud') {
                 $k = (string)$this->cfg->get('UNIFI_SITE_MANAGER_KEY', '');
@@ -630,6 +798,7 @@ final class App
                 'pfsense' => \Mcp\Tools\Pfsense::test($all[$name]),
                 'omada' => \Mcp\Tools\Omada::test($all[$name]),
                 'unifi' => \Mcp\Tools\Unifi::test($all[$name]),
+                'mikrotik' => \Mcp\Tools\Mikrotik::test($all[$name]),
             };
             $this->json(['ok' => true, 'message' => $msg]);
         } catch (\Throwable $e) {
@@ -688,7 +857,7 @@ final class App
         $user = (string)$_SESSION['user'];
         return new AiAgent($this->ai(), $this->cfg, function (string $a, string $d, string $o) use ($user) {
             $this->store()->log($user, $a, $d, null, $o);
-        });
+        }, $this->principal());
     }
 
     private function pageAi(): void
@@ -699,7 +868,7 @@ final class App
         $this->render('ai', ['title' => 'ผู้ช่วย AI', 'chats' => $this->ai()->chats($uid), 'chat' => $chat, 'models' => $models,
             'messages' => $chat ? AiAgent::present($this->ai()->messages($chat['id'])) : [],
             'pending' => $chat ? $this->agent()->pendingView($chat['pending']) : null,
-            'readOnly' => (bool)$this->cfg->get('READ_ONLY', false)]);
+            'readOnly' => (bool)$this->cfg->get('READ_ONLY', false) || !Access::canWrite($this->principal())]);
     }
 
     private function pageAiSend(): never
@@ -893,6 +1062,32 @@ final class App
     private function lines(string $t): array
     {
         return array_values(array_filter(array_map('trim', preg_split('/\R/', $t) ?: []), fn($l) => $l !== ''));
+    }
+
+    /** ผู้ใช้ปัจจุบันในรูป principal (ใช้กับ Server/AiAgent เพื่อกรอง tool ตามบทบาท) */
+    public function principal(): ?array
+    {
+        return $this->me ? ['id' => (int)$this->me['id'], 'username' => $this->me['username'], 'role' => $this->me['role'] ?? 'admin', 'via' => 'session',
+            'devices' => $this->store()->deviceScope($this->me)] : null;
+    }
+
+    /** เครื่องในหน้า อุปกรณ์เครือข่าย อยู่ในขอบเขตที่ผู้ใช้ได้รับมอบหมายไหม */
+    private function netAllowed(string $netType, string $name): bool
+    {
+        $scope = $this->principal()['devices'] ?? null;
+        if ($scope === null) return true;
+        $dtype = ['pve' => 'pve', 'pfsense' => 'pf', 'mikrotik' => 'mt', 'omada' => 'omada', 'unifi' => 'unifi', 'unifi-cloud' => 'unifi_cloud'][$netType] ?? '';
+        return in_array($name, $scope[$dtype] ?? [], true);
+    }
+
+    public function isAdmin(): bool
+    {
+        return ($this->me['role'] ?? '') === 'admin';
+    }
+
+    public function me(): ?array
+    {
+        return $this->me;
     }
 
     public function canRun(): bool

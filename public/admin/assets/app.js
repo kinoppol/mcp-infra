@@ -87,29 +87,24 @@ document.addEventListener('click', async e => {
     return;
   }
 
-  const pv = e.target.closest('[data-pve-test]');
-  if (pv) {
-    const row = pv.closest('tr'), msg = row.querySelector('.msg');
-    pv.disabled = true; msg.textContent = 'กำลังทดสอบ…'; msg.className = 'muted small msg';
-    try {
-      const r = await post('proxmoxtest', { name: pv.dataset.pveTest });
-      msg.textContent = (r.ok ? '✔ ' : '✖ ') + r.message; msg.className = 'small msg ' + (r.ok ? '' : 'errtext');
-    } catch (err) { msg.textContent = '✖ ' + err.message; msg.className = 'small msg errtext'; }
-    pv.disabled = false;
+  const dev = e.target.closest('[data-pve-test], [data-net-test]');
+  if (dev) { await testDevice(dev); return; }
+
+  const ta = e.target.closest('[data-dt-testall]');
+  if (ta) {
+    // ทดสอบทีละเครื่องเฉพาะแถวที่แสดงอยู่ (หลังค้นหา/กรอง/แบ่งหน้า)
+    ta.disabled = true;
+    const t = document.querySelector('[data-datatable="' + ta.dataset.dtTestall + '"]');
+    for (const b of t.querySelectorAll('tbody tr:not([hidden]) :is([data-pve-test],[data-net-test])')) await testDevice(b);
+    ta.disabled = false;
     return;
   }
 
-  const nt = e.target.closest('[data-net-test]');
-  if (nt) {
-    const box = nt.closest('tr, .card'), msg = box.querySelector('.msg');
-    nt.disabled = true; msg.textContent = 'กำลังทดสอบ…'; msg.className = 'muted small msg';
-    try {
-      const r = await post('nettest', { type: nt.dataset.netTest, name: nt.dataset.name });
-      msg.textContent = (r.ok ? '✔ ' : '✖ ') + r.message; msg.className = 'small msg ' + (r.ok ? '' : 'errtext');
-    } catch (err) { msg.textContent = '✖ ' + err.message; msg.className = 'small msg errtext'; }
-    nt.disabled = false;
-    return;
-  }
+  const th = e.target.closest('.datatable th[data-sort]');
+  if (th) { th.closest('table')._dt?.sort(th.cellIndex); return; }
+
+  const tm = e.target.closest('[data-theme-set]');
+  if (tm) { setTheme(tm.dataset.themeSet); return; }
 
   const t = e.target.closest('[data-test]');
   if (t) { testServer(t); return; }
@@ -193,3 +188,74 @@ document.addEventListener('click', e => {
     rows().forEach(r => (r.hidden = q !== '' && !r.dataset.name.includes(q)));
   });
 })();
+
+/* ---------- ทดสอบอุปกรณ์ (Proxmox / เครือข่าย) ---------- */
+async function testDevice(btn) {
+  const box = btn.closest('tr, .card'), msg = box.querySelector('.msg');
+  btn.disabled = true; msg.textContent = 'กำลังทดสอบ…'; msg.className = 'muted small msg';
+  try {
+    const r = btn.dataset.pveTest !== undefined
+      ? await post('proxmoxtest', { name: btn.dataset.pveTest })
+      : await post('nettest', { type: btn.dataset.netTest, name: btn.dataset.name });
+    msg.textContent = (r.ok ? '✔ ' : '✖ ') + r.message; msg.className = 'small msg ' + (r.ok ? '' : 'errtext');
+  } catch (err) { msg.textContent = '✖ ' + err.message; msg.className = 'small msg errtext'; }
+  btn.disabled = false;
+}
+
+/* ---------- ตารางแบบ datatable: ค้นหา, กรอง, เรียงตามคอลัมน์, แบ่งหน้า (ไม่ใช้ไลบรารีภายนอก) ---------- */
+function initDataTable(table) {
+  const key = table.dataset.datatable, tbody = table.tBodies[0];
+  const rows = [...tbody.rows];
+  const $ = sel => document.querySelector('[' + sel + '="' + key + '"]');
+  const search = $('data-dt-search'), filter = $('data-dt-filter'), foot = $('data-dt-foot');
+  const size = foot?.querySelector('[data-dt-size]'), info = foot?.querySelector('[data-dt-info]');
+  const prev = foot?.querySelector('[data-dt-prev]'), next = foot?.querySelector('[data-dt-next]');
+  const store = 'dt:' + key;
+  let st = { page: 0, col: -1, dir: 1, q: '', f: '', n: size ? size.value : '25' };
+  try { Object.assign(st, JSON.parse(sessionStorage.getItem(store) || '{}')); } catch (_) {}
+  if (search) search.value = st.q;
+  if (filter && [...filter.options].some(o => o.value === st.f)) filter.value = st.f;
+  if (size && [...size.options].some(o => o.value === String(st.n))) size.value = st.n;
+  const cell = (r, i) => (r.cells[i]?.textContent || '').trim();
+
+  function render() {
+    st.q = search?.value || ''; st.f = filter?.value || ''; st.n = size?.value || '0';
+    const q = st.q.trim().toLowerCase(), fc = +(filter?.dataset.col || 0);
+    const list = rows.filter(r => (!q || r.textContent.toLowerCase().includes(q)) && (!st.f || cell(r, fc) === st.f));
+    if (st.col >= 0) list.sort((a, b) => cell(a, st.col).localeCompare(cell(b, st.col), 'th', { numeric: true, sensitivity: 'base' }) * st.dir);
+    const per = +st.n || list.length || 1, pages = Math.max(1, Math.ceil(list.length / per));
+    st.page = Math.min(Math.max(0, st.page), pages - 1);
+    const from = st.page * per, shown = new Set(list.slice(from, from + per));
+    for (const r of list) tbody.append(r);   // ย้ายแถว (ไม่สร้างใหม่ ผลทดสอบในแถวยังอยู่)
+    for (const r of rows) r.hidden = !shown.has(r);
+    for (const h of table.tHead.rows[0].cells) h.removeAttribute('aria-sort');
+    if (st.col >= 0) table.tHead.rows[0].cells[st.col]?.setAttribute('aria-sort', st.dir > 0 ? 'ascending' : 'descending');
+    if (info) info.textContent = list.length
+      ? 'แสดง ' + (from + 1) + '–' + Math.min(list.length, from + per) + ' จาก ' + list.length + (list.length < rows.length ? ' (ทั้งหมด ' + rows.length + ')' : '')
+      : (rows.length ? 'ไม่พบรายการที่ตรงกับการค้นหา' : 'ไม่มีรายการ');
+    if (prev) prev.disabled = st.page === 0;
+    if (next) next.disabled = st.page >= pages - 1;
+    if (foot) foot.hidden = !rows.length;
+    try { sessionStorage.setItem(store, JSON.stringify(st)); } catch (_) {}
+  }
+  table._dt = { sort(i) { st.dir = st.col === i ? -st.dir : 1; st.col = i; render(); } };
+  search?.addEventListener('input', () => { st.page = 0; render(); });
+  filter?.addEventListener('change', () => { st.page = 0; render(); });
+  size?.addEventListener('change', () => { st.page = 0; render(); });
+  prev?.addEventListener('click', () => { st.page--; render(); });
+  next?.addEventListener('click', () => { st.page++; render(); });
+  render();
+}
+document.querySelectorAll('table[data-datatable]').forEach(initDataTable);
+
+/* ---------- โหมดแสดงผล: สว่าง / มืด / ตามระบบ (เก็บใน cookie ให้ PHP ใส่ data-theme ตั้งแต่โหลดหน้า ไม่กะพริบ) ---------- */
+function setTheme(mode) {
+  const root = document.documentElement;
+  if (mode === 'light' || mode === 'dark') root.dataset.theme = mode; else { delete root.dataset.theme; mode = 'system'; }
+  document.cookie = 'theme=' + mode + '; path=/; max-age=31536000; samesite=strict';
+  document.querySelectorAll('[data-theme-set]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.themeSet === mode)));
+}
+// ปิดเมนู <details class="menu"> เมื่อคลิกที่อื่น
+document.addEventListener('click', e => {
+  document.querySelectorAll('details.menu[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; });
+});

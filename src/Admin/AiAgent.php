@@ -15,9 +15,10 @@ final class AiAgent
     public ?\Closure $progress = null;
 
     /** @param \Closure(string $action, string $detail, string $output):void $log */
-    public function __construct(private AiStore $ai, private Config $cfg, private \Closure $log)
+    /** @param ?array $user ผู้ใช้ที่สนทนา (Access principal) — บทบาท viewer จะไม่ได้รับ tool ที่แก้ไขระบบ */
+    public function __construct(private AiStore $ai, private Config $cfg, private \Closure $log, ?array $user = null)
     {
-        $this->server = new Server($cfg);
+        $this->server = new Server($cfg, $user);
     }
 
     private function emit(array $e): void
@@ -28,14 +29,15 @@ final class AiAgent
     /** ระบบที่ตั้งค่าไว้จริง: prefix ของ tool => รายชื่อเครื่อง */
     private function configured(): array
     {
-        $c = $this->cfg;
+        $c = $this->server->config();   // จำกัดตามเครื่องที่ผู้ใช้ได้รับมอบหมายแล้ว
         return [
             'pve_' => array_keys(\Mcp\Tools\Proxmox::hosts($c)),
             'pf_' => array_keys(\Mcp\Tools\Pfsense::hosts($c)),
             'omada_' => array_keys(\Mcp\Tools\Omada::hosts($c)),
             'unifi_cloud_' => (string)$c->get('UNIFI_SITE_MANAGER_KEY', '') !== '' ? ['cloud'] : [],
             'unifi_' => array_keys(\Mcp\Tools\Unifi::hosts($c)),
-            'radius_' => (string)$c->get('DB_HOST', '') !== '' ? ['db'] : [],
+            'mt_' => array_keys(\Mcp\Tools\Mikrotik::hosts($c)),
+            'radius_' => (string)$c->get('DB_HOST', '') !== '' && !$c->get('RADIUS_DENIED') ? ['db'] : [],
         ];
     }
 
@@ -54,13 +56,14 @@ final class AiAgent
 
     private function system(): string
     {
-        return "คุณคือผู้ช่วยดูแลระบบโครงสร้างพื้นฐานขององค์กร (Proxmox VE, FreeRADIUS, pfSense, WiFi controller TP-Link Omada / UniFi) ตอบเป็นภาษาไทย กระชับ ชัดเจน\n"
+        return "คุณคือผู้ช่วยดูแลระบบโครงสร้างพื้นฐานขององค์กร (Proxmox VE, FreeRADIUS, pfSense, MikroTik router/สวิตช์, WiFi controller TP-Link Omada / UniFi) ตอบเป็นภาษาไทย กระชับ ชัดเจน\n"
             . "- ใช้ tool เพื่อดูข้อมูลจริงก่อนตอบเสมอ อย่าเดาสถานะระบบ\n"
             . "- tool ที่แก้ไขระบบ ระบบหน้าเว็บจะขออนุมัติจากผู้ใช้ให้เองก่อนรัน ไม่ต้องส่งพารามิเตอร์ confirm และไม่ต้องถามยืนยันซ้ำในข้อความ\n"
             . "- ก่อนอัปเดตหรือแก้ไข container/VM ที่สำคัญ ให้เสนอ snapshot ก่อน\n"
             . "- ถ้า tool ล้มเหลว ให้อธิบายสาเหตุและวิธีแก้ อย่าลองซ้ำแบบเดิมหลายครั้ง\n"
             . "- หลังสั่งรีสตาร์ท/อัปเดต/power-cycle อุปกรณ์ ให้เรียก tool *_wait_device รอจนกลับมาออนไลน์ก่อนสรุปหรือไปตัวถัดไป อย่าเช็กสถานะทันทีแล้วสรุปว่าค้าง — ถ้า wait หมดเวลา ค่อยรายงานและเสนอทางเลือก\n"
             . "- ถ้าผู้ใช้ขอรีสตาร์ทอุปกรณ์หลายตัว และยังไม่ได้บอกวิธี ให้เสนอ 2 แบบให้เลือกก่อน: (ก) อัตโนมัติเป็นชุด — ใช้ unifi_restart_batch สั่งทีละ 2–3 ตัว รอจนกลับมาแล้วทำตัวต่อไปเอง ผู้ใช้ไปทำอย่างอื่นได้ (ข) ทีละตัวโดยผู้ใช้ตอบเองทุกตัว · ถ้าผู้ใช้เลือก (ก) ห้ามถามระหว่างทาง ให้รายงานผลรวมตอนจบ\n"
+            . "- อัปเกรด RouterOS ของ MikroTik: เรียก mt_update_check ก่อน แล้วแจ้งเวอร์ชันปัจจุบัน→ใหม่ ผลกระทบ (เครือข่ายที่ผ่านเครื่องนี้หลุด 2–5 นาที) และคำแนะนำใน advice ให้ผู้ใช้ตัดสินใจ · mt_update_install ทำ backup→ดาวน์โหลด→รีบูต→รอ→ตรวจเวอร์ชันให้เองในคำสั่งเดียว · RouterOS v6 ให้ขึ้น v6 long-term ล่าสุดก่อน ห้ามข้ามไป v7 (channel upgrade) โดยผู้ใช้ไม่ได้ขอชัดเจน · อัปเกรดทีละเครื่อง และถ้าเครื่องนั้นเป็นทางที่ MCP ใช้เชื่อมต่อเครื่องอื่น ให้ทำเครื่องนั้นเป็นลำดับสุดท้าย\n"
             . "- ถามว่าอุปกรณ์/site ออฟไลน์ตั้งแต่เมื่อไร ใช้ unifi_offline_since (และ unifi_events ถ้าต้องการรายละเอียดเหตุการณ์)\n"
             . "- การตั้งค่าและสถานะระบบเปลี่ยนได้ตลอด: ทุกครั้งที่ผู้ใช้ถามเรื่องสถานะ ให้เรียก tool ใหม่ อย่าคัดลอกคำตอบหรือ error เดิมจากข้อความก่อนหน้าในห้องนี้\n"
             . "- ระบบที่ตั้งค่าไว้ (ใช้เฉพาะ tool ของระบบเหล่านี้ ถ้าผู้ใช้ถามถึงระบบที่ไม่มี ให้บอกว่ายังไม่ได้ตั้งค่า):\n" . $this->inventory()
@@ -78,7 +81,7 @@ final class AiAgent
     private function inventory(): string
     {
         $label = ['pve_' => 'Proxmox VE (host)', 'pf_' => 'pfSense (host)', 'omada_' => 'TP-Link Omada (controller)',
-            'unifi_' => 'UniFi Network (console) — คำว่า site / AP / WiFi / สวิตช์ ส่วนใหญ่หมายถึง UniFi ใช้ unifi_sites ดูชื่อ site', 'unifi_cloud_' => 'UniFi Site Manager (cloud)', 'radius_' => 'FreeRADIUS'];
+            'unifi_' => 'UniFi Network (console) — คำว่า site / AP / WiFi / สวิตช์ ส่วนใหญ่หมายถึง UniFi ใช้ unifi_sites ดูชื่อ site', 'unifi_cloud_' => 'UniFi Site Manager (cloud)', 'mt_' => 'MikroTik RouterOS router/สวิตช์ (router)', 'radius_' => 'FreeRADIUS'];
         $out = '';
         foreach ($this->configured() as $k => $names) {
             if (!$names) continue;

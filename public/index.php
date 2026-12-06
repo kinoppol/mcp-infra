@@ -3,8 +3,6 @@ declare(strict_types=1);
 ini_set('display_errors', '0');
 require __DIR__ . '/../src/bootstrap.php';
 
-use Mcp\{Config, HttpTransport, Server};
+use Mcp\{Config, HttpTransport};
 
-$config = Config::load(dirname(__DIR__));
-$server = new Server($config);
-(new HttpTransport($config, $server))->handle();
+(new HttpTransport(Config::load(dirname(__DIR__))))->handle();

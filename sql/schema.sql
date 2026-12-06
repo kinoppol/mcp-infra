@@ -43,7 +43,9 @@ CREATE TABLE IF NOT EXISTS nas (
 
 CREATE TABLE IF NOT EXISTS mcp_audit (
   id bigint NOT NULL AUTO_INCREMENT, created_at timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  tool varchar(64) NOT NULL, args text, status varchar(255), client_ip varchar(45), PRIMARY KEY (id));
+  tool varchar(64) NOT NULL, args text, status varchar(255), client_ip varchar(45), username varchar(64), PRIMARY KEY (id));
+-- ผู้ใช้หลายคน: ฐานข้อมูลเดิมเพิ่มคอลัมน์ผู้เรียก tool
+ALTER TABLE mcp_audit ADD COLUMN IF NOT EXISTS username varchar(64);
 
 -- ตัวอย่างกลุ่ม (pfSense Captive Portal อ่าน WISPr-Bandwidth-Max-* และ Session-Timeout)
 INSERT INTO radgroupreply (groupname, attribute, op, value) VALUES

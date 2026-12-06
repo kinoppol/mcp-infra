@@ -1,9 +1,11 @@
 <?php
 use Mcp\Admin\App;
 $csrf = '<input type="hidden" name="_csrf" value="' . h($app->csrf()) . '">';
+$isAdmin = $app->isAdmin();
 $help = [
     'pfsense' => 'แพ็กเกจ REST API (pfrest) ไม่อยู่ใน Package Manager — ติดตั้งที่ Diagnostics › Command Prompt (หรือ SSH) ด้วยคำสั่ง pkg-static add https://github.com/pfrest/pfSense-pkg-RESTAPI/releases/latest/download/pfSense-<เวอร์ชัน>-pkg-RESTAPI.pkg (เวอร์ชันตามหน้า Dashboard เช่น 2.8.1 · ดูชื่อไฟล์ที่มีจริงในหน้า Releases) · หลังอัปเกรด pfSense ต้องติดตั้งใหม่ · จากนั้น System › REST API › Settings: ติ๊ก Enabled · Authentication Methods เลือก Key (Ctrl+คลิกเพื่อเลือกเพิ่มโดยไม่ยกเลิกตัวเดิม) · Allowed Interfaces เลือกขาที่เครื่อง MCP เข้ามา (ไม่เลือกเลย = ทุกขา) · Read Only ปิดไว้ถ้าจะใช้ tool ที่แก้ไขระบบ → Save → แท็บ Keys สร้าง key (ใช้ user สิทธิ์จำกัด) · แท็บ Access List จำกัด IP ที่เรียกได้ · URL ใส่แบบเดียวกับที่เปิดหน้าเว็บ pfSense (มีพอร์ตถ้าไม่ใช่ 443) ไม่ต้องใส่ /api/v2',
     'omada' => 'Controller 5.9 ขึ้นไป: Settings › Platform Integration › Open API › Add New App → โหมด Client Credentials, สิทธิ์เริ่มที่ Viewer → คัดลอก Client ID, Client Secret, Omada ID และ Interface Access Address (ใช้เป็น URL) · Cloud-Based Controller ใช้ URL northbound ที่แสดงในหน้านั้น',
+    'mikrotik' => 'ใช้ได้กับ router และสวิตช์ CRS ที่รัน RouterOS (สวิตช์ SwOS ไม่มี API) · เลือกช่องทางจาก URL: RouterOS v6 ใช้ apis://IP (พอร์ต 8729) — เปิดที่ IP › Services › api-ssl และต้องมีใบรับรอง (System › Certificates สร้าง CA แล้ว sign ใบรับรองด้วย CA นั้น จากนั้นเลือกใน api-ssl) · ในวงภายในใช้ api://IP (พอร์ต 8728 ไม่เข้ารหัส) ได้ · RouterOS v7.1+ ใช้ https://IP (REST ผ่าน www-ssl) หรือ apis:// ก็ได้ · ใส่พอร์ตต่อท้ายถ้าไม่ใช่ค่าเริ่มต้น เช่น apis://IP:18729 · สร้าง user แยก: System › Users › Groups สร้าง group สิทธิ์ read, api (v7 เพิ่ม rest-api) และ write, reboot ถ้าจะให้แก้ไข/อัปเกรด → สร้าง user ในกลุ่มนั้น ใส่ Allowed Address เป็น IP ของเครื่อง MCP (ชื่อ user ตัวพิมพ์เล็ก/ใหญ่ต้องตรงกัน) · ใน IP › Services ตั้ง Available From ของ api/api-ssl/www-ssl เป็น IP ของเครื่อง MCP เท่านั้น ห้ามเปิดสู่อินเทอร์เน็ต',
     'unifi' => 'สร้าง Network API key: ในแอป UniFi Network กดไอคอนปลั๊ก (Integrations) ในแถบไอคอนซ้าย › Create New API Key (URL …/network/default/integrations) — key แสดงครั้งเดียว และมีสิทธิ์เท่ากับบัญชีที่สร้าง (ใช้บัญชี View Only ถ้าต้องการแค่อ่าน) · Network รุ่นเก่ากว่านี้อยู่ที่ Settings › Control Plane › Integrations · ถ้าไม่เห็นเมนู ให้ล็อกอินด้วยบัญชี Owner หรือ Super Admin · Path: UDM/UCG/Cloud Key Gen2+/UniFi OS Server เว้นว่าง (/proxy/network/integration) — ตรวจได้จากลิงก์ Documentation › Network API ในหน้า Integrations · Network Application ที่ติดตั้งเองบางรุ่นใช้ /integration · ใบรับรอง self-signed (Chrome ขึ้น Not secure) ไม่ต้องติ๊กตรวจ SSL · ถ้าเครื่องนี้อยู่วงเดียวกับ console ใช้ IP ภายใน ไม่ต้องเปิด console สู่อินเทอร์เน็ต',
 ];
 $field = function (array $f, array $v) {
@@ -16,45 +18,23 @@ $field = function (array $f, array $v) {
     }
     return '<label>' . h($label) . '<input name="' . $k . '" value="' . h($val) . '" placeholder="' . h($ph) . '"' . ($req ? ' required' : '') . '></label>';
 };
+$formType = $edit['type'] ?? ($add !== '' ? $add : '');
+$types = array_values(array_unique(array_column($rows, 'label')));
+sort($types);
+$kinds = ['pfsense' => 'firewall', 'omada' => 'WiFi controller', 'unifi' => 'WiFi console', 'mikrotik' => 'router / สวิตช์'];
 ?>
 <h1>อุปกรณ์เครือข่าย</h1>
-<p class="help">เพิ่มได้หลายเครื่องต่อชนิด — Claude เลือกเครื่องด้วยชื่อที่ตั้งไว้ (เช่น host="fw-hq") · secret เก็บใน config.php และไม่แสดงกลับ · เพิ่มแล้วกด <b>ทดสอบ</b></p>
-<?php if (!$writable): ?><div class="flash err">เว็บเซิร์ฟเวอร์เขียน config.php ไม่ได้ — บันทึกจากหน้านี้จะไม่สำเร็จ</div><?php endif; ?>
+<p class="help">อุปกรณ์ทุกชนิดในตารางเดียว — Claude เลือกเครื่องด้วยชื่อที่ตั้งไว้ (เช่น host="fw-hq", router="core") · secret เก็บใน config.php และไม่แสดงกลับ · เพิ่มแล้วกด <b>ทดสอบ</b>
+  <?= $isAdmin ? '· คอลัมน์ ผู้ดูแล = ผู้ใช้ที่ได้รับมอบหมายเฉพาะเครื่อง (ตั้งที่หน้า ผู้ใช้งาน)' : '· แสดงเฉพาะเครื่องที่คุณได้รับมอบหมาย' ?></p>
+<?php if ($isAdmin && !$writable): ?><div class="flash err">เว็บเซิร์ฟเวอร์เขียน config.php ไม่ได้ — บันทึกจากหน้านี้จะไม่สำเร็จ</div><?php endif; ?>
 
-<?php foreach (App::NET as $t => [$label, $key, $param, $fields]):
-    $list = $lists[$t]; $leg = $legacy[$t];
-    $isEdit = $edit && $edit['type'] === $t;
-    $showForm = $isEdit || $add === $t; ?>
-<h2 id="<?= $t ?>"><?= h($label) ?></h2>
-<?php if ($list || $leg): ?>
-<div class="tablewrap"><table>
-  <thead><tr><th>ชื่อ (<?= h($param) ?>)</th><th>URL</th><th>สถานะ</th><th></th></tr></thead>
-  <tbody>
-  <?php foreach ($leg as $n => $hh): ?>
-    <tr><td><b><?= h($n) ?></b><br><span class="muted small">จากค่าเดิมใน config.php</span></td><td class="mono"><?= h($hh['url']) ?></td>
-      <td class="status"><span class="muted small msg"></span></td>
-      <td class="actions"><button type="button" class="btn sm sec" data-net-test="<?= h($t) ?>" data-name="<?= h($n) ?>">ทดสอบ</button></td></tr>
-  <?php endforeach; ?>
-  <?php foreach ($list as $n => $hh): ?>
-    <tr><td><b><?= h($n) ?></b></td><td class="mono"><?= h($hh['url'] ?? '') ?></td>
-      <td class="status"><span class="muted small msg"></span></td>
-      <td class="actions">
-        <button type="button" class="btn sm sec" data-net-test="<?= h($t) ?>" data-name="<?= h($n) ?>">ทดสอบ</button>
-        <a class="btn sm sec" href="<?= h($app->url('network', ['type' => $t, 'edit' => $n])) ?>#<?= $t ?>">แก้ไข</a>
-        <form method="post" action="<?= h($app->url('netdelete')) ?>" class="inline" data-confirm="ลบ <?= h($label . ' ' . $n) ?> ?">
-          <?= $csrf ?><input type="hidden" name="type" value="<?= h($t) ?>"><input type="hidden" name="name" value="<?= h($n) ?>">
-          <button class="btn sm danger">ลบ</button></form>
-      </td></tr>
-  <?php endforeach; ?>
-  </tbody>
-</table></div>
-<?php endif; ?>
-
-<?php if ($showForm): $v = $isEdit ? $edit['v'] : []; ?>
-<form method="post" action="<?= h($app->url('netsave')) ?>" class="card">
-  <?= $csrf ?><input type="hidden" name="type" value="<?= h($t) ?>"><input type="hidden" name="orig" value="<?= h($isEdit ? $edit['name'] : '') ?>">
-  <b><?= $isEdit ? 'แก้ไข ' . h($edit['name']) : 'เพิ่ม ' . h($label) ?></b>
-  <p class="help"><?= h($help[$t]) ?></p>
+<?php if ($isAdmin && $formType !== '' && isset(App::NET[$formType])):
+    [$label, , $param, $fields] = App::NET[$formType];
+    $isEdit = (bool)$edit; $v = $isEdit ? $edit['v'] : []; ?>
+<form method="post" action="<?= h($app->url('netsave')) ?>" class="card" id="devform">
+  <?= $csrf ?><input type="hidden" name="type" value="<?= h($formType) ?>"><input type="hidden" name="orig" value="<?= h($isEdit ? $edit['name'] : '') ?>">
+  <b><?= $isEdit ? 'แก้ไข ' . h($label) . ' ' . h($edit['name']) : 'เพิ่ม ' . h($label) ?></b>
+  <p class="help"><?= h($help[$formType]) ?></p>
   <div class="grid">
     <label>ชื่อเรียก (<?= h($param) ?>)<input name="name" value="<?= h($isEdit ? $edit['name'] : '') ?>" required pattern="[A-Za-z0-9_\-]{1,32}" placeholder="เช่น hq, branch1"></label>
     <?php foreach ($fields as $f) if ($f[2] !== 'bool') echo $field($f, $v); ?>
@@ -62,16 +42,80 @@ $field = function (array $f, array $v) {
   <?php foreach ($fields as $f) if ($f[2] === 'bool') echo $field($f, $v); ?>
   <div class="btns"><button class="btn">บันทึก</button><a class="btn sec" href="<?= h($app->url('network')) ?>">ยกเลิก</a></div>
 </form>
-<?php else: ?>
-  <div class="btns"><a class="btn sm<?= $list || $leg ? ' sec' : '' ?>" href="<?= h($app->url('network', ['add' => $t])) ?>#<?= $t ?>">+ เพิ่ม <?= h($label) ?></a></div>
 <?php endif; ?>
 
-<?php if ($t === 'unifi'): ?>
-<div class="card">
+<div class="dt-bar">
+  <input type="search" placeholder="ค้นหาชื่อ, URL, ผู้ดูแล…" data-dt-search="devices" aria-label="ค้นหาอุปกรณ์">
+  <select data-dt-filter="devices" data-col="0" aria-label="กรองตามชนิด">
+    <option value="">ทุกชนิด</option>
+    <?php foreach ($types as $t): ?><option><?= h($t) ?></option><?php endforeach; ?>
+  </select>
+  <button type="button" class="btn sm sec" data-dt-testall="devices">ทดสอบที่แสดงทั้งหมด</button>
+  <?php if ($isAdmin): ?>
+  <details class="menu">
+    <summary class="btn sm">+ เพิ่มอุปกรณ์</summary>
+    <div class="menu-list">
+      <a href="<?= h($app->url('proxmox')) ?>">Proxmox VE <span class="muted small">เครื่อง / cluster</span></a>
+      <?php foreach (App::NET as $t => [$label]): ?>
+        <a href="<?= h($app->url('network', ['add' => $t])) ?>#devform"><?= h($label) ?> <span class="muted small"><?= h($kinds[$t] ?? '') ?></span></a>
+      <?php endforeach; ?>
+      <a href="#cloud">UniFi Site Manager <span class="muted small">cloud API key</span></a>
+    </div>
+  </details>
+  <?php endif; ?>
+</div>
+
+<div class="tablewrap"><table class="datatable" data-datatable="devices">
+  <thead><tr>
+    <th data-sort>ชนิด</th><th data-sort>ชื่อ</th><th data-sort>URL</th>
+    <?php if ($isAdmin): ?><th data-sort>ผู้ดูแล</th><?php endif; ?>
+    <th>สถานะ</th><th></th>
+  </tr></thead>
+  <tbody>
+  <?php foreach ($rows as $r):
+      $test = $r['type'] === 'pve' ? 'data-pve-test="' . h($r['name']) . '"' : 'data-net-test="' . h($r['type']) . '" data-name="' . h($r['name']) . '"'; ?>
+    <tr>
+      <td><span class="tag"><?= h($r['label']) ?></span></td>
+      <td><b><?= h($r['name']) ?></b><?= $r['legacy'] ? '<br><span class="muted small">จากค่าเดิมใน config.php</span>' : '' ?></td>
+      <td class="mono small" title="<?= h($r['url']) ?>"><?= h($r['url']) ?></td>
+      <?php if ($isAdmin): ?><td class="small"><?= $r['owners'] ? h(implode(', ', $r['owners'])) : '<span class="muted">—</span>' ?></td><?php endif; ?>
+      <td class="status"><span class="muted small msg"></span></td>
+      <td class="actions">
+        <button type="button" class="btn sm sec" <?= $test ?>>ทดสอบ</button>
+        <?php if ($isAdmin && !$r['legacy']): ?>
+          <?php if ($r['type'] === 'pve'): ?>
+            <a class="btn sm sec" href="<?= h($app->url('proxmox', ['edit' => $r['name']])) ?>">แก้ไข</a>
+            <form method="post" action="<?= h($app->url('proxmoxdelete')) ?>" class="inline" data-confirm="ลบเครื่อง Proxmox <?= h($r['name']) ?> ?">
+              <?= $csrf ?><input type="hidden" name="name" value="<?= h($r['name']) ?>"><button class="btn sm danger">ลบ</button></form>
+          <?php elseif ($r['type'] === 'unifi-cloud'): ?>
+            <a class="btn sm sec" href="#cloud">แก้ไข</a>
+          <?php else: ?>
+            <a class="btn sm sec" href="<?= h($app->url('network', ['type' => $r['type'], 'edit' => $r['name']])) ?>#devform">แก้ไข</a>
+            <form method="post" action="<?= h($app->url('netdelete')) ?>" class="inline" data-confirm="ลบ <?= h($r['label'] . ' ' . $r['name']) ?> ?">
+              <?= $csrf ?><input type="hidden" name="type" value="<?= h($r['type']) ?>"><input type="hidden" name="name" value="<?= h($r['name']) ?>">
+              <button class="btn sm danger">ลบ</button></form>
+          <?php endif; ?>
+        <?php endif; ?>
+      </td>
+    </tr>
+  <?php endforeach; ?>
+  </tbody>
+</table></div>
+<div class="dt-foot" data-dt-foot="devices">
+  <span class="muted small" data-dt-info></span>
+  <span class="dt-pager">
+    <select data-dt-size aria-label="จำนวนต่อหน้า"><option>10</option><option selected>25</option><option>50</option><option value="0">ทั้งหมด</option></select>
+    <button type="button" class="btn sm sec" data-dt-prev>‹ ก่อนหน้า</button>
+    <button type="button" class="btn sm sec" data-dt-next>ถัดไป ›</button>
+  </span>
+</div>
+<?php if (!$rows): ?><p class="muted"><?= $isAdmin ? 'ยังไม่มีอุปกรณ์ — กด + เพิ่มอุปกรณ์' : 'ยังไม่ได้รับมอบหมายอุปกรณ์ — ติดต่อผู้ดูแลระบบ' ?></p><?php endif; ?>
+
+<?php if ($isAdmin): ?>
+<div class="card" id="cloud">
   <div class="bar"><span><b>UniFi Site Manager (cloud)</b> <span class="muted small">ภาพรวมทุก console ในบัญชี UI · อ่านอย่างเดียว</span></span>
-    <span class="status"><?php if ($cloudKey !== ''): ?><span class="badge online">ตั้งแล้ว</span> <button type="button" class="btn sm sec" data-net-test="unifi-cloud" data-name="cloud">ทดสอบ</button><?php else: ?><span class="badge">ยังไม่ได้ตั้ง</span><?php endif; ?>
-      <span class="muted small msg"></span></span></div>
-  <p class="help">ใช้ได้เมื่อ console เปิด Remote Access (Settings › Control Plane › Console) — ล็อกอิน unifi.ui.com ด้วยบัญชีที่ผูก console › เมนู API › Create API Key แล้วคัดลอกทันที (แสดงครั้งเดียว) · เรียกผ่าน api.ui.com จึงไม่ต้องเปิดพอร์ต console · อ่านอย่างเดียว: tool unifi_cloud_overview / unifi_cloud_sites — ดู client หรือรีสตาร์ท AP ต้องใช้ Network API key ด้านบน</p>
+    <span><?= $cloudKey !== '' ? '<span class="badge online">ตั้งแล้ว</span>' : '<span class="badge">ยังไม่ได้ตั้ง</span>' ?></span></div>
+  <p class="help">ใช้ได้เมื่อ console เปิด Remote Access (Settings › Control Plane › Console) — ล็อกอิน unifi.ui.com ด้วยบัญชีที่ผูก console › เมนู API › Create API Key แล้วคัดลอกทันที (แสดงครั้งเดียว) · เรียกผ่าน api.ui.com จึงไม่ต้องเปิดพอร์ต console · อ่านอย่างเดียว: tool unifi_cloud_overview / unifi_cloud_sites — ดู client หรือรีสตาร์ท AP ต้องใช้ Network API key ของ console</p>
   <form method="post" action="<?= h($app->url('netcloudkey')) ?>" class="btns">
     <?= $csrf ?>
     <input type="password" name="key" autocomplete="new-password" placeholder="<?= $cloudKey !== '' ? 'ใส่ key ใหม่เพื่อแทนที่' : 'Site Manager API key' ?>" style="max-width:340px">
@@ -80,4 +124,3 @@ $field = function (array $f, array $v) {
   </form>
 </div>
 <?php endif; ?>
-<?php endforeach; ?>

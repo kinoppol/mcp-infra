@@ -4,7 +4,9 @@ namespace Mcp;
 /** MCP Streamable HTTP (แบบ stateless ตอบเป็น application/json) */
 final class HttpTransport
 {
-    public function __construct(private Config $cfg, private Server $server) {}
+    private ?Server $server = null;
+
+    public function __construct(private Config $cfg) {}
 
     public function handle(): void
     {
@@ -30,15 +32,14 @@ final class HttpTransport
         }
         if ($method === 'OPTIONS') { http_response_code(204); exit; }
 
-        // 2) ตรวจ Bearer token
-        $auth = $_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '';
-        $token = (string)$this->cfg->get('MCP_TOKEN');
-        $static = $token !== '' && $token !== 'change-me' && hash_equals('Bearer ' . $token, $auth);
-        $bearer = str_starts_with($auth, 'Bearer ') ? substr($auth, 7) : '';
-        if (!$static && !$oauth->validate($bearer)) {
+        // 2) ตรวจ Bearer token → ผู้ใช้ (token ส่วนตัว / OAuth / MCP_TOKEN เดิม) — tool ที่เห็นขึ้นกับบทบาท
+        $auth = (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
+        $user = Access::fromBearer($this->cfg, $oauth, $auth);
+        if ($user === null) {
             header('WWW-Authenticate: ' . $oauth->challengeHeader());
             $this->out(401, ['error' => 'unauthorized']);
         }
+        $this->server = new Server($this->cfg, $user);
 
         // 3) ไม่ใช้ SSE stream / session → GET, DELETE ตอบ 405
         if ($method !== 'POST') {

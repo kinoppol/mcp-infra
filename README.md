@@ -1,4 +1,4 @@
-# infra-mcp-php — MCP Server (HTTP) จัดการ Proxmox VE, FreeRADIUS, pfSense, TP-Link Omada และ UniFi
+# infra-mcp-php — MCP Server (HTTP) จัดการ Proxmox VE, FreeRADIUS, pfSense, MikroTik, TP-Link Omada และ UniFi
 
 MCP Server ภาษา PHP (ตัว server 8.1+, หน้าจัดการ 8.2+ (แนะนำ 8.4)) ไม่ต้องใช้ Composer ทำงานแบบ **Streamable HTTP** (stateless, ตอบเป็น JSON)
 ติดตั้งได้ทั้ง **XAMPP (Windows)** และ **LAMP บน Debian** โดยใช้โค้ดชุดเดียวกัน
@@ -7,14 +7,14 @@ MCP Server ภาษา PHP (ตัว server 8.1+, หน้าจัดกา�
 ```
 mcp-infra/
 ├── public/            ← เปิดเฉพาะโฟลเดอร์นี้ผ่านเว็บ (index.php = endpoint /mcp)
-├── src/               ← Server, HttpTransport, Config, Tools/{Proxmox,Radius,Pfsense,Omada,Unifi,Diagnose}
+├── src/               ← Server, HttpTransport, Config, Tools/{Proxmox,Radius,Pfsense,Mikrotik,RouterOsApi,Omada,Unifi,Diagnose}
 ├── sql/schema.sql     ← ตาราง FreeRADIUS + mcp_audit + กลุ่มตัวอย่าง
 ├── deploy/            ← apache-debian.conf, install-debian.sh
 ├── logs/audit.log     ← บันทึกทุกคำสั่งที่แก้ไขระบบ
 └── config.example.php ← คัดลอกเป็น config.php
 ```
 
-## Tools (101 ตัว)
+## Tools (149 ตัว)
 | ระบบ | อ่านอย่างเดียว | แก้ไขระบบ (ต้อง confirm=true) |
 |---|---|---|
 | Proxmox VE | pve_hosts, pve_nodes, pve_list_guests, pve_guest_status, pve_storage, pve_snapshots, pve_backup_status, pve_cluster_status, pve_node_status, pve_tasks, pve_task_log, pve_guest_config, pve_guest_rrd, pve_storage_content, pve_node_updates, pve_node_services, pve_node_network, pve_node_disks, pve_disk_smart, pve_node_syslog, pve_firewall_rules, pve_ha_status, pve_replication, pve_pools, pve_users, pve_next_vmid, pve_ceph_status, pve_lxc_templates, pve_ct_check | pve_guest_action, pve_snapshot, pve_snapshot_delete, pve_snapshot_rollback, pve_backup_now, pve_restore, pve_clone, pve_migrate, pve_guest_set, pve_disk_resize, pve_guest_delete, pve_task_stop, pve_node_apt_refresh, pve_create_lxc, pve_ct_run |
@@ -22,14 +22,15 @@ mcp-infra/
 | pfSense | pf_hosts, pf_system_status, pf_interfaces, pf_gateways, pf_firewall_rules, pf_dhcp_leases, pf_firewall_logs, pf_system_version, pf_services, pf_states, pf_aliases, pf_nat_port_forwards, pf_dhcp_static_mappings, pf_arp_table, pf_routes, pf_vpn_status, pf_system_logs | pf_add_block_rule, pf_alias_add_ip, pf_alias_remove_ip, pf_remove_rule, pf_service_restart, pf_dhcp_add_static_mapping |
 | TP-Link Omada | omada_controllers, omada_sites, omada_devices, omada_clients, omada_client_find, omada_wlans, omada_alerts | omada_device_reboot, omada_client_block, omada_client_unblock, omada_client_reconnect |
 | UniFi | unifi_consoles, unifi_sites, unifi_devices, unifi_clients, unifi_device_stats, unifi_client_find, unifi_cloud_sites, unifi_cloud_overview | unifi_device_restart, unifi_port_power_cycle, unifi_guest_authorize, unifi_guest_unauthorize |
+| MikroTik (router/สวิตช์ RouterOS v6, v7) | mt_hosts, mt_system, mt_interfaces, mt_port_status, mt_traffic, mt_ip_addresses, mt_routes, mt_arp, mt_dhcp_leases, mt_dhcp_servers, mt_dns, mt_firewall_filter, mt_firewall_nat, mt_address_lists, mt_neighbors, mt_bridge_hosts, mt_bridge_ports, mt_vlans, mt_poe, mt_vpn_status, mt_queues, mt_hotspot_active, mt_log, mt_users_active, mt_services, mt_update_check, mt_ping, mt_find, mt_wait_device | mt_interface_set, mt_port_power_cycle, mt_address_list_add, mt_address_list_remove, mt_firewall_rule_toggle, mt_dhcp_make_static, mt_backup, mt_reboot, mt_update_channel, mt_update_install, mt_firmware_upgrade |
 | วินิจฉัย | diagnose_user, wifi_find_client | — |
 
 ตั้ง `READ_ONLY => true` ใน config.php เพื่อซ่อน tool ที่แก้ไขระบบทั้งหมด · เปิด/ปิดทีละตัวได้ที่หน้า admin › **เปิด/ปิด tool** (`DISABLED_TOOLS`)
 
-เอกสารเพิ่มเติม: [docs/pfsense.md](docs/pfsense.md) (pfSense) · [docs/TODO-omada.md](docs/TODO-omada.md) (TP-Link Omada) · [docs/TODO-unifi.md](docs/TODO-unifi.md) (UniFi)
+เอกสารเพิ่มเติม: [docs/pfsense.md](docs/pfsense.md) (pfSense) · [docs/mikrotik.md](docs/mikrotik.md) (MikroTik) · [docs/TODO-omada.md](docs/TODO-omada.md) (TP-Link Omada) · [docs/TODO-unifi.md](docs/TODO-unifi.md) (UniFi)
 
-**pfSense / Omada / UniFi หลายเครื่อง:** เพิ่มที่หน้า admin › อุปกรณ์เครือข่าย — tool ใช้พารามิเตอร์ `host` (pfSense), `controller` (Omada), `console` (UniFi)
-tool ของ pfSense ส่วนที่เพิ่มใหม่, Omada และ UniFi **ยังไม่ได้ทดสอบกับอุปกรณ์จริง** (ทดสอบกับ fake server แล้ว) — path API อาจต่างตามเวอร์ชัน
+**pfSense / MikroTik / Omada / UniFi หลายเครื่อง:** เพิ่มที่หน้า admin › อุปกรณ์เครือข่าย — tool ใช้พารามิเตอร์ `host` (pfSense), `router` (MikroTik), `controller` (Omada), `console` (UniFi)
+tool ของ MikroTik และ Omada **ยังไม่ได้ทดสอบกับอุปกรณ์จริง** (ทดสอบกับ fake server แล้ว) — path API อาจต่างตามเวอร์ชัน
 
 **Proxmox หลายเครื่อง:** เพิ่มได้ที่หน้า admin > Proxmox (เก็บใน `PVE_HOSTS` ของ config.php) ทุก tool `pve_*` มีพารามิเตอร์ `host`
 — `pve_nodes` / `pve_list_guests` ไม่ระบุ host = ดึงจากทุกเครื่อง, tool ที่ระบุ VM ต้องระบุ host เมื่อมีมากกว่าหนึ่งเครื่อง
@@ -49,9 +50,30 @@ token ต้องมีสิทธิ์สร้าง VM เช่น role `
 - **ตรวจ Package:** PHP/extension/MariaDB/Apache/Node/uv/git พร้อมปุ่ม **คัดลอกคำสั่ง** และ **▶ รันเลย** (Windows: PowerShell, Debian: apt)
   ปุ่มรันรับเฉพาะคำสั่งที่กำหนดไว้ใน `src/Admin/Commands.php` (ไม่รับข้อความจากฟอร์ม) และเปิดเฉพาะเมื่อเรียกจาก localhost
   (`ALLOW_RUN` = `auto`|`true`|`false`) คำสั่งที่ต้อง sudo จะรันได้ก็ต่อเมื่อ web user ใช้ sudo แบบไม่ถามรหัสได้ มิฉะนั้นแสดงคำแนะนำให้คัดลอกไปรันเอง
+- **อุปกรณ์เครือข่าย:** ทุกอุปกรณ์ (รวม Proxmox) ในตารางเดียว ค้นหา กรองตามชนิด เรียงตามคอลัมน์ แบ่งหน้า และทดสอบเฉพาะแถวที่แสดง · ปุ่ม **+ เพิ่มอุปกรณ์** ปุ่มเดียวแล้วเลือกชนิด
+- **โหมดแสดงผล:** สว่าง / มืด / ตามระบบ (มุมขวาบน จำไว้ใน cookie)
 - **จัดการเซิร์ฟเวอร์:** เพิ่ม/แก้/ลบ/เปิด-ปิด MCP Server (stdio และ HTTP), เทมเพลตยอดนิยม, ปุ่มทดสอบ (initialize + tools/list),
   สร้างคำสั่ง `claude mcp add`, `.mcp.json`, `claude_desktop_config.json` พร้อมคัดลอก
 - การทดสอบ stdio จะ **สั่งรันโปรแกรมบนเซิร์ฟเวอร์** จึงเปิดเฉพาะจาก localhost เช่นเดียวกับปุ่มรัน
+
+## ผู้ใช้หลายคน
+หน้า **ผู้ใช้งาน** (เฉพาะ admin) เพิ่มบัญชีให้แต่ละคน แต่ละบัญชีใช้ล็อกอินได้ทุกช่องทาง: หน้าจัดการ, ผู้ช่วย AI, Claude เว็บ/มือถือ (OAuth) และ Claude Code/Desktop (token ส่วนตัว)
+
+| บทบาท | ทำอะไรได้ |
+|---|---|
+| ผู้ดูแลระบบ (`admin`) | ทุกอย่าง: ตั้งค่าอุปกรณ์/ผู้ให้บริการ AI, เปิด/ปิด tool, MCP Server, ตรวจ Package, จัดการผู้ใช้ |
+| ผู้ปฏิบัติงาน (`operator`) | ใช้ tool ทั้งหมด (tool แก้ไขระบบยังต้องอนุมัติ/`confirm=true` ทุกครั้ง), ดูอุปกรณ์เครือข่ายและกดทดสอบได้ แต่แก้การตั้งค่าไม่ได้ |
+| ดูอย่างเดียว (`viewer`) | เห็นเฉพาะ tool อ่านอย่างเดียว — tool แก้ไขระบบถูกซ่อนทั้งใน MCP (`tools/list`) และผู้ช่วย AI |
+
+- **token ส่วนตัว** (หน้า บัญชีผู้ใช้): `mcpu_…` แสดงครั้งเดียว เก็บเฉพาะ sha256 · ตั้งวันหมดอายุได้ · สร้างแยกต่อเครื่องเพื่อยกเลิกเฉพาะเครื่องที่หาย · สิทธิ์ตามบทบาทของเจ้าของ
+- **ปิดใช้งานบัญชี** มีผลทันที: ล็อกอินไม่ได้, session ที่เปิดอยู่ถูกตัด, token ส่วนตัวและ OAuth ใช้ไม่ได้ (เปิดคืนได้) · admin ตั้งรหัสผ่านใหม่หรือปิด 2FA ให้ผู้ที่ทำมือถือหายได้
+- **มอบหมายอุปกรณ์:** ในฟอร์มผู้ใช้เลือก "เฉพาะเครื่องที่เลือก" แล้วติ๊กเครื่อง (Proxmox, pfSense, MikroTik, Omada, UniFi, Site Manager, ฐานข้อมูล RADIUS)
+  ผู้ใช้คนนั้นจะเห็นเฉพาะเครื่องเหล่านั้นทั้งใน Claude (`tools/list` ซ่อน tool ของชนิดที่ไม่มีเครื่อง), ผู้ช่วย AI และหน้าอุปกรณ์เครือข่าย · admin ดูแลทุกเครื่องเสมอ · ผู้ใช้เดิมเป็น "ทุกเครื่อง"
+  (ระดับเครื่อง/cluster — ยังไม่แยกระดับ VM หรือ site ภายใน controller)
+- กันพลาด: ลด/ปิด/ลบบัญชีตัวเองไม่ได้ และต้องเหลือ admin ที่ใช้งานได้อย่างน้อย 1 คน
+- ประวัติการทำงาน, `logs/audit.log` และ `mcp_audit` บันทึกชื่อผู้เรียก tool (ฐานข้อมูลเดิม: `ALTER TABLE mcp_audit ADD COLUMN IF NOT EXISTS username varchar(64);`)
+- `MCP_TOKEN` กลางใน config.php ยังใช้ได้และถือเป็นสิทธิ์ admin (ชื่อในประวัติคือ `MCP_TOKEN`) — แนะนำให้ย้ายไปใช้ token ส่วนตัว แล้วตั้ง `MCP_TOKEN` เป็นค่าว่างเพื่อปิด
+- ฐานข้อมูลเดิมอัปเกรดอัตโนมัติ (คอลัมน์ `role`, `display_name`, `disabled` และตาราง `mgr_tokens`) ผู้ใช้เดิมเป็น admin
 
 ## ผู้ช่วย AI ในหน้าเว็บ (หลายผู้ให้บริการ)
 - หน้า **ผู้ให้บริการ AI**: เพิ่ม Claude, OpenAI, OpenRouter, Google Gemini, ThaiLLM, TokenMe, Ollama หรือ OpenAI-compatible อื่น ๆ
@@ -68,7 +90,7 @@ token ต้องมีสิทธิ์สร้าง VM เช่น role `
 2. ตั้ง `PUBLIC_URL` ใน config.php เป็น URL สาธารณะของ endpoint (เช่น `https://mcp.example.com/mcp`)
 3. ที่ claude.ai เพิ่ม Custom Connector ด้วย URL นั้น → Connect → ล็อกอิน → อนุญาต
 4. หน้า **Claude มือถือ** ในระบบจัดการมีรายการตรวจความพร้อมและขั้นตอน
-`MCP_TOKEN` แบบเดิมยังใช้ได้สำหรับ Claude Code / MCP Inspector ข้อควรระวัง: เปิดสาธารณะเฉพาะ MCP endpoint ไม่ใช่ `/admin`
+แต่ละคนล็อกอินด้วยบัญชีของตัวเอง สิทธิ์ตามบทบาท · Claude Code / MCP Inspector ใช้ token ส่วนตัว (หรือ `MCP_TOKEN` เดิม) ข้อควรระวัง: เปิดสาธารณะเฉพาะ MCP endpoint ไม่ใช่ `/admin`
 
 ## ติดตั้งบน XAMPP (Windows)
 1. คัดลอกโฟลเดอร์ `mcp-infra` ไปไว้ที่ `C:\xampp\htdocs\mcp-infra`
@@ -91,6 +113,7 @@ sudo ./deploy/install-debian.sh
   กำหนด role `PVEAuditor` ถ้าต้องการอ่านอย่างเดียว หรือ `PVEVMUser` ถ้าต้องการสั่ง start/stop
 - **pfSense:** ติดตั้งแพ็กเกจ REST API v2 จาก github.com/pfrest/pfSense-pkg-RESTAPI
   → System > REST API → เปิดใช้ → สร้าง API Key
+- **MikroTik:** RouterOS v6 เปิด IP › Services › api-ssl (8729, ต้องมีใบรับรอง) · v7.1+ ใช้ www-ssl (REST) ได้ · สร้าง user group สิทธิ์ read,api(,rest-api) + write,reboot ถ้าจะให้แก้ไข/อัปเกรด · จำกัด Available From ให้เฉพาะ IP ของเครื่อง MCP — รายละเอียด [docs/mikrotik.md](docs/mikrotik.md)
 - **FreeRADIUS:** เปิดโมดูล sql (`mods-enabled/sql`) ให้ชี้ไปที่ฐานข้อมูลเดียวกัน
   แล้วตั้ง pfSense Captive Portal ให้ใช้ RADIUS server นี้
 
@@ -106,6 +129,7 @@ npx @modelcontextprotocol/inspector     # เลือก Streamable HTTP แล
 ```bash
 claude mcp add --transport http infra http://localhost/mcp/ --header "Authorization: Bearer <TOKEN>"
 ```
+`<TOKEN>` = token ส่วนตัวจากหน้า บัญชีผู้ใช้ (`mcpu_…`, หน้านั้นสร้างคำสั่งให้คัดลอก) หรือ `MCP_TOKEN` เดิม
 **Claude Desktop** (ผ่าน mcp-remote ต้องมี Node.js) ใน `claude_desktop_config.json`
 ```json
 { "mcpServers": { "infra": { "command": "npx",
@@ -115,7 +139,7 @@ claude mcp add --transport http infra http://localhost/mcp/ --header "Authorizat
 แต่ไม่แนะนำสำหรับ server ที่สั่งงานระบบเครือข่ายได้
 
 ## ความปลอดภัย
-- Bearer token (เทียบค่าด้วย hash_equals), ตรวจ Origin กัน DNS rebinding, จำกัด IP ใน Apache
+- ผู้ใช้หลายคนพร้อมบทบาท admin / operator / viewer, token ส่วนตัวเก็บเป็น sha256, Bearer token กลางเทียบด้วย hash_equals, ตรวจ Origin กัน DNS rebinding, จำกัด IP ใน Apache
 - tool ที่แก้ไขระบบจะแสดงตัวอย่างก่อน ต้องส่ง `confirm=true` จึงทำจริง และบันทึกลง `logs/audit.log` กับตาราง `mcp_audit`
 - รหัสผ่านไม่ถูกแสดงในผลลัพธ์และไม่ถูกบันทึกลง log
 - ถ้าใช้งานจริง ควรเปิด HTTPS และตั้ง `PVE_VERIFY_SSL` / `PFSENSE_VERIFY_SSL` เป็น true

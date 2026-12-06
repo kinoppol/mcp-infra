@@ -27,5 +27,6 @@
     </tbody>
   </table></div>
   <?php endforeach; ?>
-  <div class="btns savebar"><button class="btn">บันทึก</button><span class="small" data-tool-dirty></span></div>
+  <?php if ($app->isAdmin()): ?><div class="btns savebar"><button class="btn">บันทึก</button><span class="small" data-tool-dirty></span></div>
+  <?php else: ?><p class="help">ดูได้อย่างเดียว — เปิด/ปิด tool ได้เฉพาะผู้ดูแลระบบ (admin)</p><?php endif; ?>
 </form>

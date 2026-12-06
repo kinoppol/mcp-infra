@@ -36,13 +36,23 @@ final class OAuth
         return 'Bearer resource_metadata="' . $this->base() . '/.well-known/oauth-protected-resource"';
     }
 
-    /** ตรวจ access token — true ถ้าถูกต้องและยังไม่หมดอายุ */
+    /** ตรวจ access token — คืนผู้ใช้เจ้าของ token (ต้องยังเปิดใช้งาน) หรือ null */
+    public function user(string $token): ?array
+    {
+        if ($token === '' || !$this->ready()) return null;
+        (new Store($this->db()))->ensureUsers();
+        $s = $this->db()->prepare("SELECT u.id, u.username, u.role, u.device_scope FROM mgr_oauth_tokens t JOIN mgr_users u ON u.id = t.user_id
+            WHERE t.token_hash = ? AND t.type = 'access' AND t.expires_at > NOW() AND u.disabled = 0");
+        $s->execute([hash('sha256', $token)]);
+        $u = $s->fetch();
+        if (!$u) return null;
+        $u['devices'] = (new Store($this->db()))->deviceScope($u);
+        return $u;
+    }
+
     public function validate(string $token): bool
     {
-        if ($token === '' || !$this->ready()) return false;
-        $s = $this->db()->prepare("SELECT 1 FROM mgr_oauth_tokens WHERE token_hash = ? AND type = 'access' AND expires_at > NOW()");
-        $s->execute([hash('sha256', $token)]);
-        return (bool)$s->fetchColumn();
+        return $this->user($token) !== null;
     }
 
     /** คืน sub-path หลัง base ของสคริปต์ (เช่น "authorize") */
@@ -133,7 +143,9 @@ final class OAuth
         if ($method === 'POST') {
             if (isset($_POST['deny'])) $this->back($redirect, ['error' => 'access_denied'], $state);
             $store = new Store($this->db());
+            $store->ensureUsers();
             $u = $store->user((string)($_POST['username'] ?? ''));
+            if ($u && !empty($u['disabled'])) $u = null;   // บัญชีที่ถูกปิดใช้งาน
             $pwOk = $u && password_verify((string)($_POST['password'] ?? ''), $u['password_hash']);
             // บัญชีที่เปิด 2FA ต้องใส่รหัสจากแอป Authenticator (หรือรหัสสำรอง) ด้วย
             $mfaOk = $pwOk && (empty($u['totp_secret'])
@@ -155,7 +167,7 @@ final class OAuth
             if (isset($p[$k])) $hidden .= '<input type="hidden" name="' . $k . '" value="' . htmlspecialchars((string)$p[$k], ENT_QUOTES) . '">';
         }
         $name = htmlspecialchars($client['name'] ?: 'MCP client', ENT_QUOTES);
-        $body = '<p><b>' . $name . '</b> ขออนุญาตใช้ MCP Server นี้ (Proxmox / RADIUS / pfSense) ในนามของคุณ</p>'
+        $body = '<p><b>' . $name . '</b> ขออนุญาตใช้ MCP Server นี้ (Proxmox / RADIUS / pfSense) ในนามของคุณ — สิทธิ์เท่ากับบทบาทของบัญชีที่ล็อกอิน</p>'
             . ($err ? '<p class="err">' . htmlspecialchars($err) . '</p>' : '')
             . '<form method="post">' . $hidden
             . '<label>ชื่อผู้ใช้<input name="username" autocomplete="username" required autofocus></label>'
@@ -202,6 +214,8 @@ final class OAuth
     private function issue(string $clientId, int $userId): never
     {
         $db = $this->db();
+        $u = (new Store($db))->userById($userId);
+        if (!$u || !empty($u['disabled'])) $this->oauthError('invalid_grant', 'บัญชีผู้ใช้ถูกปิดใช้งานหรือถูกลบ');
         $db->exec('DELETE FROM mgr_oauth_tokens WHERE expires_at < NOW()');
         $access = bin2hex(random_bytes(32));
         $refresh = bin2hex(random_bytes(32));

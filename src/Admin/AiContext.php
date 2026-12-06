@@ -146,9 +146,10 @@ final class AiContext
         'omada_'  => ['omada', 'โอมาดา', 'tp-link', 'site', ' ap', 'ap ', 'wifi', 'ไวไฟ', 'สวิตช์', 'switch'],
         'pve_'    => ['proxmox', 'pve', ' ve', 've ', 'vm', 'lxc', 'container', 'คอนเทนเนอร์', 'backup', 'แบ็กอัป', 'สำรอง', 'snapshot', 'node', 'โหนด', 'cpu', 'ram', 'memory', 'หน่วยความจำ', 'ดิสก์', 'disk', 'storage', 'เซิร์ฟเวอร์', 'server', 'เครื่องเสมือน', 'restore', 'กู้', 'clone', 'migrate', 'smart'],
         'pf_'     => ['pfsense', 'firewall', 'ไฟร์วอลล์', 'dhcp', 'gateway', 'เกตเวย์', 'nat', 'port forward', 'vpn', 'arp', 'block', 'บล็อก', 'alias', 'route', 'เส้นทาง', 'wan', 'lan', 'อินเทอร์เน็ต', 'internet'],
+        'mt_'     => ['mikrotik', 'ไมโครติก', 'routeros', 'router', 'เราเตอร์', 'crs', 'ccr', 'สวิตช์', 'switch', 'พอร์ต', 'port', 'vlan', 'bridge', 'poe', 'dhcp', 'arp', 'firewall', 'ไฟร์วอลล์', 'nat', 'route', 'เส้นทาง', 'wan', 'อินเทอร์เน็ต', 'internet', 'ping', 'traffic', 'แบนด์วิดท์', 'bandwidth', 'queue', 'hotspot', 'vpn', 'wireguard', 'mac', 'winbox'],
         'radius_' => ['radius', 'เรเดียส', 'ผู้ใช้', 'user', 'ล็อกอิน', 'login', 'รหัสผ่าน', 'password', 'บัญชี', 'account', 'ออนไลน์อยู่', 'session'],
     ];
-    private const ACTION = ['ทีละ', 'เป็นชุด', 'อัตโนมัติ', 'รีสตาร์ท', 'restart', 'reboot', 'รีบูต', 'สั่ง', 'ลบ', 'delete', 'อัปเดต', 'อัพเดต', 'update', 'upgrade', 'snapshot', 'สแนปช็อต',
+    private const ACTION = ['ทีละ', 'เป็นชุด', 'อัตโนมัติ', 'รีสตาร์ท', 'restart', 'reboot', 'รีบูต', 'สั่ง', 'ลบ', 'delete', 'อัปเดต', 'อัพเดต', 'อัปเกรด', 'อัพเกรด', 'update', 'upgrade', 'snapshot', 'สแนปช็อต',
         'start', 'stop', 'shutdown', 'เปิดเครื่อง', 'ปิดเครื่อง', 'เพิ่ม', 'add', 'สร้าง', 'create', 'บล็อก', 'block', 'ปลด', 'unblock', 'เปลี่ยน', 'ตั้ง', 'set',
         'power', 'cycle', 'clone', 'migrate', 'ย้าย', 'ขยาย', 'resize', 'rollback', 'ย้อน', 'กะพริบ', 'กระพริบ', 'locate', 'อนุมัติ', 'authorize', 'ไล่', 'ทำต่อ'];
 

@@ -8,11 +8,18 @@
   --card:var(--paper);--fg:var(--ink);--bd:var(--rule);--pri:var(--sig);
   color-scheme:light dark
 }
-@media (prefers-color-scheme:dark){:root{
+/* โหมดมืด: ตามระบบ (ไม่ได้เลือกเอง) หรือเลือก data-theme="dark" — เลือก light จะไม่ตามระบบ */
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){
   --bg:#13120f;--paper:#1b1a16;--ink:#ebe5d6;--mut:#9a9383;--rule:#2f2c25;--rule2:#3d392f;
   --sig:#f08a4b;--sigbg:#3a2417;--ok:#7fbf73;--okbg:#1f2e1c;--warn:#e0b04a;--warnbg:#33290f;--bad:#f07a6b;--badbg:#3a1a16;
   --code:#0d0c0a;--side:#0d0c0a
 }}
+:root[data-theme=dark]{
+  --bg:#13120f;--paper:#1b1a16;--ink:#ebe5d6;--mut:#9a9383;--rule:#2f2c25;--rule2:#3d392f;
+  --sig:#f08a4b;--sigbg:#3a2417;--ok:#7fbf73;--okbg:#1f2e1c;--warn:#e0b04a;--warnbg:#33290f;--bad:#f07a6b;--badbg:#3a1a16;
+  --code:#0d0c0a;--side:#0d0c0a;color-scheme:dark
+}
+:root[data-theme=light]{color-scheme:light}
 *{box-sizing:border-box}
 html{background:var(--bg)}
 body{margin:0;color:var(--ink);font:15px/1.6 'Noto Sans Thai','IBM Plex Sans Thai','Leelawadee UI',system-ui,Tahoma,sans-serif}
@@ -90,7 +97,7 @@ label{display:block;margin:12px 0;font-size:.84rem;color:var(--mut)}
 label.check{display:flex;gap:8px;align-items:center;color:var(--ink);font-size:.9rem}
 input,select,textarea{display:block;width:100%;margin-top:5px;padding:9px 11px;font:inherit;font-size:.95rem;color:var(--ink);background:var(--bg);border:1px solid var(--rule2);border-radius:0}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--sig);outline-offset:-1px;background:var(--paper)}
-input[type=checkbox]{width:auto;margin:0;accent-color:var(--sig)}
+input[type=checkbox],input[type=radio]{width:auto;margin:0;accent-color:var(--sig)}
 textarea{font-family:var(--mono);font-size:.85rem}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 16px}
 form.inline{display:inline}
@@ -279,3 +286,39 @@ body.bare .narrow h1 b{color:var(--sig)}
 .aiauto .btn{margin-left:auto}
 .aiauto[hidden]{display:none}
 .step-auto{font-size:.72rem;color:var(--warn);margin-left:6px}
+/* มอบหมายอุปกรณ์ (หน้า ผู้ใช้งาน) */
+.devpick{border:1px solid var(--rule2);padding:.6rem .9rem;margin:.6rem 0}
+.devpick legend{padding:0 .3rem}
+.devlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:.4rem 1rem;margin-top:.4rem}
+.devpick:has(input[value=all]:checked) .devlist{opacity:.45;pointer-events:none}
+.devgroup .check{margin:.2rem 0}
+.devpick>label.check{margin:.35rem 0}
+
+/* ---------- datatable ---------- */
+.dt-bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:14px 0 8px}
+.dt-bar input[type=search]{flex:1 1 240px;max-width:340px}
+.dt-bar select{width:auto;max-width:200px}
+.dt-bar .menu{margin-left:auto}
+.datatable th[data-sort]{cursor:pointer;user-select:none;white-space:nowrap}
+.datatable th[data-sort]::after{content:" ↕";opacity:.35}
+.datatable th[aria-sort=ascending]::after{content:" ↑";opacity:1;color:var(--sig)}
+.datatable th[aria-sort=descending]::after{content:" ↓";opacity:1;color:var(--sig)}
+.datatable td.status{min-width:180px}
+.dt-foot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;margin:8px 0 18px}
+.dt-pager{display:flex;gap:6px;align-items:center}.dt-pager select{width:auto}
+/* ---------- เมนูแบบ dropdown (details) ---------- */
+details.menu{position:relative}
+details.menu>summary{list-style:none;cursor:pointer}details.menu>summary::-webkit-details-marker{display:none}
+.menu-list{position:absolute;right:0;top:calc(100% + 4px);z-index:20;min-width:240px;background:var(--paper);border:1px solid var(--rule2);box-shadow:0 8px 24px rgba(0,0,0,.18);padding:4px 0}
+.menu-list a{display:flex;justify-content:space-between;gap:12px;padding:8px 14px;color:var(--ink);text-decoration:none;font-size:.9rem}
+.menu-list a:hover{background:var(--sigbg)}
+/* ---------- สลับโหมดแสดงผล ---------- */
+.themeswitch{display:inline-flex;border:1px solid var(--rule2);margin-right:8px}
+.themeswitch button{background:transparent;border:0;color:var(--mut);font:600 .72rem/1 var(--mono);padding:6px 9px;cursor:pointer}
+.themeswitch button+button{border-left:1px solid var(--rule2)}
+.themeswitch button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+details.menu>summary::before{display:none}
+details.menu>summary.btn{color:inherit;font-size:.8rem}
+.datatable td.mono{white-space:nowrap;max-width:280px;overflow:hidden;text-overflow:ellipsis}
+.datatable td:first-child .tag{white-space:nowrap}
+.datatable td.status{min-width:140px}

@@ -49,11 +49,153 @@ final class Store
         return (int)$this->db->query('SELECT COUNT(*) FROM mgr_users')->fetchColumn();
     }
 
-    public function createUser(string $name, string $password): int
+    public function createUser(string $name, string $password, string $role = 'admin', string $display = ''): int
     {
-        $s = $this->db->prepare('INSERT INTO mgr_users (username, password_hash) VALUES (?, ?)');
-        $s->execute([$name, password_hash($password, PASSWORD_DEFAULT)]);
+        $this->ensureUsers();
+        $s = $this->db->prepare('INSERT INTO mgr_users (username, password_hash, role, display_name) VALUES (?, ?, ?, ?)');
+        $s->execute([$name, password_hash($password, PASSWORD_DEFAULT), $role, $display]);
         return (int)$this->db->lastInsertId();
+    }
+
+    public function userById(int $id): ?array
+    {
+        $s = $this->db->prepare('SELECT * FROM mgr_users WHERE id = ?');
+        $s->execute([$id]);
+        return $s->fetch() ?: null;
+    }
+
+    /** เพิ่มคอลัมน์ role/disabled และตาราง mgr_tokens ถ้ายังไม่มี (ฐานข้อมูลก่อนมีผู้ใช้หลายคน) */
+    public function ensureUsers(): void
+    {
+        static $done = false;
+        if ($done) return;
+        if (!$this->db->query("SHOW COLUMNS FROM mgr_users LIKE 'role'")->fetchColumn()
+            || !$this->db->query("SHOW TABLES LIKE 'mgr_tokens'")->fetchColumn()
+            || !$this->db->query("SHOW TABLES LIKE 'mgr_user_devices'")->fetchColumn()) {
+            self::migrate($this->db, dirname(__DIR__, 2) . '/sql/manager.sql');
+        }
+        $done = true;
+    }
+
+    /** @return list<array<string,mixed>> ผู้ใช้ทั้งหมด + จำนวน token ที่ยังใช้ได้ */
+    public function users(): array
+    {
+        $this->ensureUsers();
+        return $this->db->query('SELECT u.*, (SELECT COUNT(*) FROM mgr_tokens t WHERE t.user_id = u.id AND (t.expires_at IS NULL OR t.expires_at > NOW())) AS tokens
+            FROM mgr_users u ORDER BY u.username')->fetchAll();
+    }
+
+    public function updateUser(int $id, array $f): void
+    {
+        $allowed = array_intersect_key($f, array_flip(['role', 'display_name', 'disabled', 'device_scope']));
+        if (!$allowed) return;
+        $set = implode(', ', array_map(fn($k) => "$k = ?", array_keys($allowed)));
+        $this->db->prepare("UPDATE mgr_users SET $set WHERE id = ?")->execute([...array_values($allowed), $id]);
+    }
+
+    /** จำนวน admin ที่ยังเปิดใช้งาน (กันลบ/ลดสิทธิ์ admin คนสุดท้าย) */
+    public function activeAdmins(): int
+    {
+        $this->ensureUsers();
+        return (int)$this->db->query("SELECT COUNT(*) FROM mgr_users WHERE role = 'admin' AND disabled = 0")->fetchColumn();
+    }
+
+    /** ลบผู้ใช้พร้อม token, OAuth token และห้องสนทนา AI ของเขา */
+    public function deleteUser(int $id): void
+    {
+        $this->revokeSessions($id, true);
+        foreach (['DELETE m FROM mgr_ai_messages m JOIN mgr_ai_chats c ON c.id = m.chat_id WHERE c.user_id = ?', 'DELETE FROM mgr_ai_chats WHERE user_id = ?'] as $q) {
+            try { $this->db->prepare($q)->execute([$id]); } catch (\PDOException) { /* ยังไม่มีตาราง AI */ }
+        }
+        $this->db->prepare('DELETE FROM mgr_user_devices WHERE user_id = ?')->execute([$id]);
+        $this->db->prepare('DELETE FROM mgr_users WHERE id = ?')->execute([$id]);
+    }
+
+    // ---------- อุปกรณ์ที่มอบหมาย ----------
+    /** @return array<string, list<string>> ชนิด => รายชื่อเครื่องที่มอบหมายไว้ */
+    public function assigned(int $userId): array
+    {
+        $this->ensureUsers();
+        $s = $this->db->prepare('SELECT dtype, name FROM mgr_user_devices WHERE user_id = ? ORDER BY dtype, name');
+        $s->execute([$userId]);
+        $out = [];
+        foreach ($s->fetchAll() as $r) $out[$r['dtype']][] = $r['name'];
+        return $out;
+    }
+
+    /** @param array<string, list<string>> $devices */
+    public function setAssigned(int $userId, array $devices): void
+    {
+        $this->db->beginTransaction();
+        $this->db->prepare('DELETE FROM mgr_user_devices WHERE user_id = ?')->execute([$userId]);
+        $ins = $this->db->prepare('INSERT INTO mgr_user_devices (user_id, dtype, name) VALUES (?, ?, ?)');
+        foreach ($devices as $t => $names) foreach (array_unique($names) as $n) $ins->execute([$userId, $t, $n]);
+        $this->db->commit();
+    }
+
+    /** @return array<int, array<string, list<string>>> user_id => ชนิด => รายชื่อ (ทุกคน — ใช้ในหน้า ผู้ใช้งาน) */
+    public function allAssigned(): array
+    {
+        $this->ensureUsers();
+        $out = [];
+        foreach ($this->db->query('SELECT user_id, dtype, name FROM mgr_user_devices ORDER BY dtype, name')->fetchAll() as $r) $out[(int)$r['user_id']][$r['dtype']][] = $r['name'];
+        return $out;
+    }
+
+    /** ขอบเขตเครื่องของผู้ใช้สำหรับ principal: null = ทุกเครื่อง (admin หรือ device_scope=all) */
+    public function deviceScope(array $u): ?array
+    {
+        if (($u['role'] ?? 'admin') === 'admin' || ($u['device_scope'] ?? 'all') !== 'assigned') return null;
+        return $this->assigned((int)$u['id']);
+    }
+
+    /** ยกเลิก OAuth token (Claude เว็บ/มือถือ) ของผู้ใช้ · $tokens=true ลบ token ส่วนตัวด้วย */
+    public function revokeSessions(int $userId, bool $tokens = false): void
+    {
+        try { $this->db->prepare('DELETE FROM mgr_oauth_tokens WHERE user_id = ?')->execute([$userId]); } catch (\PDOException) {}
+        if ($tokens) $this->db->prepare('DELETE FROM mgr_tokens WHERE user_id = ?')->execute([$userId]);
+    }
+
+    // ---------- token ส่วนตัว (MCP client) ----------
+    /** @return list<array<string,mixed>> */
+    public function tokens(int $userId): array
+    {
+        $this->ensureUsers();
+        $s = $this->db->prepare('SELECT id, name, hint, created_at, expires_at, last_used_at, last_ip, (expires_at IS NOT NULL AND expires_at <= NOW()) AS expired
+            FROM mgr_tokens WHERE user_id = ? ORDER BY id DESC');
+        $s->execute([$userId]);
+        return $s->fetchAll();
+    }
+
+    public function createToken(int $userId, string $name, string $token, ?int $days): int
+    {
+        $this->ensureUsers();
+        $s = $this->db->prepare('INSERT INTO mgr_tokens (user_id, name, token_hash, hint, expires_at) VALUES (?, ?, ?, ?, '
+            . ($days ? 'NOW() + INTERVAL ' . (int)$days . ' DAY' : 'NULL') . ')');
+        $s->execute([$userId, $name, hash('sha256', $token), substr($token, -4)]);
+        return (int)$this->db->lastInsertId();
+    }
+
+    public function deleteToken(int $id, int $userId): bool
+    {
+        $s = $this->db->prepare('DELETE FROM mgr_tokens WHERE id = ? AND user_id = ?');
+        $s->execute([$id, $userId]);
+        return $s->rowCount() > 0;
+    }
+
+    /** ตรวจ token ส่วนตัว → principal (เจ้าของต้องยังเปิดใช้งาน และ token ยังไม่หมดอายุ) */
+    public function tokenUser(string $token): ?array
+    {
+        $this->ensureUsers();
+        $s = $this->db->prepare('SELECT t.id AS tid, t.last_used_at, u.id, u.username, u.role, u.device_scope FROM mgr_tokens t JOIN mgr_users u ON u.id = t.user_id
+            WHERE t.token_hash = ? AND u.disabled = 0 AND (t.expires_at IS NULL OR t.expires_at > NOW())');
+        $s->execute([hash('sha256', $token)]);
+        $r = $s->fetch();
+        if (!$r) return null;
+        if ($r['last_used_at'] === null || strtotime((string)$r['last_used_at']) < time() - 300) {   // บันทึกการใช้ล่าสุดไม่เกินทุก 5 นาที
+            $this->db->prepare('UPDATE mgr_tokens SET last_used_at = NOW(), last_ip = ? WHERE id = ?')->execute([$_SERVER['REMOTE_ADDR'] ?? '', $r['tid']]);
+        }
+        return ['id' => (int)$r['id'], 'username' => $r['username'], 'role' => $r['role'], 'via' => 'token', 'devices' => $this->deviceScope($r)];
     }
 
     public function setPassword(int $id, string $password): void

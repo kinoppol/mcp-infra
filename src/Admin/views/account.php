@@ -1,6 +1,49 @@
 <?php $csrf = '<input type="hidden" name="_csrf" value="' . h($app->csrf()) . '">'; ?>
-<h1>บัญชีผู้ใช้ <span class="tag"><?= h($u['username']) ?></span></h1>
+<h1>บัญชีผู้ใช้ <span class="tag"><?= h($u['username']) ?></span> <span class="tag"><?= h(\Mcp\Access::ROLES[$u['role'] ?? 'admin'] ?? $u['role']) ?></span></h1>
 <p class="help">บัญชีนี้ใช้ทั้งเข้าหน้าจัดการ และยืนยันตัวตนตอนเชื่อม Claude (OAuth) — 2FA ที่เปิดไว้จะถูกถามในทั้งสองที่</p>
+
+<h2 id="tokens">Token สำหรับ Claude Code / Desktop</h2>
+<?php if ($newToken): ?>
+  <div class="card ok">
+    <b>Token "<?= h($newToken['name']) ?>" — แสดงครั้งเดียว</b>
+    <p class="note">คัดลอกเก็บตอนนี้ ระบบเก็บเฉพาะค่า hash จึงดูซ้ำไม่ได้ · ใช้แทน MCP_TOKEN กลาง โดยสิทธิ์เท่ากับบทบาทของคุณ</p>
+    <pre class="code"><?= h($newToken['token']) ?></pre>
+    <div class="btns"><button type="button" class="btn sm" data-copy>คัดลอก token</button></div>
+    <p class="note">เพิ่มใน Claude Code:</p>
+    <pre class="code">claude mcp add --transport http infra <?= h($mcpUrl) ?> --header "Authorization: Bearer <?= h($newToken['token']) ?>"</pre>
+    <div class="btns"><button type="button" class="btn sm sec" data-copy>คัดลอกคำสั่ง</button></div>
+  </div>
+<?php endif; ?>
+<div class="card">
+  <p class="help">token ส่วนตัวผูกกับบัญชีนี้ — ประวัติการใช้ tool บันทึกเป็นชื่อคุณ, ยกเลิกได้ทีละตัว และใช้ไม่ได้ทันทีเมื่อบัญชีถูกปิด
+    · สร้างแยกต่อเครื่อง/โปรแกรม เพื่อยกเลิกเฉพาะเครื่องที่หายได้ · Claude เว็บ/มือถือไม่ต้องใช้ token (ล็อกอินผ่าน OAuth)</p>
+  <?php if ($tokens): ?>
+  <div class="tablewrap"><table>
+    <thead><tr><th>ชื่อ</th><th>ลงท้าย</th><th>สร้าง</th><th>หมดอายุ</th><th>ใช้ล่าสุด</th><th></th></tr></thead>
+    <tbody>
+    <?php foreach ($tokens as $t): ?>
+      <tr class="<?= $t['expired'] ? 'off' : '' ?>">
+        <td><b><?= h($t['name']) ?></b></td>
+        <td class="mono">…<?= h($t['hint']) ?></td>
+        <td class="small"><?= h($t['created_at']) ?></td>
+        <td class="small"><?= $t['expired'] ? '<span class="badge error">หมดอายุแล้ว</span>' : h($t['expires_at'] ?? 'ไม่หมดอายุ') ?></td>
+        <td class="small"><?= $t['last_used_at'] ? h($t['last_used_at']) . ' <span class="muted">' . h($t['last_ip']) . '</span>' : '<span class="muted">ยังไม่เคยใช้</span>' ?></td>
+        <td class="actions"><form method="post" action="<?= h($app->url('tokendelete')) ?>" class="inline" data-confirm="ยกเลิก token <?= h($t['name']) ?>? client ที่ใช้อยู่จะเชื่อมต่อไม่ได้ทันที">
+          <?= $csrf ?><input type="hidden" name="id" value="<?= (int)$t['id'] ?>"><input type="hidden" name="name" value="<?= h($t['name']) ?>"><button class="btn sm danger">ยกเลิก</button></form></td>
+      </tr>
+    <?php endforeach; ?>
+    </tbody>
+  </table></div>
+  <?php endif; ?>
+  <form method="post" action="<?= h($app->url('tokencreate')) ?>" class="btns">
+    <?= $csrf ?>
+    <input name="name" required maxlength="64" placeholder="ชื่อ token เช่น Claude Code โน้ตบุ๊ก" style="max-width:280px">
+    <select name="days" style="max-width:160px">
+      <option value="30">หมดอายุ 30 วัน</option><option value="90" selected>หมดอายุ 90 วัน</option><option value="365">หมดอายุ 1 ปี</option><option value="0">ไม่หมดอายุ</option>
+    </select>
+    <button class="btn sm">สร้าง token</button>
+  </form>
+</div>
 
 <h2>ยืนยันตัวตนสองขั้น (2FA)</h2>
 <?php if ($newCodes): ?>
