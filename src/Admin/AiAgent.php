@@ -9,7 +9,7 @@ use Mcp\{Config, Server};
 final class AiAgent
 {
     private const MAX_STEPS = 30;   // ไล่รีสตาร์ททีละตัว (สั่ง + รอ) ใช้หลายรอบ
-    private const MAX_TOOL_TEXT = 20000;
+    private const MAX_TOOL_TEXT = 400000;   // เก็บผลเต็ม (JSON ต้องไม่ขาดกลาง) — AiContext ย่อก่อนส่งให้โมเดลเอง
     private Server $server;
     /** @var ?\Closure(array $event):void แจ้งความคืบหน้าระหว่างทำงาน (หน้าเว็บแสดง กำลังคิด / กำลังเรียก tool) */
     public ?\Closure $progress = null;
@@ -261,6 +261,14 @@ final class AiAgent
     {
         $a = $c['args'] ?? [];
         try {
+            if ($c['name'] === 'unifi_restart_batch') {
+                $fn = array_column((new \Mcp\Tools\Unifi($this->cfg))->tools(), 'fn', 'name')['unifi_restart_batch'];
+                $p = $fn(['dry_run' => true] + $a);
+                $go = array_column(array_filter($p['devices'], fn($d) => $d['result'] === 'จะรีสตาร์ท'), 'name');
+                $skip = array_filter($p['devices'], fn($d) => $d['result'] !== 'จะรีสตาร์ท');
+                return '→ จะรีสตาร์ท ' . count($go) . ' ตัว (ทีละ ' . $p['batch_size'] . '): ' . implode(', ', $go)
+                    . ($skip ? ' · ข้าม: ' . implode(', ', array_map(fn($d) => $d['name'] . ' (' . $d['result'] . ')', $skip)) : '');
+            }
             if (str_starts_with($c['name'], 'unifi_') && (isset($a['device_id']) || isset($a['mac']))) {
                 $map = $this->nameCache['unifi'] ??= (function () {
                     $m = [];

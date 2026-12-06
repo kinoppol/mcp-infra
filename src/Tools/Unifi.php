@@ -153,7 +153,7 @@ final class Unifi
             return true;
         }));
         if (!$sel) throw new \InvalidArgumentException('ไม่พบอุปกรณ์ตามที่ระบุใน site ' . ($site['name'] ?? $ref));
-        if (!$want && empty($a['model']) && empty($a['name_contains'])) throw new \InvalidArgumentException('ต้องระบุ devices หรือตัวกรอง model / name_contains (กันสั่งทั้ง site โดยไม่ตั้งใจ)');
+        if (!$want && empty($a['model']) && empty($a['name_contains']) && empty($a['all_aps'])) throw new \InvalidArgumentException('ต้องระบุ devices, ตัวกรอง model / name_contains หรือ all_aps=true (กันสั่งทั้ง site โดยไม่ตั้งใจ)');
         usort($sel, fn($x, $y) => (int)(($x['type'] ?? '') === 'usw') <=> (int)(($y['type'] ?? '') === 'usw'));   // AP ก่อนสวิตช์
 
         $queue = []; $results = [];
@@ -162,6 +162,10 @@ final class Unifi
             if ((int)($d['state'] ?? 0) !== 1) { $results[$m] = ['name' => $d['name'] ?? $m, 'result' => 'ข้าม (ออฟไลน์อยู่ก่อนแล้ว)']; continue; }
             if (!isset($ids[$m])) { $results[$m] = ['name' => $d['name'] ?? $m, 'result' => 'ข้าม (หา id ใน Network API ไม่เจอ)']; continue; }
             $queue[] = $m;
+        }
+        if (!empty($a['dry_run'])) {   // ใช้แสดงในการ์ดอนุมัติ: เลือกเครื่องแต่ไม่สั่งอะไร
+            foreach ($queue as $m) $results[$m] = ['name' => $byMac[$m]['name'] ?? $m, 'result' => 'จะรีสตาร์ท'];
+            return ['site' => $site['name'] ?? $ref, 'batch_size' => $batch, 'devices' => array_values($results)];
         }
         @set_time_limit(count($queue) * $timeout + 900);
         $t0 = time(); $inflight = []; $stuck = 0; $stopped = false;
@@ -418,6 +422,7 @@ final class Unifi
              'params' => $one + ['site' => ['string', 'ชื่อ site', true],
                           'devices' => ['string', 'ชื่อหรือ MAC คั่นด้วยจุลภาค (ไม่ใส่ = ใช้ตัวกรองด้านล่าง)', false],
                           'model' => ['string', 'กรองตามรุ่น เช่น UAP LR, U6+, AC Mesh', false], 'name_contains' => ['string', 'กรองตามชื่อ เช่น DOM', false],
+                          'all_aps' => ['boolean', 'true = AP ทุกตัวที่ออนไลน์ใน site (ใช้เมื่อผู้ใช้สั่ง "ทุกตัว")', false],
                           'include_switches' => ['boolean', 'รวมสวิตช์ด้วย (สั่งหลัง AP ทั้งหมด) ค่าเริ่มต้น false', false],
                           'batch_size' => ['integer', 'สั่งพร้อมกันกี่ตัว (ค่าเริ่มต้น 2, สูงสุด 10)', false],
                           'timeout_per_device' => ['integer', 'รอแต่ละตัวนานสุดกี่วินาที (ค่าเริ่มต้น 600)', false],
