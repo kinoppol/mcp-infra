@@ -1,6 +1,6 @@
 # pfSense — การเชื่อมต่อ, สถานะ และสิ่งที่ต้องทำ
 
-สถานะ: **มี tool 23 ตัว รองรับหลายเครื่อง (`PFSENSE_HOSTS`, พารามิเตอร์ `host`) — ยังไม่ได้ทดสอบกับ pfSense จริง** (ทดสอบกับ fake server แล้ว)
+สถานะ: **มี tool 23 ตัว รองรับหลายเครื่อง (`PFSENSE_HOSTS`, พารามิเตอร์ `host`) — ทดสอบกับ pfSense จริงแล้ว (อ่าน rules, NAT, interfaces, aliases ได้ 2026-12-06)**
 เพิ่มเครื่องที่หน้า admin › อุปกรณ์เครือข่าย · tool ที่เพิ่ม: pf_hosts, pf_system_version, pf_services, pf_states, pf_aliases, pf_nat_port_forwards,
 pf_dhcp_static_mappings, pf_arp_table, pf_routes, pf_vpn_status, pf_system_logs, pf_alias_add_ip, pf_alias_remove_ip, pf_remove_rule, pf_service_restart, pf_dhcp_add_static_mapping
 
@@ -59,6 +59,7 @@ pf_dhcp_static_mappings, pf_arp_table, pf_routes, pf_vpn_status, pf_system_logs,
 - [ ] `pf_config_backup` — ดาวน์โหลด config.xml เก็บใน `logs/` (ไฟล์มีรหัสผ่าน — สิทธิ์ 0600, ห้าม commit)
 
 ## ข้อควรระวังด้านความปลอดภัย
+- ขั้นตอนปรับไฟร์วอลล์ให้ปลอดภัย (ผลตรวจเครื่อง tbc และเช็กลิสต์): [runbook-pfsense-hardening.md](runbook-pfsense-hardening.md)
 - API key ของ pfSense = กุญแจไฟร์วอลล์ทั้งองค์กร → ใช้ user สิทธิ์จำกัด, จำกัด IP ที่เรียกได้, เก็บใน `config.php` เท่านั้น
 - ทุก tool ที่แก้ไขระบบต้องเป็น `write => true` (แสดงตัวอย่างก่อน / ปุ่มอนุมัติในหน้าผู้ช่วย AI) และถูกบันทึก audit
 - ห้ามสร้าง tool ที่แก้ rule ฝั่ง WAN แบบเปิด (allow) อัตโนมัติ
