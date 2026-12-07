@@ -204,6 +204,35 @@ final class Mikrotik
     }
 
     // ---------------------------------------------------------------- tools
+    /** ข้อมูลผังเครือข่ายของ router หนึ่งตัว: interface + ความเร็วขณะนี้, MAC ที่เห็น (ARP/bridge), neighbor */
+    public function topology(string $r): array
+    {
+        $h = $this->hosts[$r];
+        $res = (array)self::req($h, 'GET', '/system/resource');
+        $ident = (array)self::req($h, 'GET', '/system/identity');
+        $ifs = (array)self::req($h, 'GET', '/interface');
+        $run = array_values(array_filter($ifs, fn($i) => ($i['running'] ?? '') === 'true' && ($i['disabled'] ?? '') !== 'true'
+            && in_array($i['type'] ?? '', ['ether', 'sfp', 'sfp-sfpplus', 'bridge', 'vlan', 'pppoe-out', 'wlan', 'wifi', 'l2tp-out', 'ovpn-out', 'wg', 'bond'], true)));
+        $rate = [];
+        if ($run) foreach ((array)self::req($h, 'POST', '/interface/monitor-traffic', ['interface' => implode(',', array_column($run, 'name')), 'once' => '']) as $m) {
+            $rate[$m['name'] ?? ''] = [(int)($m['rx-bits-per-second'] ?? 0), (int)($m['tx-bits-per-second'] ?? 0)];
+        }
+        $seen = [];
+        foreach (['/ip/arp', '/interface/bridge/host'] as $p) {
+            try { foreach ((array)self::req($h, 'GET', $p) as $x) if (!empty($x['mac-address'])) $seen[] = strtolower((string)$x['mac-address']); } catch (\Throwable) {}
+        }
+        $nb = [];
+        try { foreach ((array)self::req($h, 'GET', '/ip/neighbor') as $x) $nb[] = ['interface' => (string)($x['interface'] ?? ''), 'identity' => (string)($x['identity'] ?? ''), 'mac' => strtolower((string)($x['mac-address'] ?? '')), 'platform' => (string)($x['platform'] ?? ''), 'board' => (string)($x['board'] ?? '')]; } catch (\Throwable) {}
+        return [
+            'identity' => (string)($ident['name'] ?? $r), 'model' => (string)($res['board-name'] ?? ''), 'version' => (string)($res['version'] ?? ''),
+            'uptime' => (string)($res['uptime'] ?? ''), 'cpu' => (int)($res['cpu-load'] ?? 0),
+            'macs' => array_values(array_unique(array_filter(array_map(fn($i) => strtolower((string)($i['mac-address'] ?? '')), $ifs)))),
+            'seen' => array_values(array_unique($seen)), 'neighbors' => $nb,
+            'ifaces' => array_map(fn($i) => ['name' => (string)$i['name'], 'type' => (string)($i['type'] ?? ''), 'comment' => (string)($i['comment'] ?? ''),
+                'rx_bps' => $rate[$i['name']][0] ?? 0, 'tx_bps' => $rate[$i['name']][1] ?? 0], $run),
+        ];
+    }
+
     public function tools(): array
     {
         $names = NetHosts::names($this->hosts);

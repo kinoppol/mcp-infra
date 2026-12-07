@@ -35,6 +35,8 @@
     </tbody>
   </table></div>
   <?php endif; ?>
+  <details class="addform"<?= $tokens ? '' : ' open' ?>>
+  <summary class="btn sm">+ สร้าง token</summary>
   <form method="post" action="<?= h($app->url('tokencreate')) ?>" class="btns">
     <?= $csrf ?>
     <input name="name" required maxlength="64" placeholder="ชื่อ token เช่น Claude Code โน้ตบุ๊ก" style="max-width:280px">
@@ -42,7 +44,9 @@
       <option value="30">หมดอายุ 30 วัน</option><option value="90" selected>หมดอายุ 90 วัน</option><option value="365">หมดอายุ 1 ปี</option><option value="0">ไม่หมดอายุ</option>
     </select>
     <button class="btn sm">สร้าง token</button>
+    <button type="button" class="btn sm sec" data-addform-close>ยกเลิก</button>
   </form>
+  </details>
 </div>
 
 <h2>ยืนยันตัวตนสองขั้น (2FA)</h2>
@@ -99,10 +103,14 @@
 <?php endif; ?>
 
 <h2>รหัสผ่าน</h2>
+<details class="addform">
+<summary class="btn sm sec">เปลี่ยนรหัสผ่าน</summary>
 <form method="post" class="card" style="max-width:480px">
+  <div class="addhead"><b>เปลี่ยนรหัสผ่าน</b><button type="button" class="x" data-addform-close aria-label="ปิด">×</button></div>
   <?= $csrf ?><input type="hidden" name="act" value="password">
   <label>รหัสผ่านเดิม<input type="password" name="old" required autocomplete="current-password"></label>
   <label>รหัสผ่านใหม่ (อย่างน้อย 8 ตัว)<input type="password" name="new" required minlength="8" autocomplete="new-password"></label>
   <label>ยืนยันรหัสผ่านใหม่<input type="password" name="new2" required minlength="8" autocomplete="new-password"></label>
-  <button class="btn">เปลี่ยนรหัสผ่าน</button>
+  <div class="btns"><button class="btn">เปลี่ยนรหัสผ่าน</button><button type="button" class="btn sec" data-addform-close>ยกเลิก</button></div>
 </form>
+</details>

@@ -466,6 +466,38 @@ final class Unifi
     }
 
     // ---------------------------------------------------------------- tools
+    /**
+     * ข้อมูลผังเครือข่ายของ console หนึ่งตัว (หน้า admin › ผังเครือข่าย) — แยกตาม site
+     * uplink.tx/rx_bytes-r = อัตราส่งขึ้น / รับจากอุปกรณ์แม่ (byte/s)
+     */
+    public function topology(string $c): array
+    {
+        $kind = fn(string $t) => match ($t) { 'uap' => 'ap', 'usw' => 'switch', 'ugw', 'udm', 'uxg' => 'gateway', default => 'other' };
+        $out = [];
+        foreach ($this->sites($c, []) as $s) {
+            $ref = (string)($s['internalReference'] ?? 'default');
+            $devs = [];
+            foreach ((array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/stat/device')['data'] ?? []) as $d) {
+                $up = (array)($d['uplink'] ?? []);
+                $ports = (array)($d['port_table'] ?? []);
+                $devs[] = [
+                    'mac' => strtolower((string)($d['mac'] ?? '')), 'name' => (string)(($d['name'] ?? '') ?: ($d['model'] ?? $d['mac'] ?? '?')),
+                    'kind' => $kind((string)($d['type'] ?? '')), 'model' => (string)($d['model'] ?? ''), 'ip' => (string)($d['ip'] ?? ''),
+                    'online' => (int)($d['state'] ?? 0) === 1, 'clients' => (int)($d['num_sta'] ?? 0), 'version' => (string)($d['version'] ?? ''),
+                    'uptime' => (int)($d['uptime'] ?? 0), 'last_seen' => (int)($d['last_seen'] ?? 0),
+                    'ports_up' => count(array_filter($ports, fn($p) => !empty($p['up']))), 'ports' => count($ports),
+                    'uplink' => [
+                        'mac' => strtolower((string)($up['uplink_mac'] ?? '')), 'port' => (int)($up['uplink_remote_port'] ?? 0),
+                        'wireless' => ($up['type'] ?? '') === 'wireless', 'speed' => (int)($up['speed'] ?? 0),
+                        'tx_bps' => (int)round((float)($up['tx_bytes-r'] ?? 0) * 8), 'rx_bps' => (int)round((float)($up['rx_bytes-r'] ?? 0) * 8),
+                    ],
+                ];
+            }
+            $out[] = ['name' => (string)($s['name'] ?? $ref), 'ref' => $ref, 'devices' => $devs];
+        }
+        return $out;
+    }
+
     public function tools(): array
     {
         $names = NetHosts::names($this->hosts);

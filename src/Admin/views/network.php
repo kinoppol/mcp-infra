@@ -33,7 +33,7 @@ $kinds = ['pfsense' => 'firewall', 'omada' => 'WiFi controller', 'unifi' => 'WiF
     $isEdit = (bool)$edit; $v = $isEdit ? $edit['v'] : []; ?>
 <form method="post" action="<?= h($app->url('netsave')) ?>" class="card" id="devform">
   <?= $csrf ?><input type="hidden" name="type" value="<?= h($formType) ?>"><input type="hidden" name="orig" value="<?= h($isEdit ? $edit['name'] : '') ?>">
-  <b><?= $isEdit ? 'แก้ไข ' . h($label) . ' ' . h($edit['name']) : 'เพิ่ม ' . h($label) ?></b>
+  <div class="addhead"><b><?= $isEdit ? 'แก้ไข ' . h($label) . ' ' . h($edit['name']) : 'เพิ่ม ' . h($label) ?></b><a class="x" href="<?= h($app->url('network')) ?>" aria-label="ปิด">×</a></div>
   <p class="help"><?= h($help[$formType]) ?></p>
   <div class="grid">
     <label>ชื่อเรียก (<?= h($param) ?>)<input name="name" value="<?= h($isEdit ? $edit['name'] : '') ?>" required pattern="[A-Za-z0-9_\-]{1,32}" placeholder="เช่น hq, branch1"></label>
@@ -115,12 +115,18 @@ $kinds = ['pfsense' => 'firewall', 'omada' => 'WiFi controller', 'unifi' => 'WiF
 <div class="card" id="cloud">
   <div class="bar"><span><b>UniFi Site Manager (cloud)</b> <span class="muted small">ภาพรวมทุก console ในบัญชี UI · อ่านอย่างเดียว</span></span>
     <span><?= $cloudKey !== '' ? '<span class="badge online">ตั้งแล้ว</span>' : '<span class="badge">ยังไม่ได้ตั้ง</span>' ?></span></div>
+  <details class="addform">
+  <summary class="btn sm sec"><?= $cloudKey !== '' ? 'เปลี่ยน / ลบ key' : '+ ตั้งค่า API key' ?></summary>
+  <div>
   <p class="help">ใช้ได้เมื่อ console เปิด Remote Access (Settings › Control Plane › Console) — ล็อกอิน unifi.ui.com ด้วยบัญชีที่ผูก console › เมนู API › Create API Key แล้วคัดลอกทันที (แสดงครั้งเดียว) · เรียกผ่าน api.ui.com จึงไม่ต้องเปิดพอร์ต console · อ่านอย่างเดียว: tool unifi_cloud_overview / unifi_cloud_sites — ดู client หรือรีสตาร์ท AP ต้องใช้ Network API key ของ console</p>
   <form method="post" action="<?= h($app->url('netcloudkey')) ?>" class="btns">
     <?= $csrf ?>
     <input type="password" name="key" autocomplete="new-password" placeholder="<?= $cloudKey !== '' ? 'ใส่ key ใหม่เพื่อแทนที่' : 'Site Manager API key' ?>" style="max-width:340px">
     <button class="btn sm">บันทึก key</button>
     <?php if ($cloudKey !== ''): ?><button class="btn sm danger" name="clear" value="1" formnovalidate data-confirm-click="ลบ Site Manager key?">ลบ key</button><?php endif; ?>
+    <button type="button" class="btn sm sec" data-addform-close>ยกเลิก</button>
   </form>
+  </div>
+  </details>
 </div>
 <?php endif; ?>

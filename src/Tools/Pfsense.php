@@ -67,6 +67,29 @@ final class Pfsense
         });
     }
 
+    /** ข้อมูลผังเครือข่ายของ pfSense หนึ่งตัว: interface + ความเร็ว (วัด 2 ครั้งห่าง 1 วินาที), MAC ใน ARP, สถานะ gateway */
+    public function topology(string $h): array
+    {
+        $sample = fn() => array_column(array_map(fn($i) => ['k' => (string)($i['name'] ?? ''), 'v' => $i], (array)$this->get($h, '/status/interfaces')), 'v', 'k');
+        $a = $sample(); $t0 = microtime(true);
+        usleep(1000000);
+        $b = $sample(); $dt = max(.5, microtime(true) - $t0);
+        $ifaces = [];
+        foreach ($b as $k => $i) {
+            if (($i['status'] ?? '') !== 'up') continue;   // ฟิลด์ enable ของ API คืน false แม้ interface ใช้งานอยู่ — ดู status แทน
+            $p = $a[$k] ?? $i;
+            $ifaces[] = ['name' => (string)(($i['descr'] ?? '') ?: $k), 'id' => $k, 'ip' => (string)($i['ipaddr'] ?? ''), 'media' => (string)($i['media'] ?? ''),
+                'rx_bps' => (int)max(0, (($i['inbytes'] ?? 0) - ($p['inbytes'] ?? 0)) * 8 / $dt), 'tx_bps' => (int)max(0, (($i['outbytes'] ?? 0) - ($p['outbytes'] ?? 0)) * 8 / $dt),
+                'gateway' => (string)($i['gateway'] ?? '')];
+        }
+        $seen = [];
+        try { foreach ((array)$this->get($h, '/diagnostics/arp_table') as $x) if (!empty($x['mac_address'])) $seen[] = strtolower((string)$x['mac_address']); } catch (\Throwable) {}
+        $gw = [];
+        try { foreach ((array)$this->get($h, '/status/gateways') as $g) $gw[] = ['name' => (string)($g['name'] ?? ''), 'status' => (string)($g['status'] ?? ''), 'delay' => (string)($g['delay'] ?? ''), 'loss' => (string)($g['loss'] ?? '')]; } catch (\Throwable) {}
+        return ['macs' => array_values(array_unique(array_filter(array_map(fn($i) => strtolower((string)($i['macaddr'] ?? '')), $b)))),
+            'seen' => array_values(array_unique($seen)), 'ifaces' => $ifaces, 'gateways' => $gw];
+    }
+
     public function tools(): array
     {
         $names = NetHosts::names($this->hosts);

@@ -31,6 +31,23 @@
 </table></div>
 <?php endif; ?>
 
+<?php if (!$showForm): ?>
+<details class="addform" id="addprov"<?= $providers ? '' : ' open' ?>>
+<summary class="btn sm">+ เพิ่มผู้ให้บริการ</summary>
+<div class="card">
+  <div class="addhead"><b>เลือกผู้ให้บริการที่จะเพิ่ม</b><button type="button" class="x" data-addform-close aria-label="ปิด">×</button></div>
+  <div class="presetgrid">
+  <?php foreach ($P as $k => $pr): ?>
+    <a class="card preset" href="<?= h($app->url('aiproviders', ['preset' => $k])) ?>#provform">
+      <b><?= h($pr['label']) ?></b>
+      <span class="muted small help"><?= h($pr['help']) ?></span>
+    </a>
+  <?php endforeach; ?>
+  </div>
+</div>
+</details>
+<?php endif; ?>
+
 <?php if ($prov): ?>
 <h2 id="models">โมเดลของ <?= h($prov['name']) ?> <?= $prov['enabled'] ? '' : '<span class="badge">ผู้ให้บริการนี้ปิดอยู่</span>' ?></h2>
 <div class="card" data-provider="<?= (int)$prov['id'] ?>">
@@ -64,17 +81,21 @@
   <?php else: ?>
     <p class="muted">ยังไม่มีรายชื่อโมเดล — กดทดสอบเพื่อดึงจากผู้ให้บริการ</p>
   <?php endif; ?>
+  <details class="addform">
+  <summary class="btn sm sec">+ เพิ่มโมเดลเอง</summary>
   <form method="post" action="<?= h($app->url('aimodeladd')) ?>" class="btns">
     <input type="hidden" name="_csrf" value="<?= h($app->csrf()) ?>"><input type="hidden" name="provider" value="<?= (int)$prov['id'] ?>">
-    <input name="model_id" placeholder="เพิ่มชื่อโมเดลเอง (ถ้าไม่อยู่ในรายการ)" style="max-width:320px" required>
-    <button class="btn sm sec">เพิ่มและเปิดใช้</button>
+    <input name="model_id" placeholder="ชื่อโมเดล (ถ้าไม่อยู่ในรายการ)" style="max-width:320px" required>
+    <button class="btn sm">เพิ่มและเปิดใช้</button>
+    <button type="button" class="btn sm sec" data-addform-close>ยกเลิก</button>
   </form>
+  </details>
 </div>
 <?php endif; ?>
 
 <?php if ($showForm): $isEdit = (int)$f['id'] > 0; ?>
-<h2><?= $isEdit ? 'แก้ไข ' . h($f['name']) : 'เพิ่มผู้ให้บริการ' ?></h2>
-<form method="post" action="<?= h($app->url('aiprovidersave')) ?>" class="card">
+<form method="post" action="<?= h($app->url('aiprovidersave')) ?>" class="card" id="provform">
+  <div class="addhead"><b><?= $isEdit ? 'แก้ไข ' . h($f['name']) : 'เพิ่มผู้ให้บริการ · ' . h($P[$f['preset']]['label'] ?? $f['preset']) ?></b><a class="x" href="<?= h($app->url('aiproviders')) ?>" aria-label="ปิด">×</a></div>
   <input type="hidden" name="_csrf" value="<?= h($app->csrf()) ?>">
   <input type="hidden" name="id" value="<?= (int)$f['id'] ?>">
   <input type="hidden" name="preset" value="<?= h($f['preset']) ?>">
@@ -106,13 +127,4 @@
 <?php endif; ?>
 <?php endif; ?>
 
-<h2>เพิ่มผู้ให้บริการ</h2>
-<div class="presetgrid">
-<?php foreach ($P as $k => $pr): ?>
-  <a class="card preset" href="<?= h($app->url('aiproviders', ['preset' => $k])) ?>">
-    <b><?= h($pr['label']) ?></b>
-    <span class="muted small help"><?= h($pr['help']) ?></span>
-  </a>
-<?php endforeach; ?>
-</div>
 <script src="assets/ai.js?v=<?= @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/ai.js') ?>" defer></script>

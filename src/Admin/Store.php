@@ -303,6 +303,33 @@ final class Store
         return $this->db->query('SELECT * FROM mgr_run_log ORDER BY id DESC LIMIT ' . max(1, $n))->fetchAll();
     }
 
+    /**
+     * สถิติรายวันสำหรับแผนภูมิในแดชบอร์ด: วันที่ (Y-m-d, ครบทุกวัน) => [tool, other, ai]
+     * tool = เรียก tool (MCP/ผู้ช่วย AI), other = งานอื่นในหน้าจัดการ, ai = คำถามที่ผู้ใช้ส่งถึงผู้ช่วย AI
+     */
+    public function dailyActivity(int $days = 14): array
+    {
+        $days = max(1, min(90, $days));
+        $out = [];
+        for ($i = $days - 1; $i >= 0; $i--) $out[date('Y-m-d', strtotime("-$i day"))] = ['tool' => 0, 'other' => 0, 'ai' => 0];
+        $since = array_key_first($out) . ' 00:00:00';
+        $s = $this->db->prepare("SELECT DATE(created_at) d, SUM(action IN ('mcp_tool_run','ai_tool_run')) t, SUM(action NOT IN ('mcp_tool_run','ai_tool_run')) o
+            FROM mgr_run_log WHERE created_at >= ? GROUP BY d");
+        $s->execute([$since]);
+        foreach ($s->fetchAll() as $r) if (isset($out[$r['d']])) { $out[$r['d']]['tool'] = (int)$r['t']; $out[$r['d']]['other'] = (int)$r['o']; }
+        $s = $this->db->prepare("SELECT DATE(created_at) d, COUNT(*) n FROM mgr_ai_messages WHERE role = 'user' AND created_at >= ? GROUP BY d");
+        $s->execute([$since]);
+        foreach ($s->fetchAll() as $r) if (isset($out[$r['d']])) $out[$r['d']]['ai'] = (int)$r['n'];
+        return $out;
+    }
+
+    /** ยอดรวมการใช้ผู้ช่วย AI: จำนวนแชต, token เข้า/ออก */
+    public function aiTotals(): array
+    {
+        $r = $this->db->query('SELECT COUNT(*) c, COALESCE(SUM(tokens_in),0) i, COALESCE(SUM(tokens_out),0) o FROM mgr_ai_chats')->fetch();
+        return ['chats' => (int)$r['c'], 'in' => (int)$r['i'], 'out' => (int)$r['o']];
+    }
+
     private function hydrate(array $r): array
     {
         $r['id'] = (int)$r['id'];

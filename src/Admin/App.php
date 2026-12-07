@@ -16,6 +16,7 @@ final class App
         'login', 'logout', 'setup', 'dashboard', 'requirements', 'servers', 'server', 'serverform', 'serversave', 'serverdelete',
         'servertoggle', 'servertest', 'run', 'presets', 'mobile', 'history', 'account', 'exportjson',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest', 'network', 'netsave', 'netdelete', 'nettest', 'netcloudkey', 'tools', 'toolssave',
+        'topology', 'topodata', 'alerts',
         'ai', 'aisend', 'aiapprove', 'aichatdelete', 'aiautoclear',
         'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
         'users', 'usersave', 'userdelete', 'tokencreate', 'tokendelete',
@@ -405,7 +406,28 @@ final class App
     {
         $servers = $this->store()->servers();
         $req = $this->requirements()->all();
-        $this->render('dashboard', ['title' => 'แดชบอร์ด', 'servers' => $servers, 'sum' => Requirements::summary($req), 'req' => $req]);
+        $charts = null;
+        if ($this->isAdmin()) {
+            $off = array_flip((array)$this->cfg->get('DISABLED_TOOLS', []));
+            $tools = [];
+            foreach (\Mcp\Server::catalog($this->cfg) as $g => $list) {
+                $on = array_filter($list, fn($t) => !isset($off[$t['name']]));
+                $w = count(array_filter($on, fn($t) => $t['write']));
+                $tools[$g] = ['read' => count($on) - $w, 'write' => $w, 'off' => count($list) - count($on)];
+            }
+            uasort($tools, fn($a, $b) => ($b['read'] + $b['write']) <=> ($a['read'] + $a['write']));
+            $charts = ['days' => $this->store()->dailyActivity(14), 'ai' => $this->store()->aiTotals(), 'tools' => $tools];
+        }
+        // อุปกรณ์ที่ผู้ใช้นี้เห็น — หน้าแดชบอร์ดเรียก proxmoxtest / nettest ทีละเครื่องเพื่อแสดงสถานะ (อ่านอย่างเดียว)
+        $devices = [];
+        foreach ($this->pveHosts() as $n => $_) if ($this->netAllowed('pve', (string)$n)) $devices[] = ['test' => 'pve', 'type' => 'pve', 'label' => 'Proxmox VE', 'name' => (string)$n];
+        foreach (self::NET as $t => $def) foreach ($this->netHosts($t) as $n => $_) {
+            if ($this->netAllowed($t, (string)$n)) $devices[] = ['test' => 'net', 'type' => $t, 'label' => $def[0], 'name' => (string)$n];
+        }
+        if ((string)$this->cfg->get('UNIFI_SITE_MANAGER_KEY', '') !== '' && $this->netAllowed('unifi-cloud', 'cloud')) {
+            $devices[] = ['test' => 'net', 'type' => 'unifi-cloud', 'label' => 'UniFi Site Manager', 'name' => 'cloud'];
+        }
+        $this->render('dashboard', ['title' => 'แดชบอร์ด', 'servers' => $servers, 'sum' => Requirements::summary($req), 'req' => $req, 'charts' => $charts, 'devices' => $devices]);
     }
 
     private function pageRequirements(): void
@@ -547,7 +569,7 @@ final class App
         $f = ['name' => '', 'url' => 'https://', 'token_id' => 'mcp@pve!mcp', 'verify_ssl' => false, 'orig' => '', 'ssh' => '', 'ssh_key' => ''];
         if ($edit !== '' && isset($hosts[$edit])) $f = ['name' => $edit, 'orig' => $edit] + $hosts[$edit] + $f;
         $keyPath = str_replace('/', DIRECTORY_SEPARATOR, $this->root . '/logs/pve_ed25519');
-        $this->render('proxmox', ['title' => 'เครื่อง Proxmox', 'hosts' => $hosts, 'f' => $f, 'keyPath' => $keyPath,
+        $this->render('proxmox', ['title' => 'เครื่อง Proxmox', 'hosts' => $hosts, 'f' => $f, 'add' => isset($_GET['add']), 'keyPath' => $keyPath,
             'keyExists' => is_file($keyPath), 'isWin' => Env::os() === 'windows', 'allowExec' => (bool)$this->cfg->get('PVE_ALLOW_EXEC', false),
             'legacy' => (string)$this->cfg->get('PVE_URL', '') !== '' && (string)$this->cfg->get('PVE_TOKEN_SECRET', '') !== '' ? (string)$this->cfg->get('PVE_URL') : '',
             'writable' => is_writable($this->root . '/config.php') || (!is_file($this->root . '/config.php') && is_writable($this->root))]);
@@ -571,7 +593,7 @@ final class App
         $key = trim((string)($_POST['ssh_key'] ?? ''));
         if ($ssh !== '' && !preg_match('/^[A-Za-z0-9._-]+@[A-Za-z0-9.:_-]+$/', $ssh)) $errs[] = 'SSH ต้องเป็นแบบ user@host เช่น root@192.168.1.11';
         if ($key !== '' && !is_file($key)) $errs[] = 'ไม่พบไฟล์ SSH key: ' . $key;
-        if ($errs) { $this->flash('err', implode(' • ', $errs)); $this->redirect('proxmox', $orig !== '' ? ['edit' => $orig] : []); }
+        if ($errs) { $this->flash('err', implode(' • ', $errs)); $this->redirect('proxmox', $orig !== '' ? ['edit' => $orig] : ['add' => 1]); }
 
         $entry = ['url' => $url, 'token_id' => $tid, 'token_secret' => $sec !== '' ? $sec : (string)($hosts[$orig]['token_secret'] ?? ''), 'verify_ssl' => isset($_POST['verify_ssl'])];
         if ($ssh !== '') $entry['ssh'] = $ssh;
@@ -603,6 +625,7 @@ final class App
 
     private function pageProxmoxTest(): never
     {
+        session_write_close();   // ไม่เขียน session — ให้แดชบอร์ดทดสอบหลายเครื่องพร้อมกันได้
         $name = (string)($_POST['name'] ?? '');
         if (!$this->netAllowed('pve', $name)) $this->json(['ok' => false, 'message' => 'คุณไม่ได้รับมอบหมายให้ดูแลเครื่องนี้']);
         $all = \Mcp\Tools\Proxmox::hosts($this->cfg);
@@ -622,11 +645,13 @@ final class App
             } else {
                 $msg .= ' · SSH: ยังไม่ได้ตั้ง (ไม่จำเป็น ยกเว้นต้องการให้ Claude รันคำสั่งใน LXC)';
             }
+            $this->devRecord('pve', $name, $ok, $msg);
             $this->json(['ok' => $ok, 'message' => $msg]);
         } catch (\Throwable $e) {
             $m = $e->getMessage();
             if (str_contains($m, 'HTTP 401')) $m .= ' — Token ID/Secret ไม่ถูกต้อง';
             if (str_contains($m, 'SSL')) $m .= ' — ใบรับรองเป็น self-signed ให้ปิด "ตรวจใบรับรอง SSL"';
+            $this->devRecord('pve', $name, false, $m);
             $this->json(['ok' => false, 'message' => $m]);
         }
     }
@@ -781,6 +806,7 @@ final class App
 
     private function pageNetTest(): never
     {
+        session_write_close();   // ไม่เขียน session — ให้แดชบอร์ดทดสอบหลายเครื่องพร้อมกันได้
         @set_time_limit(90);
         $t = (string)($_POST['type'] ?? '');
         $name = (string)($_POST['name'] ?? '');
@@ -789,7 +815,9 @@ final class App
             if ($t === 'unifi-cloud') {
                 $k = (string)$this->cfg->get('UNIFI_SITE_MANAGER_KEY', '');
                 if ($k === '') $this->json(['ok' => false, 'message' => 'ยังไม่ได้ใส่ key']);
-                $this->json(['ok' => true, 'message' => \Mcp\Tools\Unifi::testCloud($k)]);
+                $msg = \Mcp\Tools\Unifi::testCloud($k);
+                $this->devRecord($t, $name, true, $msg);
+                $this->json(['ok' => true, 'message' => $msg]);
             }
             if (!isset(self::NET[$t])) $this->json(['ok' => false, 'message' => 'ชนิดไม่ถูกต้อง']);
             $all = $this->netHosts($t);
@@ -800,6 +828,7 @@ final class App
                 'unifi' => \Mcp\Tools\Unifi::test($all[$name]),
                 'mikrotik' => \Mcp\Tools\Mikrotik::test($all[$name]),
             };
+            $this->devRecord($t, $name, true, $msg);
             $this->json(['ok' => true, 'message' => $msg]);
         } catch (\Throwable $e) {
             $m = $e->getMessage();
@@ -808,8 +837,75 @@ final class App
             elseif (str_contains($m, 'wrong version number')) $m .= ' — พอร์ตนี้เป็น HTTP ไม่ใช่ HTTPS: เปลี่ยน URL เป็น http:// หรือใช้พอร์ต HTTPS ของหน้าเว็บ';
             elseif (str_contains($m, 'SSL') || str_contains($m, 'certificate')) $m .= ' — ใบรับรองเป็น self-signed ให้ปิด "ตรวจใบรับรอง SSL"';
             elseif (str_contains($m, 'timed out') || str_contains($m, 'Could not connect') || str_contains($m, 'Failed to connect')) $m .= ' — เชื่อมต่อไม่ได้: ตรวจ IP/พอร์ต และไฟร์วอลล์';
+            if ($t === 'unifi-cloud' || isset($this->netHosts($t)[$name])) $this->devRecord($t, $name, false, mb_substr($m, 0, 500));
             $this->json(['ok' => false, 'message' => mb_substr($m, 0, 500)]);
         }
+    }
+
+    /** เก็บผลทดสอบอุปกรณ์ล่าสุด (logs/devstatus.json — ไม่อยู่ใน git) ให้แจ้งเตือนมุมบนขวาใช้ */
+    private function devRecord(string $type, string $name, bool $ok, string $msg): void
+    {
+        $f = $this->root . '/logs/devstatus.json';
+        if (!is_dir(dirname($f))) @mkdir(dirname($f), 0770, true);
+        $h = @fopen($f, 'c+');
+        if (!$h) return;
+        flock($h, LOCK_EX);
+        $d = json_decode((string)stream_get_contents($h), true) ?: [];
+        $k = "$type:$name";
+        $prev = $d[$k] ?? null;
+        $d[$k] = ['ok' => $ok, 'message' => mb_substr($msg, 0, 300), 'at' => time(),
+            'since' => !$ok && $prev && !$prev['ok'] ? ($prev['since'] ?? $prev['at']) : time()];
+        ftruncate($h, 0); rewind($h);
+        fwrite($h, json_encode($d, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT));
+        flock($h, LOCK_UN); fclose($h);
+    }
+
+    /** ปัญหาที่ยังค้างอยู่ สำหรับกระดิ่งแจ้งเตือน (เห็นตามสิทธิ์ของผู้ใช้) */
+    private function pageAlerts(): never
+    {
+        session_write_close();
+        $out = [];
+        $add = function (string $lv, string $title, string $detail, string $href, int $at = 0) use (&$out): void {
+            $out[] = ['level' => $lv, 'title' => $title, 'detail' => $detail, 'href' => $href, 'at' => $at];
+        };
+        try {
+            // อุปกรณ์ที่ทดสอบล่าสุดแล้วเชื่อมต่อไม่ได้
+            $labels = ['pve' => 'Proxmox VE', 'unifi-cloud' => 'UniFi Site Manager'] + array_map(fn($d) => $d[0], self::NET);
+            $known = [];
+            foreach ($this->pveHosts() as $n => $_) $known["pve:$n"] = 1;
+            foreach (self::NET as $t => $_) foreach ($this->netHosts($t) as $n => $_) $known["$t:$n"] = 1;
+            if ((string)$this->cfg->get('UNIFI_SITE_MANAGER_KEY', '') !== '') $known['unifi-cloud:cloud'] = 1;
+            $ds = is_file($f = $this->root . '/logs/devstatus.json') ? (json_decode((string)file_get_contents($f), true) ?: []) : [];
+            foreach ($ds as $k => $v) {
+                [$t, $n] = explode(':', $k, 2) + ['', ''];
+                if (!empty($v['ok']) || !isset($known[$k]) || !$this->netAllowed($t, $n)) continue;
+                $add('bad', ($labels[$t] ?? $t) . " $n เชื่อมต่อไม่ได้", (string)$v['message'], $this->url($t === 'pve' ? 'proxmox' : 'network'), (int)($v['since'] ?? $v['at']));
+            }
+            $me = $this->me ?? [];
+            if (empty($me['totp_secret'])) $add('warn', 'ยังไม่ได้เปิด 2FA', 'บัญชีของคุณควรเปิดยืนยันตัวตนสองขั้น', $this->url('account'));
+            $soon = array_filter($this->store()->tokens((int)($me['id'] ?? 0)), fn($t) => !$t['expired'] && $t['expires_at'] && strtotime($t['expires_at']) < time() + 7 * 86400);
+            foreach ($soon as $t) $add('warn', "Token \"{$t['name']}\" ใกล้หมดอายุ", 'หมดอายุ ' . $t['expires_at'], $this->url('account') . '#tokens');
+
+            if ($this->isAdmin()) {
+                foreach ($this->requirements()->all() as $r) {
+                    if ($r['status'] === 'ok') continue;
+                    $add($r['status'] === 'fail' ? 'bad' : 'warn', $r['label'], $r['detail'], $this->url('requirements'));
+                }
+                foreach ($this->store()->servers() as $sv) {
+                    if ($sv['enabled'] && $sv['last_status'] === 'error') $add('bad', "MCP Server {$sv['name']} ผิดพลาด", (string)($sv['last_message'] ?? ''), $this->url('server', ['id' => $sv['id']]));
+                }
+                foreach ($this->ai()->providers() as $p) {
+                    if ($p['enabled'] && $p['last_status'] === 'error') $add('bad', "ผู้ให้บริการ AI {$p['name']} ผิดพลาด", (string)$p['last_message'], $this->url('aiproviders', ['id' => $p['id']]));
+                }
+                $cfgFile = $this->root . '/config.php';
+                if (!(is_writable($cfgFile) || (!is_file($cfgFile) && is_writable($this->root)))) $add('warn', 'เขียน config.php ไม่ได้', 'บันทึกการตั้งค่าอุปกรณ์จากหน้าเว็บจะไม่สำเร็จ', $this->url('requirements'));
+            }
+        } catch (\Throwable $e) {
+            error_log('[admin] alerts: ' . $e);
+            $add('warn', 'ตรวจรายการแจ้งเตือนไม่ครบ', $e->getMessage(), $this->url('dashboard'));
+        }
+        usort($out, fn($a, $b) => [$a['level'] !== 'bad', -$a['at']] <=> [$b['level'] !== 'bad', -$b['at']]);
+        $this->json(['ok' => true, 'items' => $out, 'devtest' => (bool)$ds]);
     }
 
     private function pageNetCloudKey(): void
@@ -821,6 +917,24 @@ final class App
             ? $this->flash('ok', $clear ? 'ลบ Site Manager key แล้ว' : 'บันทึก Site Manager key แล้ว') : $this->flash('err', 'เขียน config.php ไม่ได้');
         $this->store()->log((string)$_SESSION['user'], 'unifi_cloud_key', $clear ? 'clear' : 'set');
         $this->redirect('network');
+    }
+
+    // ================================================== ผังเครือข่าย (topology + traffic แยกตาม site)
+    private function pageTopology(): void
+    {
+        $this->render('topology', ['title' => 'ผังเครือข่าย']);
+    }
+
+    private function pageTopoData(): never
+    {
+        session_write_close();
+        @set_time_limit(90);
+        try {
+            $this->json(['ok' => true] + Topology::build($this->cfg, fn(string $t, string $n) => $this->netAllowed($t, $n)));
+        } catch (\Throwable $e) {
+            error_log('[admin] topology: ' . $e);
+            $this->json(['ok' => false, 'message' => $e->getMessage()]);
+        }
     }
 
     // ================================================== เปิด/ปิด tool (DISABLED_TOOLS ใน config.php)

@@ -77,7 +77,7 @@ $devSummary = function (array $u) use ($assigned) {
 <?php if ($edit): $self = (int)$edit['id'] === $meId; ?>
 <form method="post" action="<?= h($app->url('usersave')) ?>" class="card" id="form" style="max-width:560px">
   <?= $csrf ?><input type="hidden" name="id" value="<?= (int)$edit['id'] ?>">
-  <b>แก้ไข <?= h($edit['username']) ?></b>
+  <div class="addhead"><b>แก้ไข <?= h($edit['username']) ?></b><a class="x" href="<?= h($app->url('users')) ?>" aria-label="ปิด">×</a></div>
   <label>ชื่อที่แสดง<input name="display_name" value="<?= h($edit['display_name']) ?>" maxlength="120" placeholder="ชื่อ-นามสกุล / หน่วยงาน"></label>
   <label>บทบาท<select name="role"<?= $self ? ' disabled' : '' ?>><?= $roleOpts($edit['role']) ?></select></label>
   <?php if ($self): ?><input type="hidden" name="role" value="<?= h($edit['role']) ?>"><p class="help">เปลี่ยนบทบาท/ปิดบัญชีของตัวเองไม่ได้ — ให้ admin คนอื่นทำ</p><?php endif; ?>
@@ -88,18 +88,19 @@ $devSummary = function (array $u) use ($assigned) {
   <?php if (!$self): ?><label class="check"><input type="checkbox" name="disabled" value="1"<?= $edit['disabled'] ? ' checked' : '' ?>> ปิดใช้งานบัญชี <span class="muted small">(ล็อกอินไม่ได้, token และการเชื่อม Claude ใช้ไม่ได้ทันที — เปิดคืนได้)</span></label><?php endif; ?>
   <div class="btns"><button class="btn">บันทึก</button><a class="btn sec" href="<?= h($app->url('users')) ?>">ยกเลิก</a></div>
 </form>
-<?php elseif ($add): ?>
-<form method="post" action="<?= h($app->url('usersave')) ?>" class="card" id="form" style="max-width:560px">
+<?php else: ?>
+<details class="addform" id="form"<?= $add ? ' open' : '' ?>>
+<summary class="btn sm">+ เพิ่มผู้ใช้</summary>
+<form method="post" action="<?= h($app->url('usersave')) ?>" class="card" style="max-width:560px">
   <?= $csrf ?><input type="hidden" name="id" value="0">
-  <b>เพิ่มผู้ใช้</b>
+  <div class="addhead"><b>เพิ่มผู้ใช้</b><button type="button" class="x" data-addform-close aria-label="ปิด">×</button></div>
   <label>ชื่อผู้ใช้ (ใช้ล็อกอิน)<input name="username" required pattern="[A-Za-z0-9_.\-]{3,64}" autocomplete="off" placeholder="เช่น somchai"></label>
   <label>ชื่อที่แสดง<input name="display_name" maxlength="120" placeholder="ชื่อ-นามสกุล / หน่วยงาน"></label>
   <label>บทบาท<select name="role"><?= $roleOpts('viewer') ?></select></label>
   <?= $devPicker('assigned', []) ?>
   <label>รหัสผ่านเริ่มต้น (อย่างน้อย 8 ตัว)<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
   <p class="help">แจ้งรหัสเริ่มต้นให้เจ้าของบัญชีทางช่องทางที่ปลอดภัย แล้วให้เปลี่ยนรหัสและเปิด 2FA ที่หน้า บัญชีผู้ใช้ หลังล็อกอินครั้งแรก</p>
-  <div class="btns"><button class="btn">เพิ่มผู้ใช้</button><a class="btn sec" href="<?= h($app->url('users')) ?>">ยกเลิก</a></div>
+  <div class="btns"><button class="btn">เพิ่มผู้ใช้</button><button type="button" class="btn sec" data-addform-close>ยกเลิก</button></div>
 </form>
-<?php else: ?>
-<div class="btns"><a class="btn sm" href="<?= h($app->url('users', ['add' => 1])) ?>#form">+ เพิ่มผู้ใช้</a></div>
+</details>
 <?php endif; ?>

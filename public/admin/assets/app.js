@@ -259,3 +259,466 @@ function setTheme(mode) {
 document.addEventListener('click', e => {
   document.querySelectorAll('details.menu[open]').forEach(d => { if (!d.contains(e.target)) d.open = false; });
 });
+/* ---------- กระดิ่งแจ้งเตือน: ปัญหาที่ยังค้างอยู่ (เก็บผลไว้ 60 วินาทีต่อแท็บ) ---------- */
+(() => {
+  const box = document.querySelector('[data-alerts]');
+  if (!box) return;
+  const list = box.querySelector('[data-alerts-list]'), badge = box.querySelector('[data-alerts-count]');
+  const KEY = 'alerts', TTL = 60000;
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const ago = t => { const m = Math.round((Date.now() / 1000 - t) / 60); return m < 1 ? 'เมื่อสักครู่' : m < 60 ? m + ' นาทีที่แล้ว' : m < 1440 ? Math.round(m / 60) + ' ชม. ที่แล้ว' : Math.round(m / 1440) + ' วันที่แล้ว'; };
+
+  function paint(d) {
+    const items = d.items || [], bad = items.filter(i => i.level === 'bad').length;
+    box.classList.toggle('has-bad', bad > 0);
+    box.classList.toggle('has-warn', !bad && items.length > 0);
+    badge.hidden = !items.length; badge.textContent = items.length > 99 ? '99+' : items.length;
+    box.querySelector('summary').setAttribute('aria-label', items.length ? 'การแจ้งเตือน ' + items.length + ' รายการ' : 'การแจ้งเตือน — ไม่มีปัญหาค้าง');
+    const nodes = items.map(i => {
+      const a = el('a', 'alertitem'); a.href = i.href;
+      a.append(el('i', 'dot ' + (i.level === 'bad' ? 'bad' : 'warn')), el('b', '', i.title));
+      const sm = el('small', '', (i.at ? ago(i.at) + ' · ' : '') + (i.detail || '')); sm.title = i.detail || '';
+      a.append(sm); return a;
+    });
+    if (!nodes.length) nodes.push(el('p', 'muted small alertempty', '✓ ไม่มีปัญหาค้างอยู่'));
+    list.replaceChildren(...nodes);
+    box.querySelector('.alertfoot')?.remove();
+    const foot = el('div', 'alertfoot', d.devtest ? 'สถานะอุปกรณ์มาจากการทดสอบล่าสุด · ตรวจเมื่อ ' + new Date(d.at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' })
+      : 'ยังไม่มีผลทดสอบอุปกรณ์ — กด ตรวจใหม่ ที่แผงสถานะอุปกรณ์ในแดชบอร์ด');
+    box.querySelector('.alertpanel').append(foot);
+  }
+
+  async function load(force) {
+    if (!force) {
+      try { const c = JSON.parse(sessionStorage.getItem(KEY) || 'null'); if (c && Date.now() - c.at < TTL) return paint(c); } catch (_) {}
+    }
+    const btn = box.querySelector('[data-alerts-refresh]'); btn.disabled = true;
+    try {
+      const j = await post('alerts', {});
+      if (!j.ok) throw new Error(j.message || 'ผิดพลาด');
+      j.at = Date.now();
+      try { sessionStorage.setItem(KEY, JSON.stringify(j)); } catch (_) {}
+      paint(j);
+    } catch (e) {
+      list.replaceChildren(el('p', 'muted small alertempty', 'ตรวจไม่สำเร็จ: ' + e.message));
+    } finally { btn.disabled = false; }
+  }
+
+  box.querySelector('[data-alerts-refresh]').addEventListener('click', e => { e.preventDefault(); load(true); });
+  document.addEventListener('alerts:refresh', () => load(true));
+  load(false);
+})();
+/* ---------- ฟอร์มเพิ่ม (details.addform): เปิดแล้วโฟกัสช่องแรก, ปุ่ม × / ยกเลิก ปิดกลับ ---------- */
+document.addEventListener('toggle', e => {
+  const d = e.target;
+  if (!(d instanceof HTMLDetailsElement) || !d.classList.contains('addform') || !d.open) return;
+  const f = d.querySelector('input:not([type=hidden]):not([type=checkbox]),select,textarea');
+  if (f) f.focus({ preventScroll: true });
+  d.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+}, true);
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-addform-close]');
+  if (!b) return;
+  const d = b.closest('details.addform');
+  if (!d) return;
+  e.preventDefault(); d.open = false; d.querySelector('summary')?.focus();
+});
+/* ---------- ปุ่มเมนู: จอกว้าง = ยุบเหลือแถบไอคอน (จำไว้ใน cookie), จอแคบ = เปิด/ปิดเมนูแบบลิ้นชัก ---------- */
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-nav-toggle],[data-nav-close]');
+  if (!t) return;
+  const btn = document.querySelector('[data-nav-toggle]');
+  if (t.matches('[data-nav-toggle]') && matchMedia('(min-width: 901px)').matches) {
+    const rail = document.body.classList.toggle('nav-rail');
+    document.cookie = 'nav=' + (rail ? 'rail' : '') + ';path=/;max-age=31536000;samesite=lax';
+    btn?.setAttribute('aria-expanded', String(!rail));
+    return;
+  }
+  const open = t.matches('[data-nav-toggle]') && !document.body.classList.contains('nav-open');
+  document.body.classList.toggle('nav-open', open);
+  btn?.setAttribute('aria-expanded', String(open));
+});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.body.classList.remove('nav-open'); });
+
+/* ---------- แดชบอร์ด: สถานะอุปกรณ์ (ทดสอบ API ทีละเครื่อง พร้อมกันครั้งละ 4, จำผล 2 นาทีใน sessionStorage) ---------- */
+(() => {
+  const box = document.querySelector('[data-devstat]');
+  if (!box) return;
+  const rows = [...box.querySelectorAll('.dsrow')];
+  const KEY = 'devstat', TTL = 120000;
+  const res = new Map();
+  const id = r => r.dataset.devType + ':' + r.dataset.devName;
+
+  function paint() {
+    const n = { ok: 0, bad: 0, pending: 0 };
+    rows.forEach(r => { const s = r.dataset.state; n[s === 'ok' || s === 'bad' ? s : 'pending']++; });
+    for (const k in n) box.querySelector('[data-devstat-n="' + k + '"]').textContent = n[k];
+    const meter = box.querySelector('[data-devstat-meter]');
+    meter.replaceChildren(...['ok', 'bad', 'pending'].filter(k => n[k]).map(k => { const i = document.createElement('i'); i.className = k; i.style.flex = n[k]; return i; }));
+    const max = Math.max(1000, ...[...res.values()].filter(v => v.ok).map(v => v.ms));
+    rows.forEach(r => {
+      const v = res.get(id(r)), bar = r.querySelector('.dsbar i');
+      bar.style.width = v && v.ok ? Math.max(2, v.ms / max * 100) + '%' : '0';
+    });
+  }
+
+  function show(r, v) {
+    r.dataset.state = v.ok ? 'ok' : 'bad';
+    r.querySelector('.dspill').textContent = v.ok ? 'เชื่อมต่อได้' : 'ผิดพลาด';
+    r.querySelector('.dsms').textContent = v.ok ? (v.ms >= 1000 ? (v.ms / 1000).toFixed(1) + ' s' : v.ms + ' ms') : '—';
+    const m = r.querySelector('.dsmsg'); m.textContent = v.message || ''; m.title = v.message || '';
+    res.set(id(r), v);
+  }
+
+  async function check(r) {
+    r.dataset.state = 'run'; r.querySelector('.dspill').textContent = 'กำลังตรวจ…';
+    const t0 = performance.now();
+    let v;
+    try {
+      const j = r.dataset.devTest === 'pve'
+        ? await post('proxmoxtest', { name: r.dataset.devName })
+        : await post('nettest', { type: r.dataset.devType, name: r.dataset.devName });
+      v = { ok: !!j.ok, message: j.message || '' };
+    } catch (e) { v = { ok: false, message: e.message }; }
+    v.ms = Math.round(performance.now() - t0);
+    show(r, v); paint();
+  }
+
+  async function runAll() {
+    const btn = box.querySelector('[data-devstat-run]'); btn.disabled = true;
+    res.clear(); rows.forEach(r => { r.dataset.state = 'pending'; r.querySelector('.dspill').textContent = 'รอตรวจ'; r.querySelector('.dsms').textContent = '—'; r.querySelector('.dsmsg').textContent = ''; });
+    paint();
+    const q = [...rows];
+    await Promise.all(Array.from({ length: Math.min(4, q.length) }, async () => { while (q.length) await check(q.shift()); }));
+    const at = Date.now();
+    try { sessionStorage.setItem(KEY, JSON.stringify({ at, res: [...res] })); } catch (_) {}
+    stamp(at); btn.disabled = false;
+    document.dispatchEvent(new CustomEvent('alerts:refresh'));
+  }
+
+  function stamp(at) { box.querySelector('[data-devstat-time]').textContent = '· ตรวจเมื่อ ' + new Date(at).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }); }
+
+  box.querySelector('[data-devstat-run]').addEventListener('click', runAll);
+  let cached = null;
+  try { cached = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (_) {}
+  if (cached && Date.now() - cached.at < TTL) {
+    const m = new Map(cached.res);
+    if (rows.every(r => m.has(id(r)))) { rows.forEach(r => show(r, m.get(id(r)))); paint(); stamp(cached.at); return; }
+  }
+  runAll();
+})();
+
+/* ---------- ผังเครือข่าย: วาด topology แยก site (SVG, จัดวางแบบต้นไม้ซ้าย→ขวา) + การจราจรบนลิงก์ ---------- */
+(() => {
+  const root = document.querySelector('[data-topo]');
+  if (!root) return;
+  const tip = document.querySelector('[data-topo-tip]'), status = document.querySelector('[data-topo-status]');
+  const optAnim = document.querySelector('[data-topo-anim]'), optAps = document.querySelector('[data-topo-aps]'), optOff = document.querySelector('[data-topo-offline]'), optAuto = document.querySelector('[data-topo-auto]');
+  const NS = 'http://www.w3.org/2000/svg', COLW = 300, ROWH = 44, BW = 216, BH = 34;
+  // ไอคอนประเภทอุปกรณ์ (เส้น 24×24) แสดงคู่กับชื่อย่อในป้าย
+  const ICON = {
+    internet: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.6 5.6 3.6 9s-1 6.4-3.6 9c-2.6-2.6-3.6-5.6-3.6-9s1-6.4 3.6-9z"/>',
+    gateway: '<rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 16.5h.01M11 16.5h.01M8 13l-2-6M16 13l2-6M9.5 6.5a4 4 0 0 1 5 0"/>',
+    switch: '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 11h2M10 11h2M14 11h2M6 14.5h12"/>',
+    ap: '<path d="M5 10.5a10 10 0 0 1 14 0M8 13.5a5.5 5.5 0 0 1 8 0"/><circle cx="12" cy="17" r="1.3"/>',
+    other: '<circle cx="12" cy="12" r="7"/>',
+  };
+  const short = b => !b ? '0' : b >= 1e9 ? (b / 1e9).toFixed(1) + 'G' : b >= 1e6 ? (b / 1e6).toFixed(1) + 'M' : b >= 1e3 ? Math.round(b / 1e3) + 'k' : Math.round(b) + '';
+  const KIND = { internet: ['NET', 'อินเทอร์เน็ต'], gateway: ['GW', 'Gateway / Router'], switch: ['SW', 'สวิตช์'], ap: ['AP', 'Access Point'], other: ['•', 'อุปกรณ์'] };
+  const ORDER = { internet: 0, gateway: 1, switch: 2, other: 3, ap: 4 };
+  let data = null, timer = null, busy = false;
+
+  const fmt = b => !b ? '0' : b >= 1e9 ? (b / 1e9).toFixed(2) + ' Gb/s' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' Mb/s' : b >= 1e3 ? Math.round(b / 1e3) + ' kb/s' : Math.round(b) + ' b/s';
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const el = (tag, attrs = {}, parent) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); parent && parent.appendChild(e); return e; };
+  const cut = (s, n) => (s = String(s || '')).length > n ? s.slice(0, n - 1) + '…' : s;
+  const util = l => l && l.speed ? Math.max(l.rx_bps, l.tx_bps) / (l.speed * 1e6) : 0;
+
+  async function load() {
+    if (busy) return; busy = true;
+    status.textContent = 'กำลังดึงข้อมูลจากอุปกรณ์…';
+    try {
+      const r = await post('topodata', {});
+      if (!r.ok) throw new Error(r.message || 'ผิดพลาด');
+      data = r; render();
+      status.textContent = 'อัปเดต ' + new Date(r.at * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + (r.errors.length ? ' · ⚠ ดึงไม่ได้ ' + r.errors.length + ' เครื่อง' : '');
+      status.title = r.errors.join(' | ');
+      status.className = 'small ' + (r.errors.length ? 'errtext' : 'muted');
+    } catch (e) { status.textContent = '✖ ' + e.message; status.className = 'small errtext'; }
+    busy = false;
+  }
+
+  function render() {
+    const scroll = {};
+    root.querySelectorAll('[data-site]').forEach(s => { const w = s.querySelector('.topo-canvas'); if (w) scroll[s.dataset.site] = [w.scrollLeft, w.scrollTop]; });
+    root.replaceChildren();
+    if (!data.sites.length) { root.innerHTML = '<div class="card muted">ยังไม่มีอุปกรณ์ที่ให้ข้อมูล topology ได้ (รองรับ UniFi, MikroTik, pfSense) — เพิ่มที่แท็บ อุปกรณ์เครือข่าย</div>'; return; }
+    // แท็บแยก site (จำ site ที่เลือกไว้ใน sessionStorage)
+    let sel = sessionStorage.getItem('topoSite');
+    if (!data.sites.some(s => s.key === sel)) sel = data.sites[0].key;
+    const tabs = document.createElement('div');
+    tabs.className = 'subtabs topo-tabs'; tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'site');
+    for (const s of data.sites) {
+      const devs = s.nodes.filter(n => n.kind !== 'internet'), on = devs.filter(n => n.online).length;
+      const b = document.createElement('a');
+      b.href = '#'; b.setAttribute('role', 'tab'); b.dataset.topoTab = s.key;
+      b.innerHTML = `${esc(s.name)} <span class="tabcount ${on < devs.length ? (on ? 'warn' : 'bad') : 'ok'}">${on}/${devs.length}</span>`;
+      tabs.appendChild(b);
+    }
+    document.querySelector('[data-topo-tabslot]').replaceChildren(tabs);
+    const maxed = document.querySelector('.topo-max')?.dataset.site;
+    for (const s of data.sites) root.appendChild(siteCard(s, scroll[s.key]));
+    selectSite(sel);
+    if (maxed) { const c = root.querySelector(`[data-site="${CSS.escape(maxed)}"]`); if (c) { c.classList.add('topo-max'); c.querySelector('[data-topo-fs]').textContent = 'ออกจากเต็มจอ'; c.appendChild(tip); } }
+  }
+
+  // ---------- ย่อ/ขยาย และเต็มจอ (ขนาด zoom จำไว้ต่อ site แม้โหลดข้อมูลใหม่)
+  const zoomOf = new Map(), ZMIN = .2, ZMAX = 3;
+  function setZoom(wrap, z, keepCenter = true) {
+    const st = wrap._site, svg = wrap.querySelector('svg');
+    if (!st || !svg) return;
+    z = Math.min(ZMAX, Math.max(ZMIN, Math.round(z * 100) / 100));
+    const cx = (wrap.scrollLeft + wrap.clientWidth / 2) / (st.W * (st.z || 1)), cy = (wrap.scrollTop + wrap.clientHeight / 2) / (st.H * (st.z || 1));
+    svg.setAttribute('width', Math.round(st.W * z)); svg.setAttribute('height', Math.round(st.H * z));
+    st.z = z; zoomOf.set(st.key, z);
+    const v = wrap.closest('.topo-site').querySelector('.zoomval'); if (v) v.textContent = Math.round(z * 100) + '%';
+    if (keepCenter) { wrap.scrollLeft = cx * st.W * z - wrap.clientWidth / 2; wrap.scrollTop = cy * st.H * z - wrap.clientHeight / 2; }
+  }
+  const fit = wrap => setZoom(wrap, Math.min(1, (wrap.clientWidth - 4) / wrap._site.W, (wrap.clientHeight - 4) / wrap._site.H), false);
+  root.addEventListener('click', e => {
+    const b = e.target.closest('[data-zoom], [data-topo-fs]');
+    if (!b) return;
+    const card = b.closest('.topo-site'), wrap = card.querySelector('.topo-canvas'), z = wrap._site.z || 1;
+    if (b.dataset.topoFs !== undefined) { toggleMax(card, !card.classList.contains('topo-max')); return; }
+    ({ in: () => setZoom(wrap, z * 1.25), out: () => setZoom(wrap, z / 1.25), reset: () => setZoom(wrap, 1), fit: () => fit(wrap) })[b.dataset.zoom]();
+  });
+  // ลากเพื่อเลื่อนผัง (คลิกซ้ายค้างแล้วลาก) — ขยับไม่ถึง 4px ถือเป็นการคลิกปกติ
+  let drag = null;
+  root.addEventListener('pointerdown', e => {
+    const wrap = e.target.closest('.topo-canvas');
+    if (!wrap || e.button !== 0 || e.pointerType === 'touch') return;
+    drag = { wrap, x: e.clientX, y: e.clientY, sl: wrap.scrollLeft, st: wrap.scrollTop, moved: false, id: e.pointerId };
+  });
+  window.addEventListener('pointermove', e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    if (!drag.moved) { drag.moved = true; drag.wrap.classList.add('dragging'); drag.wrap.setPointerCapture?.(e.pointerId); tip.hidden = true; }
+    drag.wrap.scrollLeft = drag.sl - dx; drag.wrap.scrollTop = drag.st - dy;
+    e.preventDefault();
+  });
+  const endDrag = () => { if (drag) { drag.wrap.classList.remove('dragging'); drag = null; } };
+  window.addEventListener('pointerup', endDrag);
+  window.addEventListener('pointercancel', endDrag);
+
+  root.addEventListener('wheel', e => {
+    const wrap = e.target.closest('.topo-canvas');
+    if (!wrap || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    setZoom(wrap, (wrap._site.z || 1) * (e.deltaY < 0 ? 1.12 : 1 / 1.12));
+  }, { passive: false });
+  // เต็มจอ: ขยายเต็มหน้าต่างด้วย CSS เสมอ + ขอ fullscreen จริงจากเบราว์เซอร์ (ถ้าเบราว์เซอร์ไม่อนุญาตก็ยังเต็มหน้าต่าง)
+  function toggleMax(card, on) {
+    card.classList.toggle('topo-max', on);
+    document.body.classList.toggle('topo-maxed', on);
+    card.querySelector('[data-topo-fs]').textContent = on ? 'ออกจากเต็มจอ' : 'เต็มจอ';
+    tip.hidden = true;
+    if (on) { card.requestFullscreen?.().catch(() => {}); }
+    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    (on ? card : document.body).appendChild(tip);   // tooltip ต้องอยู่ใน element ที่เต็มจอจึงจะมองเห็น
+    setTimeout(() => fit(card.querySelector('.topo-canvas')), 80);
+  }
+  document.addEventListener('fullscreenchange', () => {
+    const c = root.querySelector('.topo-max');
+    if (c && !document.fullscreenElement) toggleMax(c, false);   // กด Esc ออกจาก fullscreen ของเบราว์เซอร์
+  });
+  document.addEventListener('keydown', e => {
+    const c = root.querySelector('.topo-max');
+    if (e.key === 'Escape' && c && !document.fullscreenElement) toggleMax(c, false);
+  });
+
+  function selectSite(key) {
+    sessionStorage.setItem('topoSite', key);
+    document.querySelectorAll('[data-topo-tab]').forEach(t => { const on = t.dataset.topoTab === key; t.classList.toggle('on', on); t.setAttribute('aria-selected', on); });
+    root.querySelectorAll('[data-site]').forEach(c => { c.hidden = c.dataset.site !== key; });
+    tip.hidden = true;
+  }
+  document.addEventListener('click', e => {
+    const t = e.target.closest('[data-topo-tab]');
+    if (t) { e.preventDefault(); selectSite(t.dataset.topoTab); }
+  });
+
+  // พิมพ์: site ที่เลือก หรือทุก site (CSS @media print จัดหน้าแนวนอนและย่อผังให้พอดีหน้า)
+  document.querySelectorAll('[data-topo-print]').forEach(b => b.addEventListener('click', e => {
+    e.preventDefault(); b.closest('details')?.removeAttribute('open');
+    if (!data) return;
+    const all = b.dataset.topoPrint === 'all';
+    document.body.classList.toggle('topo-print-all', all);
+    root.querySelectorAll('details').forEach(d => { d.open = true; });
+    const txt = ' · ข้อมูลเมื่อ ' + new Date(data.at * 1000).toLocaleString('th-TH') + ' · พิมพ์เมื่อ ' + new Date().toLocaleString('th-TH');
+    document.querySelectorAll('[data-topo-printstamp]').forEach(e => { e.textContent = txt; });
+    window.print();
+  }));
+  window.addEventListener('afterprint', () => document.body.classList.remove('topo-print-all'));
+
+  function siteCard(site, keep) {
+    const all = site.nodes, byId = new Map(all.map(n => [n.id, n]));
+    all.forEach(n => delete n._cycle);
+    const devs = all.filter(n => n.kind !== 'internet');
+    const online = devs.filter(n => n.online).length, clients = devs.reduce((a, n) => a + (n.clients || 0), 0);
+    const gws = all.filter(n => n.kind === 'gateway');
+    const wanRx = gws.reduce((a, n) => a + (n.link?.rx_bps || 0), 0), wanTx = gws.reduce((a, n) => a + (n.link?.tx_bps || 0), 0);
+
+    // กรองตามตัวเลือก (AP ที่ซ่อนจะนับรวมเป็นสรุปบนอุปกรณ์แม่)
+    const hidden = new Set(all.filter(n => (!optAps.checked && n.kind === 'ap') || (!optOff.checked && !n.online && n.kind !== 'internet')).map(n => n.id));
+    const kids = new Map(), apSum = new Map();
+    for (const n of all) {
+      if (hidden.has(n.id)) {
+        if (n.kind === 'ap' && n.parent) { const a = apSum.get(n.parent) || { n: 0, on: 0, c: 0 }; a.n++; a.on += n.online ? 1 : 0; a.c += n.clients || 0; apSum.set(n.parent, a); }
+        continue;
+      }
+      const p = n.parent && byId.has(n.parent) && !hidden.has(n.parent) ? n.parent : null;
+      if (!kids.has(p)) kids.set(p, []);
+      kids.get(p).push(n);
+    }
+    const sortK = a => a.sort((x, y) => (ORDER[x.kind] - ORDER[y.kind]) || x.name.localeCompare(y.name, 'th', { numeric: true }));
+    // จัดวาง: ใบไม้เรียงลงทีละแถว, ตัวแม่อยู่กึ่งกลางลูก
+    const pos = new Map(); let row = 0, maxD = 0;
+    const place = (n, d) => {
+      if (pos.has(n.id)) return;   // กันวนซ้ำ (ข้อมูล uplink ของเครื่องที่ออฟไลน์อาจชี้กันเป็นวง)
+      pos.set(n.id, { x: d, y: row });
+      maxD = Math.max(maxD, d);
+      const ch = sortK((kids.get(n.id) || []).filter(c => !pos.has(c.id)));
+      if (!ch.length) { pos.set(n.id, { x: d, y: row++ }); return; }
+      ch.forEach(c => place(c, d + 1));
+      pos.set(n.id, { x: d, y: (pos.get(ch[0].id).y + pos.get(ch[ch.length - 1].id).y) / 2 });
+    };
+    sortK(kids.get(null) || []).forEach(n => { place(n, 0); row += .5; });
+    // เครื่องที่ไม่มีทางไปถึง root (uplink วนกันเป็นวง) → วางเป็น root ของตัวเอง
+    const vis = all.filter(n => !hidden.has(n.id));
+    for (let n; (n = sortK(vis.filter(v => !pos.has(v.id)))[0]);) { n._cycle = true; place(n, 0); row += .5; }
+
+    const card = document.createElement('section');
+    card.className = 'card topo-site'; card.dataset.site = site.key;
+    const top = [...devs].filter(n => n.link && !hidden.has(n.id)).filter(n => n.online && n.link.rx_bps + n.link.tx_bps > 0).sort((a, b) => (b.link.rx_bps + b.link.tx_bps) - (a.link.rx_bps + a.link.tx_bps)).slice(0, 8);
+    card.innerHTML = `
+      <div class="topo-printhead print-only"><h2>ผังเครือข่าย · ${esc(site.name)}</h2><p class="small muted">${esc(site.source)}<span data-topo-printstamp></span></p></div>
+      <div class="topo-head">
+        <b class="topo-fsname">${esc(site.name)}</b>
+        <div class="topo-kpis" title="${esc(site.source)}">
+          <span><b>${online}/${devs.length}</b> ออนไลน์</span>
+          <span><b>${clients}</b> ผู้ใช้</span>
+          ${gws.length ? `<span title="ขาอินเทอร์เน็ต (WAN)"><b>↓ ${fmt(wanRx)}</b> <b>↑ ${fmt(wanTx)}</b> อินเทอร์เน็ต</span>` : ''}
+          ${devs.length - online ? `<span><b class="errtext">${devs.length - online}</b> ออฟไลน์</span>` : ''}
+          ${site.notes.map(t => `<span class="topo-note" title="${esc(t)}">ⓘ มีลิงก์อนุมาน</span>`).join('')}
+        </div>
+        <div class="topo-tools" role="toolbar" aria-label="ย่อ/ขยายผัง">
+          <button type="button" class="iconbtn" data-zoom="out" title="ย่อ (Ctrl + เลื่อนล้อเมาส์)" aria-label="ย่อ">−</button>
+          <button type="button" class="zoomval" data-zoom="reset" title="ขนาดจริง 100%">100%</button>
+          <button type="button" class="iconbtn" data-zoom="in" title="ขยาย (Ctrl + เลื่อนล้อเมาส์)" aria-label="ขยาย">+</button>
+          <button type="button" class="btn sm sec" data-zoom="fit" title="ย่อให้เห็นทั้งผัง">พอดีจอ</button>
+          <button type="button" class="btn sm sec" data-topo-fs title="แสดงผังเต็มหน้าจอ (Esc เพื่อออก)">เต็มจอ</button>
+        </div>
+      </div>
+      ${devs.length && !online ? '<div class="topo-alert small">อุปกรณ์ทุกตัวใน site นี้ออฟไลน์ — controller ติดต่อ site นี้ไม่ได้ · ผังเป็นข้อมูลล่าสุดที่ controller จำไว้</div>' : ''}
+      <div class="topo-canvas"></div>
+      ${top.length ? `<details class="chart-table" open><summary>ลิงก์ที่มีการจราจรสูงสุด</summary><div class="tablewrap"><table><thead><tr><th>อุปกรณ์</th><th>ต่อกับ</th><th class="num">↓ รับ</th><th class="num">↑ ส่ง</th><th class="num">ลิงก์</th><th class="num">ใช้</th></tr></thead><tbody>
+        ${top.map(n => { const p = byId.get(n.parent), u = util(n.link); return `<tr><td>${esc(n.name)}</td><td class="muted">${esc(p ? p.name : '-')}${n.link.port > 0 ? ' · พอร์ต ' + n.link.port : ''}${n.link.inferred ? ' (อนุมาน)' : ''}</td><td class="num">${fmt(n.link.rx_bps)}</td><td class="num">${fmt(n.link.tx_bps)}</td><td class="num">${n.link.speed ? n.link.speed + ' Mb/s' : '-'}</td><td class="num">${n.link.speed ? (u * 100).toFixed(u < .01 ? 2 : 0) + '%' : '-'}</td></tr>`; }).join('')}
+      </tbody></table></div></details>` : ''}`;
+
+    const W = (maxD + 1) * COLW + 20, H = Math.max(1, row) * ROWH + 20;
+    const svg = el('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'xMinYMin meet', role: 'img', 'aria-label': 'ผังเครือข่าย ' + site.name });
+    const X = p => 10 + p.x * COLW, Y = p => 10 + p.y * ROWH;
+    const gl = el('g', {}, svg), gn = el('g', {}, svg), gt = el('g', {}, svg);
+    const maxBps = Math.max(1, ...[...pos.keys()].map(id => byId.get(id).link).filter(Boolean).map(l => l.rx_bps + l.tx_bps));
+
+    for (const [id, p] of pos) {
+      const n = byId.get(id), pp = !n._cycle && n.parent && pos.get(n.parent);
+      if (!pp || pp.x >= p.x) continue;
+      const l = n.link || {}, bps = (l.rx_bps || 0) + (l.tx_bps || 0), u = util(l);
+      const x1 = X(pp) + BW, y1 = Y(pp) + BH / 2, x2 = X(p), y2 = Y(p) + BH / 2, mx = (x1 + x2) / 2;
+      const w = n.online && bps ? 1.5 + 4.5 * Math.min(1, Math.log10(1 + bps / 1e5) / Math.log10(1 + maxBps / 1e5)) : 1.25;
+      // สีตามสัดส่วนการใช้ความเร็วลิงก์ (ไม่รู้ความเร็วลิงก์ = ระดับต่ำ)
+      const col = !n.online || !bps ? 'var(--rule2)' : u > .8 ? 'var(--flow-4)' : u > .5 ? 'var(--flow-3)' : u > .1 ? 'var(--flow-2)' : 'var(--flow-1)';
+      const path = el('path', { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`, fill: 'none', stroke: col, 'stroke-width': w.toFixed(2), 'stroke-linecap': 'round', class: 'topo-link' }, gl);
+      if (l.wireless) path.setAttribute('stroke-dasharray', '2 5');
+      else if (l.inferred || !n.online) path.setAttribute('stroke-dasharray', '7 5');
+      // ภาพเคลื่อนไหว: จุดวิ่งตามสาย — ยิ่งปริมาณมากยิ่งเร็ว, ทิศตามทางที่ข้อมูลไหลมากกว่า (ลง = ไปทางอุปกรณ์ลูก)
+      if (n.online && bps > 0 && optAnim.checked) {
+        const k = Math.min(1, Math.log10(1 + bps / 1e4) / Math.log10(1 + Math.max(maxBps, 1e6) / 1e4));
+        const f = el('path', { d: path.getAttribute('d'), fill: 'none', class: 'topo-flow' + ((l.tx_bps || 0) > (l.rx_bps || 0) ? ' up' : ''),
+          'stroke-width': Math.max(1.5, w - .5).toFixed(2), style: `animation-duration:${(3.2 - 2.6 * k).toFixed(2)}s` }, gl);
+        f.setAttribute('stroke-dasharray', '1.5 10.5');   // คาบ 12 → offset -48 วนต่อเนื่องไม่กระตุก
+      }
+      el('path', { d: path.getAttribute('d'), fill: 'none', stroke: 'transparent', 'stroke-width': 12, 'data-tip': id, 'data-tip-link': 1 }, gl);
+      if (n.online && bps >= 1e6) {
+        const t = el('text', { x: x2 - 8, y: y2 - 6, 'text-anchor': 'end', class: 'topo-rate' }, gt);
+        t.textContent = '↓' + short(l.rx_bps) + ' ↑' + short(l.tx_bps);   // ย่อ (หน่วย b/s) ให้พอดีช่องระหว่างคอลัมน์
+      }
+    }
+    for (const [id, p] of pos) {
+      const n = byId.get(id), g = el('g', { transform: `translate(${X(p)},${Y(p)})`, class: 'topo-node' + (n.online ? '' : ' off') + ' k-' + n.kind, 'data-tip': id, tabindex: 0 }, gn);
+      el('rect', { width: BW, height: BH, rx: 8, class: 'nb' }, g);
+      el('rect', { x: 0, y: 0, width: 4, height: BH, rx: 2, class: 'ns' }, g);
+      el('rect', { x: 10, y: 7, width: 46, height: 20, rx: 6, class: 'nk' }, g);
+      const ic = el('svg', { x: 14, y: 10, width: 14, height: 14, viewBox: '0 0 24 24', fill: 'none', 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'nki' }, g);
+      ic.innerHTML = ICON[n.kind] || ICON.other;
+      const k = el('text', { x: 41, y: 21, 'text-anchor': 'middle', class: 'nkt' }, g); k.textContent = (KIND[n.kind] || KIND.other)[0];
+      const t1 = el('text', { x: 64, y: 15, class: 'nt' }, g); t1.textContent = cut(n.name, 22);
+      const a = apSum.get(id);
+      const sub = n.kind === 'internet' ? 'ผู้ให้บริการ (ISP)'
+        : !n.online ? 'ออฟไลน์'
+        : [n.clients ? n.clients + ' ผู้ใช้' : '', a ? `AP ${a.on}/${a.n}` + (a.c ? ` · ${a.c} ผู้ใช้` : '') : '', !n.clients && !a ? n.model : ''].filter(Boolean).join(' · ');
+      const t2 = el('text', { x: 64, y: 28, class: 'ns2' }, g); t2.textContent = cut(sub, 27);
+    }
+    const wrap = card.querySelector('.topo-canvas');
+    wrap.appendChild(svg);
+    wrap._site = { byId, W, H, key: site.key };
+    setZoom(wrap, zoomOf.get(site.key) || 1, false);
+    if (keep) requestAnimationFrame(() => { wrap.scrollLeft = keep[0]; wrap.scrollTop = keep[1]; });
+    return card;
+  }
+
+  function tipHtml(n, byId, link) {
+    const L = n.link, p = byId.get(n.parent);
+    const rows = [];
+    if (!link) {
+      rows.push(['ชนิด', (KIND[n.kind] || KIND.other)[1] + (n.source ? ' · ' + n.source : '')]);
+      if (n.model) rows.push(['รุ่น', n.model]);
+      if (n.ip) rows.push(['IP', n.ip]);
+      rows.push(['สถานะ', n.online ? 'ออนไลน์' : 'ออฟไลน์']);
+      if (n.clients) rows.push(['ผู้ใช้ที่ต่อ', n.clients]);
+      for (const k in n.info || {}) rows.push([k, n.info[k]]);
+    }
+    if (L && p) {
+      rows.push(['ต่อกับ', p.name + (L.port > 0 ? ' · พอร์ต ' + L.port : '') + (L.wireless ? ' (ไร้สาย)' : '') + (L.inferred ? ' (อนุมาน)' : '')]);
+      if (L.label) rows.push(['ขาออก', L.label]);
+      rows.push(['↓ รับ / ↑ ส่ง', fmt(L.rx_bps) + ' / ' + fmt(L.tx_bps)]);
+      if (L.speed) rows.push(['ความเร็วลิงก์', L.speed + ' Mb/s · ใช้ ' + (util(L) * 100).toFixed(1) + '%']);
+    }
+    let html = `<b>${esc(n.name)}</b><table>${rows.map(r => `<tr><th>${esc(r[0])}</th><td>${esc(r[1])}</td></tr>`).join('')}</table>`;
+    if (!link && n.ifaces && n.ifaces.some(i => i.rx_bps + i.tx_bps > 0)) {
+      const top = n.ifaces.filter(i => i.rx_bps + i.tx_bps > 0).sort((a, b) => (b.rx_bps + b.tx_bps) - (a.rx_bps + a.tx_bps)).slice(0, 8);
+      html += `<div class="small muted" style="margin-top:6px">interface (↓ รับ / ↑ ส่ง)</div><table>${top.map(i => `<tr><th>${esc(i.name)}</th><td>${fmt(i.rx_bps)} / ${fmt(i.tx_bps)}</td></tr>`).join('')}</table>`;
+    }
+    return html;
+  }
+
+  root.addEventListener('mousemove', e => {
+    const t = e.target.closest('[data-tip]'), wrap = e.target.closest('.topo-canvas');
+    if (!t || !wrap || drag?.moved) { tip.hidden = true; return; }
+    const n = wrap._site.byId.get(t.dataset.tip);
+    if (!n) { tip.hidden = true; return; }
+    if (tip.dataset.for !== t.dataset.tip + (t.dataset.tipLink || '')) { tip.innerHTML = tipHtml(n, wrap._site.byId, !!t.dataset.tipLink); tip.dataset.for = t.dataset.tip + (t.dataset.tipLink || ''); }
+    tip.hidden = false;
+    const r = tip.getBoundingClientRect();
+    tip.style.left = Math.min(innerWidth - r.width - 12, e.clientX + 14) + 'px';
+    tip.style.top = Math.min(innerHeight - r.height - 12, e.clientY + 14) + 'px';
+  });
+  root.addEventListener('mouseleave', () => { tip.hidden = true; });
+
+  document.querySelector('[data-topo-refresh]').addEventListener('click', load);
+  [optAps, optOff, optAnim].forEach(o => o.addEventListener('change', () => data && render()));
+  optAuto.addEventListener('change', () => { clearInterval(timer); if (optAuto.checked) timer = setInterval(() => { if (!document.hidden) load(); }, 30000); });
+  load();
+})();

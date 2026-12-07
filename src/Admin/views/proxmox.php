@@ -29,8 +29,12 @@
 </table></div>
 <?php endif; ?>
 
-<h2><?= $f['orig'] !== '' ? 'แก้ไข ' . h($f['orig']) : 'เพิ่มเครื่อง' ?></h2>
+<?php $isEdit = $f['orig'] !== ''; ?>
+<details class="addform" id="form"<?= $isEdit || $add || (!$hosts && !$legacy) ? ' open' : '' ?>>
+<summary class="btn sm">+ เพิ่มเครื่อง</summary>
 <form method="post" action="<?= h($app->url('proxmoxsave')) ?>" class="card">
+  <div class="addhead"><b><?= $isEdit ? 'แก้ไข ' . h($f['orig']) : 'เพิ่มเครื่อง Proxmox' ?></b>
+    <?php if ($isEdit): ?><a class="x" href="<?= h($app->url('proxmox')) ?>" aria-label="ปิด">×</a><?php else: ?><button type="button" class="x" data-addform-close aria-label="ปิด">×</button><?php endif; ?></div>
   <input type="hidden" name="_csrf" value="<?= h($app->csrf()) ?>">
   <input type="hidden" name="orig" value="<?= h($f['orig']) ?>">
   <div class="grid">
@@ -45,8 +49,9 @@
     <label>SSH user@host (เว้นว่าง = root@ host ของ URL)<input name="ssh" value="<?= h($f['ssh'] ?? '') ?>" placeholder="root@192.168.1.11"></label>
     <label>ไฟล์ SSH private key<input name="ssh_key" value="<?= h($f['ssh_key'] ?? '') ?>" placeholder="<?= h($keyPath) ?>"></label>
   </div>
-  <div class="btns"><button class="btn" type="submit">บันทึก</button><?php if ($f['orig'] !== ''): ?><a class="btn sec" href="<?= h($app->url('proxmox')) ?>">ยกเลิก</a><?php endif; ?></div>
+  <div class="btns"><button class="btn" type="submit">บันทึก</button><?php if ($isEdit): ?><a class="btn sec" href="<?= h($app->url('proxmox')) ?>">ยกเลิก</a><?php else: ?><button type="button" class="btn sec" data-addform-close>ยกเลิก</button><?php endif; ?></div>
 </form>
+</details>
 
 <h2>วิธีตั้งค่า</h2>
 <details>
