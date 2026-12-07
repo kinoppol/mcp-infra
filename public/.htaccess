@@ -1,12 +1,22 @@
 # ราก .htaccess สั่ง Require all denied ไว้ — เปิดเฉพาะ public/ ให้เข้าถึงได้
-Require all granted
+<IfModule mod_authz_core.c>
+  Require all granted
+</IfModule>
 
-# ส่ง Authorization header ต่อให้ PHP (Apache บางเครื่องตัดทิ้ง)
-RewriteEngine On
-RewriteCond %{HTTP:Authorization} .
-RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
-# หน้าจัดการ /admin ใช้ front controller ของตัวเอง
-RewriteRule ^admin(/|$) - [L]
-RewriteCond %{REQUEST_FILENAME} !-f
-RewriteRule ^ index.php [QSA,L]
-Options -Indexes
+# ทุกคำสั่งครอบด้วย IfModule — ถ้าเครื่องไม่ได้เปิดโมดูล จะไม่เกิด HTTP 500
+# (ไม่ใส่ Options -Indexes เพราะ AllowOverride ของหลายเครื่องไม่อนุญาต → 500; ปิด directory listing ที่ Apache config แทน)
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  # ส่ง Authorization header ต่อให้ PHP (Apache บางเครื่องตัดทิ้ง)
+  RewriteCond %{HTTP:Authorization} .
+  RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+  # หน้าจัดการ /admin ใช้ front controller ของตัวเอง
+  RewriteRule ^admin(/|$) - [L]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteRule ^ index.php [QSA,L]
+</IfModule>
+<IfModule !mod_rewrite.c>
+  <IfModule mod_setenvif.c>
+    SetEnvIf Authorization "(.+)" HTTP_AUTHORIZATION=$1
+  </IfModule>
+</IfModule>
