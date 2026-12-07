@@ -1,4 +1,4 @@
 # มีรหัสผ่าน / token / SSH key — ห้าม commit
-config.php
-logs/
+/config.php
+/logs/
 .mcp.json
