@@ -653,7 +653,12 @@ final class App
         $ssh = trim((string)($_POST['ssh'] ?? ''));
         $key = trim((string)($_POST['ssh_key'] ?? ''));
         if ($ssh !== '' && !preg_match('/^[A-Za-z0-9._-]+@[A-Za-z0-9.:_-]+$/', $ssh)) $errs[] = 'SSH ต้องเป็นแบบ user@host เช่น root@192.168.1.11';
-        if ($key !== '' && !is_file($key)) $errs[] = 'ไม่พบไฟล์ SSH key: ' . $key;
+        $keyWarn = '';
+        if ($key !== '' && !is_file($key)) {   // เช่น path ของ Windows ที่นำเข้ามาบน Linux → ใช้ไฟล์ชื่อเดียวกันใน logs/ หรือล้างทิ้ง
+            $mapped = $this->localKey($key);
+            if ($mapped === '') $keyWarn = ' · ไม่พบไฟล์ SSH key ' . $key . ' บนเครื่องนี้ จึงล้างค่าไว้ (SSH ใช้ไม่ได้จนกว่าจะสร้าง key ใหม่)';
+            $key = $mapped;
+        }
         if ($errs) { $this->flash('err', implode(' • ', $errs)); $this->redirect('proxmox', $orig !== '' ? ['edit' => $orig] : ['add' => 1]); }
 
         $entry = ['url' => $url, 'token_id' => $tid, 'token_secret' => $sec !== '' ? $sec : (string)($hosts[$orig]['token_secret'] ?? ''), 'verify_ssl' => isset($_POST['verify_ssl'])];
@@ -666,7 +671,7 @@ final class App
             $this->flash('err', 'เขียน config.php ไม่ได้ — ตรวจสิทธิ์การเขียนไฟล์');
         } else {
             $this->store()->log((string)$_SESSION['user'], 'pve_host_save', $name . ' ' . $url);
-            $this->flash('ok', "บันทึกเครื่อง $name แล้ว — Claude จะเห็นใน tool pve_* (ค่า host=\"$name\") ตั้งแต่การเรียกครั้งถัดไป");
+            $this->flash('ok', "บันทึกเครื่อง $name แล้ว — Claude จะเห็นใน tool pve_* (ค่า host=\"$name\") ตั้งแต่การเรียกครั้งถัดไป" . $keyWarn);
         }
         $this->redirect('proxmox');
     }
@@ -982,6 +987,15 @@ final class App
         return $k;
     }
 
+    /** path ของ SSH key ที่ใช้ได้บนเครื่องนี้: ไฟล์เดิม หรือไฟล์ชื่อเดียวกันใน logs/ — ไม่พบ = '' */
+    private function localKey(string $path): string
+    {
+        if ($path === '' || is_file($path)) return $path;
+        $base = basename(str_replace(chr(92), '/', $path));
+        $local = $this->root . '/logs/' . $base;
+        return $base !== '' && is_file($local) ? str_replace('/', DIRECTORY_SEPARATOR, $local) : '';
+    }
+
     private function pageNetExport(): never
     {
         if (!class_exists(\ZipArchive::class)) {
@@ -1051,6 +1065,10 @@ final class App
                 $name = (string)$name;
                 if (!preg_match('/^[A-Za-z0-9_-]{1,32}$/', $name) || !is_array($entry) || !preg_match('#^(https?|apis?)://[^\s]+$#i', (string)($entry['url'] ?? ''))) { $bad[] = "$label $name"; continue; }
                 $entry = array_filter($entry, fn($v) => is_scalar($v));   // รับเฉพาะค่าธรรมดา
+                if (isset($entry['ssh_key']) && $entry['ssh_key'] !== '') {   // path จากเครื่องอื่น (เช่น Windows) อาจไม่มีบนเครื่องนี้
+                    $entry['ssh_key'] = $this->localKey((string)$entry['ssh_key']);
+                    if ($entry['ssh_key'] === '') unset($entry['ssh_key']);
+                }
                 if (isset($cur[$name])) {
                     if (!$overwrite) { $skipped++; continue; }
                     $updated++;
