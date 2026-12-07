@@ -1,0 +1,4 @@
+-- 2FA (TOTP) และรหัสสำรอง
+ALTER TABLE mgr_users ADD COLUMN IF NOT EXISTS totp_secret VARCHAR(255) NULL;
+ALTER TABLE mgr_users ADD COLUMN IF NOT EXISTS totp_last_step BIGINT NULL;
+ALTER TABLE mgr_users ADD COLUMN IF NOT EXISTS totp_recovery TEXT NULL;

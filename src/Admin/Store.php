@@ -28,7 +28,7 @@ final class Store
         return new \PDO($dsn, $user, $pass, [\PDO::ATTR_ERRMODE => \PDO::ERRMODE_EXCEPTION, \PDO::ATTR_DEFAULT_FETCH_MODE => \PDO::FETCH_ASSOC, \PDO::ATTR_TIMEOUT => 5]);
     }
 
-    /** รัน sql/manager.sql (CREATE TABLE IF NOT EXISTS — รันซ้ำได้) */
+    /** รันไฟล์ SQL ทั้งไฟล์ (คงไว้สำหรับไฟล์อื่น — โครงสร้างของระบบจัดการใช้ Migrator) */
     public static function migrate(\PDO $db, string $file): void
     {
         $sql = (string)file_get_contents($file);
@@ -72,7 +72,7 @@ final class Store
         if (!$this->db->query("SHOW COLUMNS FROM mgr_users LIKE 'role'")->fetchColumn()
             || !$this->db->query("SHOW TABLES LIKE 'mgr_tokens'")->fetchColumn()
             || !$this->db->query("SHOW TABLES LIKE 'mgr_user_devices'")->fetchColumn()) {
-            self::migrate($this->db, dirname(__DIR__, 2) . '/sql/manager.sql');
+            Migrator::for($this->db, dirname(__DIR__, 2))->upgrade('auto');
         }
         $done = true;
     }
@@ -206,7 +206,7 @@ final class Store
     /** เพิ่มคอลัมน์ 2FA ถ้ายังไม่มี (ฐานข้อมูลเดิมก่อนมีฟีเจอร์นี้) */
     public function ensure2fa(string $root): void
     {
-        if (!$this->db->query("SHOW COLUMNS FROM mgr_users LIKE 'totp_secret'")->fetchColumn()) self::migrate($this->db, $root . '/sql/manager.sql');
+        if (!$this->db->query("SHOW COLUMNS FROM mgr_users LIKE 'totp_secret'")->fetchColumn()) Migrator::for($this->db, $root)->upgrade('auto');
     }
 
     /** $secretEnc = null คือปิด 2FA · $recovery = รายการ hash ของรหัสสำรอง */

@@ -1,0 +1,45 @@
+-- ตารางหลัก: ผู้ใช้, รายการ MCP Server, ประวัติการทำงาน
+CREATE TABLE IF NOT EXISTS mgr_users (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  username VARCHAR(64) NOT NULL,
+  password_hash VARCHAR(255) NOT NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_login_at DATETIME NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mgr_servers (
+  id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  name VARCHAR(64) NOT NULL,
+  description VARCHAR(255) NOT NULL DEFAULT '',
+  transport ENUM('stdio','http') NOT NULL DEFAULT 'stdio',
+  command VARCHAR(500) NOT NULL DEFAULT '',
+  args TEXT NULL,
+  env TEXT NULL,
+  url VARCHAR(500) NOT NULL DEFAULT '',
+  headers TEXT NULL,
+  verify_ssl TINYINT(1) NOT NULL DEFAULT 1,
+  enabled TINYINT(1) NOT NULL DEFAULT 1,
+  last_status VARCHAR(16) NOT NULL DEFAULT 'unknown',
+  last_message VARCHAR(500) NOT NULL DEFAULT '',
+  last_tools INT NOT NULL DEFAULT 0,
+  last_checked_at DATETIME NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_name (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS mgr_run_log (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  username VARCHAR(64) NOT NULL DEFAULT '',
+  action VARCHAR(64) NOT NULL,
+  detail VARCHAR(255) NOT NULL DEFAULT '',
+  exit_code INT NULL,
+  output MEDIUMTEXT NULL,
+  client_ip VARCHAR(45) NOT NULL DEFAULT '',
+  PRIMARY KEY (id),
+  KEY idx_created (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

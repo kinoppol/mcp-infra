@@ -15,8 +15,8 @@ final class App
     private const PAGES = [
         'login', 'logout', 'setup', 'dashboard', 'requirements', 'servers', 'server', 'serverform', 'serversave', 'serverdelete',
         'servertoggle', 'servertest', 'run', 'presets', 'mobile', 'history', 'account', 'exportjson',
-        'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest', 'network', 'netsave', 'netdelete', 'nettest', 'netcloudkey', 'tools', 'toolssave',
-        'topology', 'topodata', 'alerts',
+        'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest', 'network', 'netsave', 'netdelete', 'nettest', 'netcloudkey', 'netexport', 'netimport', 'tools', 'toolssave',
+        'topology', 'topodata', 'alerts', 'database', 'dbmigrate', 'dbaccept', 'dbbackup',
         'ai', 'aisend', 'aiapprove', 'aichatdelete', 'aiautoclear',
         'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
         'users', 'usersave', 'userdelete', 'tokencreate', 'tokendelete',
@@ -25,9 +25,9 @@ final class App
     /** หน้าที่เฉพาะ admin: ตั้งค่าระบบ, ดู/แก้ secret, รันคำสั่งบนเซิร์ฟเวอร์, จัดการผู้ใช้ */
     private const ADMIN_ONLY = [
         'requirements', 'run', 'servers', 'server', 'serverform', 'serversave', 'serverdelete', 'servertoggle', 'servertest', 'exportjson', 'presets',
-        'proxmox', 'proxmoxsave', 'proxmoxdelete', 'netsave', 'netdelete', 'netcloudkey', 'toolssave',
+        'proxmox', 'proxmoxsave', 'proxmoxdelete', 'netsave', 'netdelete', 'netcloudkey', 'netexport', 'netimport', 'toolssave',
         'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
-        'users', 'usersave', 'userdelete',
+        'users', 'usersave', 'userdelete', 'database', 'dbmigrate', 'dbaccept', 'dbbackup',
     ];
     /** ผู้ใช้ที่ล็อกอินอยู่ (โหลดจากฐานข้อมูลทุกคำขอ — ปิดใช้งาน/เปลี่ยนบทบาทมีผลทันที) */
     private ?array $me = null;
@@ -55,7 +55,7 @@ final class App
         if (!in_array($p, self::PAGES, true)) $p = 'dashboard';
 
         try {
-            $installed = Store::configured($this->cfg);
+            $installed = $this->installed();
             if (!$installed && $p !== 'setup') $this->redirect('setup');
             if ($installed && $p === 'setup') $this->redirect('login');
             if ($installed && !in_array($p, self::PUBLIC, true) && empty($_SESSION['uid'])) $this->redirect('login');
@@ -79,7 +79,13 @@ final class App
             $this->{'page' . $p}();
         } catch (\Throwable $e) {
             error_log('[admin] ' . $e);
-            $this->render('error', ['title' => 'เกิดข้อผิดพลาด', 'message' => $e->getMessage()], 500);
+            try {
+                while (ob_get_level() > 0) ob_end_clean();
+                $this->render('error', ['title' => 'เกิดข้อผิดพลาด', 'message' => $e->getMessage()], 500, !empty($this->me));
+            } catch (\Throwable $e2) {
+                error_log('[admin] render error: ' . $e2);
+                throw $e;   // index.php แสดงข้อความแบบเรียบ
+            }
         }
     }
 
@@ -128,7 +134,7 @@ final class App
         $_SESSION['uid'] = (int)$u['id'];
         $_SESSION['user'] = $u['username'];
         $this->store()->touchLogin((int)$u['id']);
-        Store::migrate($this->store()->db, $this->root . '/sql/manager.sql');   // เพิ่มตาราง/คอลัมน์ใหม่ของเวอร์ชันถัดไปอัตโนมัติ
+        Migrator::for($this->store()->db, $this->root)->upgrade('login: ' . $u['username']);   // รัน migration ใหม่ของเวอร์ชันถัดไปอัตโนมัติ
         $this->redirect('dashboard');
     }
 
@@ -375,7 +381,8 @@ final class App
                     throw new \RuntimeException('สร้างฐานข้อมูลไม่ได้ (' . $e->getMessage() . ') — ให้สร้างเองด้วยคำสั่ง: CREATE DATABASE `' . $f['name'] . '` CHARACTER SET utf8mb4; แล้วลองใหม่');
                 }
                 $pdo->exec('USE `' . $f['name'] . '`');
-                Store::migrate($pdo, $this->root . '/sql/manager.sql');
+                $mr = Migrator::for($pdo, $this->root)->migrate('setup');
+                if (!$mr['ok']) throw new \RuntimeException('สร้างตารางไม่สำเร็จ: ' . $mr['error']);
                 $store = new Store($pdo);
                 if ($store->userCount() > 0) throw new \RuntimeException('ฐานข้อมูลนี้มีผู้ใช้อยู่แล้ว — ใช้ชื่อฐานข้อมูลอื่น หรือลบตาราง mgr_* ก่อน');
                 $uid = $store->createUser($f['admin'], $pw);
@@ -433,6 +440,60 @@ final class App
     private function pageRequirements(): void
     {
         $this->render('requirements', ['title' => 'ตรวจสอบ Package และการติดตั้ง', 'req' => $this->requirements()->all(), 'cmds' => Commands::all()]);
+    }
+
+    private function migrator(): Migrator
+    {
+        return Migrator::for($this->store()->db, $this->root);
+    }
+
+    /** ระบบ › ฐานข้อมูล: สถานะ migration, ตรวจโครงสร้าง, สำรองข้อมูล */
+    private function pageDatabase(): void
+    {
+        $m = $this->migrator();
+        $this->render('database', ['title' => 'ฐานข้อมูล', 'status' => $m->status(), 'check' => $m->schemaCheck(), 'info' => $m->info(),
+            'hasTable' => $m->hasTable(), 'cfgDb' => ['host' => (string)$this->cfg->get('MGR_DB_HOST', '127.0.0.1'), 'port' => (int)$this->cfg->get('MGR_DB_PORT', 3306), 'user' => (string)$this->cfg->get('MGR_DB_USER', '')],
+            'history' => array_values(array_filter($this->store()->recentLog(300), fn($r) => in_array($r['action'], ['db_migrate', 'db_backup', 'db_accept'], true)))]);
+    }
+
+    private function pageDbMigrate(): never
+    {
+        $user = (string)$_SESSION['user'];
+        $before = $this->migrator()->pending();
+        $repair = !empty($_POST['repair']);
+        $r = $this->migrator()->migrate($user, $repair);
+        $names = implode(', ', array_map(fn($x) => $x['version'] . '_' . $x['name'], $r['ran']));
+        $this->store()->log($user, 'db_migrate', ($repair ? 'ซ่อมโครงสร้าง: ' : '') . ($r['ok'] ? 'รัน ' . count($r['ran']) . ' รายการ' : 'ผิดพลาด'), $r['ok'] ? 0 : 1,
+            ($names !== '' ? 'สำเร็จ: ' . $names . "\n" : '') . ($r['error'] !== '' ? 'ผิดพลาด: ' . $r['error'] : ''));
+        if (!$r['ok']) $this->flash('err', 'Migration ไม่สำเร็จ — ' . $r['error'] . ($r['ran'] ? ' (รันสำเร็จก่อนหน้า: ' . $names . ')' : ''));
+        elseif ($repair) $this->flash('ok', 'รันทุกไฟล์ซ้ำแล้ว ' . count($r['ran']) . ' รายการ — ดูผลตรวจโครงสร้างด้านล่าง');
+        else $this->flash('ok', $r['ran'] ? 'รัน migration สำเร็จ ' . count($r['ran']) . ' รายการ: ' . $names : ($before ? 'ไม่มีรายการที่ต้องรัน' : 'โครงสร้างเป็นเวอร์ชันล่าสุดแล้ว'));
+        $this->redirect('database');
+    }
+
+    private function pageDbAccept(): never
+    {
+        $v = (string)($_POST['version'] ?? '');
+        $ok = preg_match('/^\d{4}$/', $v) && $this->migrator()->accept($v);
+        if ($ok) $this->store()->log((string)$_SESSION['user'], 'db_accept', "ยอมรับ checksum ใหม่ของ $v");
+        $this->flash($ok ? 'ok' : 'err', $ok ? "บันทึก checksum ใหม่ของ $v แล้ว" : 'ไม่พบ migration นี้');
+        $this->redirect('database');
+    }
+
+    /** ดาวน์โหลดไฟล์สำรอง .sql (stream ทีละส่วน ไม่โหลดทั้งก้อนเข้าหน่วยความจำ) */
+    private function pageDbBackup(): never
+    {
+        session_write_close();
+        @set_time_limit(300);
+        $m = $this->migrator();
+        $name = (string)$this->store()->db->query('SELECT DATABASE()')->fetchColumn();
+        $this->store()->log((string)$_SESSION['user'], 'db_backup', 'ดาวน์โหลดไฟล์สำรอง ' . $name);
+        while (ob_get_level()) ob_end_clean();
+        header('Content-Type: application/sql; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . preg_replace('/[^A-Za-z0-9_-]/', '', $name) . '-' . date('Ymd-His') . '.sql"');
+        header('Cache-Control: no-store');
+        $m->dump(function (string $s): void { echo $s; flush(); });
+        exit;
     }
 
     private function pageHistory(): void
@@ -897,6 +958,10 @@ final class App
                 foreach ($this->ai()->providers() as $p) {
                     if ($p['enabled'] && $p['last_status'] === 'error') $add('bad', "ผู้ให้บริการ AI {$p['name']} ผิดพลาด", (string)$p['last_message'], $this->url('aiproviders', ['id' => $p['id']]));
                 }
+                $mg = $this->migrator(); $pend = $mg->pending(); $sc = $mg->schemaCheck();
+                $miss = array_merge($sc['missing_tables'], $sc['missing_columns']);
+                if ($miss) $add('bad', 'โครงสร้างฐานข้อมูลไม่ครบ', 'ขาด ' . implode(', ', array_slice($miss, 0, 6)) . (count($miss) > 6 ? ' …' : ''), $this->url('database'));
+                elseif ($pend) $add('warn', 'มี migration ฐานข้อมูลรอรัน ' . count($pend) . ' รายการ', implode(', ', $pend), $this->url('database'));
                 $cfgFile = $this->root . '/config.php';
                 if (!(is_writable($cfgFile) || (!is_file($cfgFile) && is_writable($this->root)))) $add('warn', 'เขียน config.php ไม่ได้', 'บันทึกการตั้งค่าอุปกรณ์จากหน้าเว็บจะไม่สำเร็จ', $this->url('requirements'));
             }
@@ -906,6 +971,98 @@ final class App
         }
         usort($out, fn($a, $b) => [$a['level'] !== 'bad', -$a['at']] <=> [$b['level'] !== 'bad', -$b['at']]);
         $this->json(['ok' => true, 'items' => $out, 'devtest' => (bool)$ds]);
+    }
+
+    // ======================================= ส่งออก / นำเข้าข้อมูลการเชื่อมต่ออุปกรณ์ (zip)
+    /** คีย์ config ที่เก็บการเชื่อมต่ออุปกรณ์ => ชนิด */
+    private function devKeys(): array
+    {
+        $k = ['PVE_HOSTS' => 'Proxmox VE'];
+        foreach (self::NET as $def) $k[$def[1]] = $def[0];
+        return $k;
+    }
+
+    private function pageNetExport(): never
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') $this->fail(405, 'ใช้ POST');
+        if (!class_exists(\ZipArchive::class)) $this->fail(500, 'PHP ไม่มีส่วนขยาย zip');
+        $pass = (string)($_POST['password'] ?? '');
+        $data = [];
+        $count = 0;
+        foreach ($this->devKeys() as $key => $label) {
+            $data[$key] = (array)$this->cfg->get($key, []);
+            $count += count($data[$key]);
+        }
+        $cloud = (string)$this->cfg->get('UNIFI_SITE_MANAGER_KEY', '');
+        if ($cloud !== '') $data['UNIFI_SITE_MANAGER_KEY'] = $cloud;
+        $manifest = ['format' => 'mcp-infra-devices', 'version' => 1, 'exported_at' => date('c'), 'exported_by' => (string)$_SESSION['user'],
+            'devices' => $count, 'encrypted' => $pass !== ''];
+        $tmp = tempnam(sys_get_temp_dir(), 'devx');
+        $zip = new \ZipArchive();
+        if ($zip->open($tmp, \ZipArchive::OVERWRITE) !== true) $this->fail(500, 'สร้างไฟล์ zip ไม่ได้');
+        $zip->addFromString('manifest.json', json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        $zip->addFromString('devices.json', json_encode($data, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        if ($pass !== '') {
+            $zip->setPassword($pass);
+            $zip->setEncryptionName('devices.json', \ZipArchive::EM_AES_256);
+        }
+        $zip->close();
+        $this->store()->log((string)$_SESSION['user'], 'net_export', "$count devices" . ($pass !== '' ? ' (AES-256)' : ''));
+        header('Content-Type: application/zip');
+        header('Content-Disposition: attachment; filename="mcp-devices-' . date('Ymd-His') . '.zip"');
+        header('Content-Length: ' . filesize($tmp));
+        readfile($tmp);
+        @unlink($tmp);
+        exit;
+    }
+
+    private function pageNetImport(): never
+    {
+        $f = $_FILES['file'] ?? null;
+        if (!$f || ($f['error'] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) { $this->flash('err', 'อัปโหลดไฟล์ไม่สำเร็จ'); $this->redirect('network'); }
+        if ($f['size'] > 2 * 1024 * 1024) { $this->flash('err', 'ไฟล์ใหญ่เกิน 2 MB'); $this->redirect('network'); }
+        $zip = new \ZipArchive();
+        if ($zip->open($f['tmp_name'], \ZipArchive::RDONLY) !== true) { $this->flash('err', 'ไฟล์ไม่ใช่ zip ที่ถูกต้อง'); $this->redirect('network'); }
+        $pass = (string)($_POST['password'] ?? '');
+        if ($pass !== '') $zip->setPassword($pass);
+        $st = $zip->statName('devices.json');
+        if (!$st || $st['size'] > 2 * 1024 * 1024) { $zip->close(); $this->flash('err', 'ไม่พบ devices.json ในไฟล์ zip (ไม่ใช่ไฟล์ที่ส่งออกจากระบบนี้)'); $this->redirect('network'); }
+        $raw = $zip->getFromName('devices.json');
+        $zip->close();
+        if ($raw === false) { $this->flash('err', $st['encryption_method'] ? 'ไฟล์เข้ารหัสไว้ — รหัสผ่านไม่ถูกต้องหรือไม่ได้ใส่' : 'อ่าน devices.json ไม่ได้'); $this->redirect('network'); }
+        $data = json_decode($raw, true);
+        if (!is_array($data)) { $this->flash('err', 'devices.json ไม่ใช่ JSON ที่ถูกต้อง'); $this->redirect('network'); }
+
+        $replace = ($_POST['mode'] ?? 'merge') === 'replace';
+        $overwrite = isset($_POST['overwrite']);
+        $changes = []; $added = 0; $updated = 0; $skipped = 0; $bad = [];
+        foreach ($this->devKeys() as $key => $label) {
+            if (!isset($data[$key])) { if ($replace) $changes[$key] = []; continue; }
+            if (!is_array($data[$key])) { $bad[] = $label; continue; }
+            $cur = $replace ? [] : (array)$this->cfg->get($key, []);
+            foreach ($data[$key] as $name => $entry) {
+                $name = (string)$name;
+                if (!preg_match('/^[A-Za-z0-9_-]{1,32}$/', $name) || !is_array($entry) || !preg_match('#^(https?|apis?)://[^\s]+$#i', (string)($entry['url'] ?? ''))) { $bad[] = "$label $name"; continue; }
+                $entry = array_filter($entry, fn($v) => is_scalar($v));   // รับเฉพาะค่าธรรมดา
+                if (isset($cur[$name])) {
+                    if (!$overwrite) { $skipped++; continue; }
+                    $updated++;
+                } else $added++;
+                $cur[$name] = $entry;
+            }
+            ksort($cur);
+            $changes[$key] = $cur;
+        }
+        if (isset($data['UNIFI_SITE_MANAGER_KEY']) && is_string($data['UNIFI_SITE_MANAGER_KEY'])
+            && ($replace || $overwrite || (string)$this->cfg->get('UNIFI_SITE_MANAGER_KEY', '') === '')) {
+            $changes['UNIFI_SITE_MANAGER_KEY'] = $data['UNIFI_SITE_MANAGER_KEY'];
+        } elseif ($replace) $changes['UNIFI_SITE_MANAGER_KEY'] = '';
+
+        if (!ConfigWriter::save($this->root, $changes)) { $this->flash('err', 'เขียน config.php ไม่ได้ — ตรวจสิทธิ์การเขียนไฟล์'); $this->redirect('network'); }
+        $msg = ($replace ? 'แทนที่ทั้งหมด' : 'ผสาน') . " — เพิ่ม $added · อัปเดต $updated · ข้าม (ชื่อซ้ำ) $skipped";
+        $this->store()->log((string)$_SESSION['user'], 'net_import', $msg . ($bad ? ' · ไม่ถูกต้อง ' . count($bad) : ''));
+        $this->flash($bad ? 'err' : 'ok', 'นำเข้าแล้ว: ' . $msg . ($bad ? ' · ข้ามรายการไม่ถูกต้อง: ' . implode(', ', array_slice($bad, 0, 10)) : ''));
+        $this->redirect('network');
     }
 
     private function pageNetCloudKey(): void
@@ -1153,6 +1310,19 @@ final class App
     }
 
     // =================================================================== helpers
+    /** ติดตั้งแล้ว = มีค่าฐานข้อมูลใน config, เชื่อมต่อได้ และมีผู้ใช้อย่างน้อย 1 คน */
+    private function installed(): bool
+    {
+        if (!Store::configured($this->cfg) || !extension_loaded('pdo_mysql')) return false;
+        try {
+            return $this->store()->userCount() > 0;
+        } catch (\Throwable $e) {
+            error_log('[admin] not installed / DB unavailable: ' . $e->getMessage());
+            $this->store = null;
+            return false;
+        }
+    }
+
     private function store(): Store
     {
         return $this->store ??= new Store(Store::connect($this->cfg));

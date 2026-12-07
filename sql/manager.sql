@@ -1,5 +1,5 @@
 -- ตารางของระบบจัดการ MCP Server (MariaDB 10+)
--- ฐานข้อมูลถูกสร้าง/นำเข้าอัตโนมัติจากหน้า Setup (public/admin) — ไฟล์นี้ใช้ import เองได้เช่นกัน
+-- โครงสร้างเต็มสำหรับ import เอง — ระบบใช้ไฟล์ใน sql/migrations/ (หน้า ระบบ › ฐานข้อมูล) ถ้าเพิ่มตาราง/คอลัมน์ ให้เพิ่ม migration ใหม่และแก้ไฟล์นี้ให้ตรงกัน
 CREATE TABLE IF NOT EXISTS mgr_users (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
   username VARCHAR(64) NOT NULL,
@@ -109,8 +109,6 @@ CREATE TABLE IF NOT EXISTS mgr_ai_models (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 -- ขนาด context ของโมเดล (token) — เรียนรู้อัตโนมัติจาก error ของผู้ให้บริการ หรือกรอกเองในหน้า ผู้ให้บริการ AI
 ALTER TABLE mgr_ai_models ADD COLUMN IF NOT EXISTS context_window INT UNSIGNED NULL;
--- อนุมัติ tool แก้ไขระบบล่วงหน้าจนจบงานปัจจุบัน (ล้างเมื่อผู้ใช้ส่งข้อความใหม่)
-ALTER TABLE mgr_ai_chats ADD COLUMN IF NOT EXISTS auto_approve TEXT NULL;
 
 CREATE TABLE IF NOT EXISTS mgr_ai_chats (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -126,6 +124,8 @@ CREATE TABLE IF NOT EXISTS mgr_ai_chats (
   PRIMARY KEY (id),
   KEY idx_user (user_id, updated_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+-- อนุมัติ tool แก้ไขระบบล่วงหน้าจนจบงานปัจจุบัน (ล้างเมื่อผู้ใช้ส่งข้อความใหม่)
+ALTER TABLE mgr_ai_chats ADD COLUMN IF NOT EXISTS auto_approve TEXT NULL;
 
 CREATE TABLE IF NOT EXISTS mgr_ai_messages (
   id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,

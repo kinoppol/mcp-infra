@@ -10,10 +10,10 @@ $nav = [
     'network'   => ['เครือข่าย',     ['network' => 'อุปกรณ์เครือข่าย', 'topology' => 'ผังเครือข่าย']],
     'proxmox'   => ['Proxmox',     ['proxmox' => 'เครื่อง Proxmox']],
     'servers'   => ['MCP Server',  ['servers' => 'เซิร์ฟเวอร์', 'tools' => 'เปิด/ปิด tool', 'presets' => 'เทมเพลต', 'mobile' => 'เชื่อม Claude มือถือ']],
-    'users'     => ['ระบบ',        ['users' => 'ผู้ใช้งาน', 'requirements' => 'ตรวจ Package', 'account' => 'บัญชีของฉัน']],
+    'users'     => ['ระบบ',        ['users' => 'ผู้ใช้งาน', 'requirements' => 'ตรวจ Package', 'database' => 'ฐานข้อมูล', 'account' => 'บัญชีของฉัน']],
 ];
 if ($isLoggedIn && !$app->isAdmin()) {   // ซ่อนหน้าที่เฉพาะ admin
-    $adminOnly = array_flip(['aiproviders', 'servers', 'presets', 'users', 'requirements', 'proxmox']);
+    $adminOnly = array_flip(['aiproviders', 'servers', 'presets', 'users', 'requirements', 'database', 'proxmox']);
     foreach ($nav as $k => [$lbl, $items]) {
         $items = array_diff_key($items, $adminOnly);
         unset($nav[$k]);

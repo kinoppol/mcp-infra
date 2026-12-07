@@ -18,7 +18,8 @@
 | `src/Admin/AiClient.php` | เรียก LLM 2 รูปแบบ: Anthropic Messages API และ OpenAI-compatible + presets ผู้ให้บริการ |
 | `src/Admin/AiAgent.php` | วนรอบ tool-use, หยุดรออนุมัติเมื่อเป็น tool ที่แก้ไขระบบ |
 | `src/Admin/AiStore.php` | ตาราง `mgr_ai_*`, เข้ารหัส API key (AES-256-GCM, key อยู่ที่ `logs/ai-secret.key`) |
-| `sql/manager.sql` | ตารางของหน้าจัดการ (migrate อัตโนมัติตอนล็อกอิน / เปิดหน้า AI) |
+| `sql/migrations/` | migration ฐานข้อมูลแบบมีเวอร์ชัน (รันอัตโนมัติตอนล็อกอิน / จัดการที่ ระบบ › ฐานข้อมูล) |
+| `sql/manager.sql` | โครงสร้างเต็มสำหรับ import เอง — ต้องแก้ให้ตรงกับ migration |
 | `public/admin/assets/ai.js` | UI แชตและหน้าผู้ให้บริการ (CSP: ห้าม inline script) |
 
 ## ผู้ช่วย AI — การทำงาน

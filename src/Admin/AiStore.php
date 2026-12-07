@@ -14,7 +14,7 @@ final class AiStore
         if (!$this->db->query("SHOW TABLES LIKE 'mgr_ai_providers'")->fetchColumn()
             || !$this->db->query("SHOW COLUMNS FROM mgr_ai_models LIKE 'context_window'")->fetchColumn()
             || !$this->db->query("SHOW COLUMNS FROM mgr_ai_chats LIKE 'auto_approve'")->fetchColumn()) {
-            Store::migrate($this->db, $this->root . '/sql/manager.sql');
+            Migrator::for($this->db, $this->root)->upgrade('auto');
         }
     }
 

@@ -130,3 +130,37 @@ $kinds = ['pfsense' => 'firewall', 'omada' => 'WiFi controller', 'unifi' => 'WiF
   </details>
 </div>
 <?php endif; ?>
+<?php if ($isAdmin): ?>
+<div class="card" id="backup">
+  <div class="bar"><span><b>ส่งออก / นำเข้าการเชื่อมต่ออุปกรณ์</b> <span class="muted small">ไฟล์ .zip รวม Proxmox, pfSense, MikroTik, Omada, UniFi และ Site Manager key</span></span></div>
+  <div class="btns">
+  <details class="addform" id="bk-exp">
+  <summary class="btn sm">⬇ ส่งออก .zip</summary>
+  <div>
+  <p class="help">ไฟล์มี secret (token / รหัสผ่าน / API key) — ควรตั้งรหัสผ่านเพื่อเข้ารหัส AES-256 และเก็บไฟล์ในที่ปลอดภัย</p>
+  <form method="post" action="<?= h($app->url('netexport')) ?>" class="btns">
+    <?= $csrf ?>
+    <input type="password" name="password" autocomplete="new-password" placeholder="รหัสผ่าน zip (แนะนำ)" style="max-width:240px">
+    <button class="btn sm">ดาวน์โหลด</button>
+    <button type="button" class="btn sm sec" data-addform-close>ยกเลิก</button>
+  </form>
+  </div>
+  </details>
+  <details class="addform" id="bk-imp">
+  <summary class="btn sm sec">⬆ นำเข้า .zip</summary>
+  <div>
+  <form method="post" action="<?= h($app->url('netimport')) ?>" enctype="multipart/form-data" class="btns" data-confirm="นำเข้าการเชื่อมต่ออุปกรณ์จากไฟล์นี้?">
+    <?= $csrf ?>
+    <input type="file" name="file" accept=".zip,application/zip" required>
+    <input type="password" name="password" autocomplete="off" placeholder="รหัสผ่าน (ถ้ามี)" style="max-width:180px">
+    <select name="mode" style="max-width:200px"><option value="merge">ผสานกับของเดิม</option><option value="replace">แทนที่ทั้งหมด</option></select>
+    <label class="check"><input type="checkbox" name="overwrite"> เขียนทับชื่อที่ซ้ำ</label>
+    <button class="btn sm">นำเข้า</button>
+    <button type="button" class="btn sm sec" data-addform-close>ยกเลิก</button>
+  </form>
+  </div>
+  </details>
+  </div>
+</div>
+<?php endif; ?>
+
