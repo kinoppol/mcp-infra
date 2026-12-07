@@ -697,6 +697,14 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
       if (L.speed) rows.push(['ความเร็วลิงก์', L.speed + ' Mb/s · ใช้ ' + (util(L) * 100).toFixed(1) + '%']);
     }
     let html = `<b>${esc(n.name)}</b><table>${rows.map(r => `<tr><th>${esc(r[0])}</th><td>${esc(r[1])}</td></tr>`).join('')}</table>`;
+    if (!link && n.client_list && n.client_list.length) {
+      // client WiFi เรียงจากสัญญาณแย่สุด (หาเครื่องที่ต่อไกล/สัญญาณอ่อน)
+      const cl = [...n.client_list].sort((a, b) => (a.signal ?? 0) - (b.signal ?? 0)), max = 15;
+      const sig = s => s == null ? '-' : `<span class="${s < -75 ? 'errtext' : ''}">${s} dBm</span>`;
+      html += `<div class="small muted" style="margin-top:6px">ผู้ใช้ที่ต่อ (${cl.length}) · สัญญาณ</div><table>${cl.slice(0, max).map(c =>
+        `<tr><th>${esc(c.name)}</th><td>${sig(c.signal)} · ${esc(c.band)}${c.ssid ? ' · ' + esc(c.ssid) : ''}</td></tr>`).join('')}</table>`
+        + (cl.length > max ? `<div class="small muted">และอีก ${cl.length - max} เครื่อง</div>` : '');
+    }
     if (!link && n.ifaces && n.ifaces.some(i => i.rx_bps + i.tx_bps > 0)) {
       const top = n.ifaces.filter(i => i.rx_bps + i.tx_bps > 0).sort((a, b) => (b.rx_bps + b.tx_bps) - (a.rx_bps + a.tx_bps)).slice(0, 8);
       html += `<div class="small muted" style="margin-top:6px">interface (↓ รับ / ↑ ส่ง)</div><table>${top.map(i => `<tr><th>${esc(i.name)}</th><td>${fmt(i.rx_bps)} / ${fmt(i.tx_bps)}</td></tr>`).join('')}</table>`;

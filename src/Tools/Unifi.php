@@ -505,6 +505,16 @@ final class Unifi
         foreach ($this->sites($c, []) as $s) {
             $ref = (string)($s['internalReference'] ?? 'default');
             $devs = [];
+            // client WiFi ต่อ AP (ชื่อ, SSID, คลื่น, สัญญาณ) — แสดงใน tooltip ของ AP บนผัง
+            $sta = [];
+            try {
+                foreach ((array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/stat/sta')['data'] ?? []) as $x) {
+                    if (!empty($x['is_wired']) || empty($x['ap_mac'])) continue;
+                    $sta[strtolower((string)$x['ap_mac'])][] = ['name' => (string)(($x['name'] ?? '') ?: ($x['hostname'] ?? '') ?: ($x['mac'] ?? '')), 'ip' => (string)($x['ip'] ?? ''),
+                        'ssid' => (string)($x['essid'] ?? ''), 'band' => ['ng' => '2.4G', 'na' => '5G', '6e' => '6G'][$x['radio'] ?? ''] ?? (string)($x['radio'] ?? ''),
+                        'signal' => isset($x['signal']) ? (int)$x['signal'] : null];
+                }
+            } catch (\Throwable) {}
             foreach ((array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/stat/device')['data'] ?? []) as $d) {
                 $up = (array)($d['uplink'] ?? []);
                 $ports = (array)($d['port_table'] ?? []);
@@ -513,6 +523,7 @@ final class Unifi
                     'kind' => $kind((string)($d['type'] ?? '')), 'model' => (string)($d['model'] ?? ''), 'ip' => (string)($d['ip'] ?? ''),
                     'online' => (int)($d['state'] ?? 0) === 1, 'clients' => (int)($d['num_sta'] ?? 0), 'version' => (string)($d['version'] ?? ''),
                     'uptime' => (int)($d['uptime'] ?? 0), 'last_seen' => (int)($d['last_seen'] ?? 0),
+                    'client_list' => $sta[strtolower((string)($d['mac'] ?? ''))] ?? [],
                     'ports_up' => count(array_filter($ports, fn($p) => !empty($p['up']))), 'ports' => count($ports),
                     'uplink' => [
                         'mac' => strtolower((string)($up['uplink_mac'] ?? '')), 'port' => (int)($up['uplink_remote_port'] ?? 0),
