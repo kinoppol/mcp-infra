@@ -31,16 +31,16 @@ final class Commands
                 : 'sudo apt-get update && sudo apt-get install -y ca-certificates curl lsb-release && sudo curl -sSLo /tmp/debsuryorg-archive-keyring.deb https://packages.sury.org/debsuryorg-archive-keyring.deb && sudo dpkg -i /tmp/debsuryorg-archive-keyring.deb && sudo sh -c \'echo "deb [signed-by=/usr/share/keyrings/debsuryorg-archive-keyring.gpg] https://packages.sury.org/php/ $(lsb_release -sc) main" > /etc/apt/sources.list.d/php.list\' && sudo apt-get update';
             $add('php_repo', 'เพิ่ม repository ของ PHP 8.4', 'Debian/Ubuntu ทั่วไปยังไม่มี PHP 8.4 ใน repo หลัก ใช้ของ Ondřej Surý', $repo, true, true);
             $add('php_install', 'ติดตั้ง PHP 8.4 + extension ที่จำเป็น', 'php8.4 พร้อม pdo_mysql, curl, mbstring, xml และ mod_php ของ Apache',
-                'sudo apt-get install -y php8.4 php8.4-cli php8.4-mysql php8.4-curl php8.4-mbstring php8.4-xml libapache2-mod-php8.4 && sudo a2dismod -f mpm_event >/dev/null 2>&1; sudo a2enmod mpm_prefork php8.4 rewrite headers && sudo systemctl restart apache2',
+                'sudo apt-get install -y php8.4 php8.4-cli php8.4-mysql php8.4-curl php8.4-mbstring php8.4-xml php8.4-zip libapache2-mod-php8.4 && sudo a2dismod -f mpm_event >/dev/null 2>&1; sudo a2enmod mpm_prefork php8.4 rewrite headers && sudo systemctl restart apache2',
                 true, true);
-            $add('php_ext', 'ติดตั้ง PHP extension ที่ขาด', 'pdo_mysql, curl, mbstring, xml สำหรับ PHP 8.4',
-                'sudo apt-get install -y php8.4-mysql php8.4-curl php8.4-mbstring php8.4-xml && sudo systemctl restart apache2', true, true);
+            $add('php_ext', 'ติดตั้ง PHP extension ที่ขาด', 'pdo_mysql, curl, mbstring, xml, zip สำหรับ PHP 8.4',
+                'sudo apt-get install -y php8.4-mysql php8.4-curl php8.4-mbstring php8.4-xml php8.4-zip && sudo systemctl restart apache2', true, true);
         } elseif ($win) {
             $add('php_install', 'อัปเกรด PHP เป็น 8.4', 'ดาวน์โหลด XAMPP รุ่น PHP 8.4 หรือแตกไฟล์ PHP 8.4 (Thread Safe) แล้วชี้ Apache ไปใช้',
                 null, false, false, 'ดาวน์โหลด XAMPP (PHP 8.4) ที่ https://www.apachefriends.org/download.html แล้วสำรอง htdocs/mysql\\data ก่อนติดตั้งทับ');
             $iniQ = str_replace("'", "''", $ini);
             $add('php_ext', 'เปิด extension ใน php.ini', 'ถอดเครื่องหมาย ; หน้า curl, pdo_mysql, mbstring, openssl, mysqli (สำรอง php.ini.bak ให้) แล้วต้อง Restart Apache',
-                $ini === '' ? null : "Copy-Item -LiteralPath '$iniQ' -Destination '$iniQ.bak' -Force; (Get-Content -LiteralPath '$iniQ') -replace '^\\s*;\\s*(extension\\s*=\\s*(curl|pdo_mysql|mbstring|openssl|mysqli))\\s*\$', '\$1' | Set-Content -LiteralPath '$iniQ' -Encoding ASCII; 'แก้ php.ini แล้ว — Restart Apache ใน XAMPP Control Panel'",
+                $ini === '' ? null : "Copy-Item -LiteralPath '$iniQ' -Destination '$iniQ.bak' -Force; (Get-Content -LiteralPath '$iniQ') -replace '^\\s*;\\s*(extension\\s*=\\s*(curl|pdo_mysql|mbstring|openssl|mysqli|zip))\\s*\$', '\$1' | Set-Content -LiteralPath '$iniQ' -Encoding ASCII; 'แก้ php.ini แล้ว — Restart Apache ใน XAMPP Control Panel'",
                 false, $ini !== '' && is_writable($ini), $ini === '' ? 'ไม่พบ php.ini ที่โหลดอยู่' : ($ini . (is_writable($ini) ? '' : ' (เว็บเซิร์ฟเวอร์เขียนไฟล์นี้ไม่ได้ — คัดลอกไปรันใน PowerShell แบบ Administrator)')));
         } else {
             $add('php_install', 'ติดตั้ง PHP 8.4', 'ใช้ package manager ของระบบ', $mac ? 'brew install php@8.4' : null, false, false, 'ติดตั้ง php 8.4 พร้อม pdo_mysql curl mbstring ด้วย package manager ของ distro');

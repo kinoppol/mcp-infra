@@ -984,8 +984,11 @@ final class App
 
     private function pageNetExport(): never
     {
+        if (!class_exists(\ZipArchive::class)) {
+            $this->flash('err', 'PHP ยังไม่ได้เปิด extension zip — ติดตั้งบนเซิร์ฟเวอร์: sudo apt install php-zip && sudo systemctl reload apache2 (Windows/XAMPP: เปิด extension=zip ใน php.ini)');
+            $this->redirect('network');
+        }
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') $this->fail(405, 'ใช้ POST');
-        if (!class_exists(\ZipArchive::class)) $this->fail(500, 'PHP ไม่มีส่วนขยาย zip');
         $pass = (string)($_POST['password'] ?? '');
         $data = [];
         $count = 0;
@@ -1018,6 +1021,10 @@ final class App
 
     private function pageNetImport(): never
     {
+        if (!class_exists(\ZipArchive::class)) {
+            $this->flash('err', 'PHP ยังไม่ได้เปิด extension zip — ติดตั้งบนเซิร์ฟเวอร์: sudo apt install php-zip && sudo systemctl reload apache2 (Windows/XAMPP: เปิด extension=zip ใน php.ini)');
+            $this->redirect('network');
+        }
         $f = $_FILES['file'] ?? null;
         if (!$f || ($f['error'] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name'])) { $this->flash('err', 'อัปโหลดไฟล์ไม่สำเร็จ'); $this->redirect('network'); }
         if ($f['size'] > 2 * 1024 * 1024) { $this->flash('err', 'ไฟล์ใหญ่เกิน 2 MB'); $this->redirect('network'); }

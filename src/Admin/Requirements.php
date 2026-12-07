@@ -34,7 +34,7 @@ final class Requirements
                 ? ' — ใช้งานได้ แต่แนะนำให้อัปเกรดเป็น PHP ' . self::RECOMMENDED_PHP . ' (ได้รับการสนับสนุนด้านความปลอดภัยและประสิทธิภาพที่ดีกว่า)'
                 : ' — ต่ำกว่าขั้นต่ำที่รองรับ (' . self::MIN_PHP . ') ต้องอัปเกรด')),
             $phpRec ? [] : ($deb ? ['php_repo', 'php_install'] : ['php_install']), $phpMin ? 'optional' : 'required');
-        foreach (['pdo_mysql' => 'เชื่อมต่อ MariaDB', 'curl' => 'เรียก HTTP/MCP ปลายทาง', 'mbstring' => 'จัดการข้อความ UTF-8', 'json' => 'JSON', 'openssl' => 'HTTPS / สุ่มรหัส'] as $ext => $why) {
+        foreach (['pdo_mysql' => 'เชื่อมต่อ MariaDB', 'curl' => 'เรียก HTTP/MCP ปลายทาง', 'mbstring' => 'จัดการข้อความ UTF-8', 'json' => 'JSON', 'openssl' => 'HTTPS / สุ่มรหัส', 'zip' => 'ส่งออก/นำเข้าการเชื่อมต่ออุปกรณ์ (.zip)'] as $ext => $why) {
             $has = extension_loaded($ext);
             $add('ext_' . $ext, 'PHP', "extension: $ext", $has ? 'ok' : 'fail', $has ? "โหลดแล้ว — $why" : "ยังไม่ได้เปิด — $why", $has ? [] : ['php_ext']);
         }
