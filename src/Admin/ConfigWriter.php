@@ -23,6 +23,11 @@ final class ConfigWriter
     public static function save(string $root, array $changes): bool
     {
         $php = self::render(self::merged($root, $changes));
-        return @file_put_contents($root . '/config.php', $php, LOCK_EX) !== false;
+        $file = $root . '/config.php';
+        if (@file_put_contents($file, $php, LOCK_EX) === false) return false;
+        // OPcache (เปิดเป็นค่าเริ่มต้นบน LAMP) จะคืนไฟล์เวอร์ชันเก่าจนกว่าจะครบ revalidate_freq → ล้างทันที
+        if (function_exists('opcache_invalidate')) @opcache_invalidate($file, true);
+        clearstatcache(true, $file);
+        return true;
     }
 }
