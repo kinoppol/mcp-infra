@@ -47,12 +47,22 @@ final class AiStore
     }
 
     // ------------------------------------------------------------- providers
-    public function providers(): array
+    /** $uid = null → เฉพาะส่วนกลาง, มีค่า → ส่วนกลาง + ของผู้ใช้คนนั้น */
+    public function providers(?int $uid = null): array
     {
-        $rows = $this->db->query('SELECT p.*, (SELECT COUNT(*) FROM mgr_ai_models m WHERE m.provider_id = p.id) AS model_count,
+        $s = $this->db->prepare('SELECT p.*, (SELECT COUNT(*) FROM mgr_ai_models m WHERE m.provider_id = p.id) AS model_count,
             (SELECT COUNT(*) FROM mgr_ai_models m WHERE m.provider_id = p.id AND m.enabled = 1) AS model_on
-            FROM mgr_ai_providers p ORDER BY p.name')->fetchAll();
-        return array_map([$this, 'hydrate'], $rows);
+            FROM mgr_ai_providers p WHERE p.owner_id IS NULL OR p.owner_id = ? ORDER BY p.owner_id IS NOT NULL, p.name');
+        $s->execute([$uid ?? 0]);
+        return array_map([$this, 'hydrate'], $s->fetchAll());
+    }
+
+    /** มีชื่อนี้อยู่แล้วในขอบเขตเดียวกัน (ส่วนกลาง หรือของผู้ใช้คนเดียวกัน) */
+    public function providerNameTaken(string $name, ?int $owner, int $exceptId = 0): bool
+    {
+        $s = $this->db->prepare('SELECT COUNT(*) FROM mgr_ai_providers WHERE name = ? AND owner_id <=> ? AND id <> ?');
+        $s->execute([$name, $owner, $exceptId]);
+        return (int)$s->fetchColumn() > 0;
     }
 
     public function provider(int $id): ?array
@@ -67,6 +77,7 @@ final class AiStore
     {
         $r['id'] = (int)$r['id'];
         $r['enabled'] = (bool)$r['enabled'];
+        $r['owner_id'] = isset($r['owner_id']) ? (int)$r['owner_id'] : null;
         $key = $this->decrypt($r['api_key'] ?? '');
         $r['has_key'] = $key !== '';
         $r['key_hint'] = $key !== '' ? '••••' . substr($key, -4) : '';
@@ -82,12 +93,13 @@ final class AiStore
     }
 
     /** $key = null → คงค่าเดิม */
-    public function saveProvider(array $d, ?string $key, ?int $id): int
+    public function saveProvider(array $d, ?string $key, ?int $id, ?int $owner = null): int
     {
         $p = ['name' => $d['name'], 'preset' => $d['preset'], 'kind' => $d['kind'], 'base_url' => $d['base_url'], 'enabled' => (int)$d['enabled']];
         if ($id === null) {
             $p['api_key'] = $this->encrypt((string)$key);
-            $this->db->prepare('INSERT INTO mgr_ai_providers (name,preset,kind,base_url,enabled,api_key) VALUES (:name,:preset,:kind,:base_url,:enabled,:api_key)')->execute($p);
+            $p['owner_id'] = $owner;
+            $this->db->prepare('INSERT INTO mgr_ai_providers (owner_id,name,preset,kind,base_url,enabled,api_key) VALUES (:owner_id,:name,:preset,:kind,:base_url,:enabled,:api_key)')->execute($p);
             return (int)$this->db->lastInsertId();
         }
         $p['id'] = $id;
@@ -163,19 +175,22 @@ final class AiStore
     }
 
     /** โมเดลที่ใช้ได้ในหน้าแชต (ผู้ให้บริการเปิดอยู่ + โมเดลเปิดอยู่) */
-    public function activeModels(): array
+    public function activeModels(int $uid): array
     {
-        return $this->db->query('SELECT m.id, m.model_id, m.label, p.id AS provider_id, p.name AS provider
+        $s = $this->db->prepare('SELECT m.id, m.model_id, m.label, p.id AS provider_id, p.name AS provider, p.owner_id
             FROM mgr_ai_models m JOIN mgr_ai_providers p ON p.id = m.provider_id
-            WHERE m.enabled = 1 AND p.enabled = 1 ORDER BY p.name, m.model_id')->fetchAll();
+            WHERE m.enabled = 1 AND p.enabled = 1 AND (p.owner_id IS NULL OR p.owner_id = ?) ORDER BY p.owner_id IS NOT NULL, p.name, m.model_id');
+        $s->execute([$uid]);
+        return $s->fetchAll();
     }
 
     /** โมเดล + ผู้ให้บริการ + key สำหรับเรียก API (null ถ้าถูกปิด) */
-    public function modelForChat(int $modelRef): ?array
+    public function modelForChat(int $modelRef, int $uid): ?array
     {
         $s = $this->db->prepare('SELECT m.id, m.model_id, m.context_window, p.id AS provider_id, p.name AS provider, p.kind, p.base_url, p.preset, p.api_key
-            FROM mgr_ai_models m JOIN mgr_ai_providers p ON p.id = m.provider_id WHERE m.id = ? AND m.enabled = 1 AND p.enabled = 1');
-        $s->execute([$modelRef]);
+            FROM mgr_ai_models m JOIN mgr_ai_providers p ON p.id = m.provider_id
+            WHERE m.id = ? AND m.enabled = 1 AND p.enabled = 1 AND (p.owner_id IS NULL OR p.owner_id = ?)');
+        $s->execute([$modelRef, $uid]);
         $r = $s->fetch();
         if (!$r) return null;
         $r['api_key'] = $this->decrypt($r['api_key']);

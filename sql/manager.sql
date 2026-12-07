@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS mgr_run_log (
 -- ผู้ช่วย AI: ผู้ให้บริการ (API key เข้ารหัสด้วย logs/ai-secret.key), โมเดลที่เปิดใช้, ประวัติสนทนา
 CREATE TABLE IF NOT EXISTS mgr_ai_providers (
   id INT UNSIGNED NOT NULL AUTO_INCREMENT,
+  owner_id INT UNSIGNED NULL,
   name VARCHAR(64) NOT NULL,
   preset VARCHAR(32) NOT NULL DEFAULT 'custom',
   kind ENUM('anthropic','openai') NOT NULL DEFAULT 'openai',
@@ -94,7 +95,7 @@ CREATE TABLE IF NOT EXISTS mgr_ai_providers (
   last_checked_at DATETIME NULL,
   created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
-  UNIQUE KEY uq_name (name)
+  KEY idx_owner (owner_id, name)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
 CREATE TABLE IF NOT EXISTS mgr_ai_models (

@@ -26,7 +26,6 @@ final class App
     private const ADMIN_ONLY = [
         'requirements', 'run', 'servers', 'server', 'serverform', 'serversave', 'serverdelete', 'servertoggle', 'servertest', 'exportjson', 'presets',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'netsave', 'netdelete', 'netcloudkey', 'netexport', 'netimport', 'toolssave',
-        'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
         'users', 'usersave', 'userdelete', 'database', 'dbmigrate', 'dbaccept', 'dbbackup',
     ];
     /** ผู้ใช้ที่ล็อกอินอยู่ (โหลดจากฐานข้อมูลทุกคำขอ — ปิดใช้งาน/เปลี่ยนบทบาทมีผลทันที) */
@@ -1160,7 +1159,7 @@ final class App
     {
         $uid = (int)$_SESSION['uid'];
         $chat = isset($_GET['chat']) ? $this->ai()->chat((int)$_GET['chat'], $uid) : null;
-        $models = $this->ai()->activeModels();
+        $models = $this->ai()->activeModels($uid);
         $this->render('ai', ['title' => 'ผู้ช่วย AI', 'chats' => $this->ai()->chats($uid), 'chat' => $chat, 'models' => $models,
             'messages' => $chat ? AiAgent::present($this->ai()->messages($chat['id'])) : [],
             'pending' => $chat ? $this->agent()->pendingView($chat['pending']) : null,
@@ -1173,7 +1172,7 @@ final class App
         $text = trim((string)($_POST['text'] ?? ''));
         $modelRef = (int)($_POST['model'] ?? 0);
         if ($text === '') $this->json(['ok' => false, 'error' => 'พิมพ์ข้อความก่อน']);
-        if (!$this->ai()->modelForChat($modelRef)) $this->json(['ok' => false, 'error' => 'เลือกโมเดลก่อน (เปิดใช้โมเดลได้ที่หน้า ผู้ให้บริการ AI)']);
+        if (!$this->ai()->modelForChat($modelRef, $uid)) $this->json(['ok' => false, 'error' => 'เลือกโมเดลก่อน (เปิดใช้โมเดลได้ที่หน้า ผู้ให้บริการ AI)']);
         $_SESSION['ai_model'] = $modelRef;
         session_write_close();   // ไม่ล็อก session ระหว่างรอโมเดล (เปิดแท็บอื่นได้)
         $cid = (int)($_POST['chat'] ?? 0);
@@ -1219,16 +1218,31 @@ final class App
         $this->redirect('ai');
     }
 
+    /** แก้ไขได้: ของตัวเอง หรือส่วนกลางถ้าเป็น admin */
+    private function canManageProvider(?array $p): bool
+    {
+        if (!$p) return false;
+        return $p['owner_id'] === null ? $this->isAdmin() : $p['owner_id'] === (int)$_SESSION['uid'];
+    }
+
+    /** ผู้ให้บริการที่ผู้ใช้นี้แก้ไขได้ — ไม่ใช่ = null */
+    private function myProvider(int $id): ?array
+    {
+        $p = $this->ai()->provider($id);
+        return $this->canManageProvider($p) ? $p : null;
+    }
+
     private function pageAiProviders(): void
     {
         $id = (int)($_GET['id'] ?? 0);
-        $edit = isset($_GET['edit']) ? $this->ai()->provider((int)$_GET['edit']) : null;
+        $edit = isset($_GET['edit']) ? $this->myProvider((int)$_GET['edit']) : null;
         $preset = (string)($_GET['preset'] ?? 'anthropic');
         if (!isset(AiClient::PRESETS[$preset])) $preset = 'custom';
         $f = $edit ?? ['id' => 0, 'name' => AiClient::PRESETS[$preset]['label'], 'preset' => $preset, 'kind' => AiClient::PRESETS[$preset]['kind'],
-                       'base_url' => AiClient::PRESETS[$preset]['base'], 'enabled' => true, 'has_key' => false, 'key_hint' => ''];
-        $prov = $id ? $this->ai()->provider($id) : null;
-        $this->render('aiproviders', ['title' => 'ผู้ให้บริการ AI', 'providers' => $this->ai()->providers(), 'f' => $f,
+                       'base_url' => AiClient::PRESETS[$preset]['base'], 'enabled' => true, 'has_key' => false, 'key_hint' => '',
+                       'owner_id' => (($_GET['scope'] ?? '') === 'central' && $this->isAdmin()) ? null : (int)$_SESSION['uid']];
+        $prov = $id ? $this->myProvider($id) : null;
+        $this->render('aiproviders', ['title' => 'ผู้ให้บริการ AI', 'providers' => $this->ai()->providers((int)$_SESSION['uid']), 'f' => $f,
             'prov' => $prov, 'models' => $prov ? $this->ai()->models($id) : [], 'showForm' => $edit !== null || isset($_GET['preset'])]);
     }
 
@@ -1242,38 +1256,45 @@ final class App
               'base_url' => AiClient::normalizeBase($kind, (string)($_POST['base_url'] ?? '')), 'enabled' => isset($_POST['enabled'])];
         $key = trim((string)($_POST['api_key'] ?? ''));
         $errs = [];
+        if ($id) {
+            $old = $this->myProvider($id) ?? $this->fail(403, 'แก้ไขได้เฉพาะผู้ให้บริการของคุณ (ส่วนกลางแก้ได้เฉพาะ admin)');
+            $owner = $old['owner_id'];
+        } else {
+            $owner = (($_POST['scope'] ?? '') === 'central' && $this->isAdmin()) ? null : (int)$_SESSION['uid'];
+        }
+        if ($this->ai()->providerNameTaken($d['name'], $owner, $id)) $errs[] = 'ชื่อนี้มีอยู่แล้ว';
         if ($d['name'] === '' || mb_strlen($d['name']) > 64) $errs[] = 'ต้องตั้งชื่อ (ไม่เกิน 64 ตัว)';
         if (!preg_match('#^https?://[^\s]+$#i', $d['base_url'])) $errs[] = 'Base URL ต้องขึ้นต้นด้วย https:// (หรือ http:// สำหรับเครื่องในวงแลน)';
         if ($id === 0 && $key === '' && AiClient::PRESETS[$preset]['key']) $errs[] = 'ต้องใส่ API key';
         if ($errs) { $this->flash('err', implode(' • ', $errs)); $this->redirect('aiproviders', $id ? ['edit' => $id] : ['preset' => $preset]); }
         try {
-            $id = $this->ai()->saveProvider($d, $key !== '' ? $key : ($id ? null : ''), $id ?: null);
+            $id = $this->ai()->saveProvider($d, $key !== '' ? $key : ($id ? null : ''), $id ?: null, $owner);
         } catch (\PDOException $e) {
             $this->flash('err', str_contains($e->getMessage(), 'Duplicate') ? 'ชื่อนี้มีอยู่แล้ว' : $e->getMessage());
             $this->redirect('aiproviders', ['preset' => $preset]);
         }
-        $this->store()->log((string)$_SESSION['user'], 'ai_provider_save', $d['name'] . ' ' . $d['base_url']);
+        $this->store()->log((string)$_SESSION['user'], 'ai_provider_save', ($owner === null ? '[ส่วนกลาง] ' : '[ส่วนตัว] ') . $d['name'] . ' ' . $d['base_url']);
         $this->flash('ok', 'บันทึกแล้ว — กด "ทดสอบ / ดึงรายชื่อโมเดล" แล้วเปิดใช้โมเดลที่ต้องการ');
         $this->redirect('aiproviders', ['id' => $id]);
     }
 
     private function pageAiProviderDelete(): void
     {
-        $p = $this->ai()->provider((int)($_POST['id'] ?? 0));
+        $p = $this->myProvider((int)($_POST['id'] ?? 0));
         if ($p) { $this->ai()->deleteProvider($p['id']); $this->store()->log((string)$_SESSION['user'], 'ai_provider_delete', $p['name']); $this->flash('ok', 'ลบ ' . $p['name'] . ' แล้ว'); }
         $this->redirect('aiproviders');
     }
 
     private function pageAiProviderToggle(): void
     {
-        $p = $this->ai()->provider((int)($_POST['id'] ?? 0)) ?? $this->fail(404, 'ไม่พบผู้ให้บริการ');
+        $p = $this->myProvider((int)($_POST['id'] ?? 0)) ?? $this->fail(404, 'ไม่พบผู้ให้บริการ');
         $this->ai()->setProviderEnabled($p['id'], !$p['enabled']);
         $this->redirect('aiproviders', ($_POST['back'] ?? '') === 'detail' ? ['id' => $p['id']] : []);
     }
 
     private function pageAiProviderTest(): never
     {
-        $p = $this->ai()->provider((int)($_POST['id'] ?? 0)) ?? $this->json(['ok' => false, 'message' => 'ไม่พบผู้ให้บริการ']);
+        $p = $this->myProvider((int)($_POST['id'] ?? 0)) ?? $this->json(['ok' => false, 'message' => 'ไม่พบผู้ให้บริการ']);
         $t = microtime(true);
         try {
             $list = (new AiClient($p['kind'], $p['base_url'], $this->ai()->apiKey($p['id']), $p['preset']))->listModels();
@@ -1289,7 +1310,7 @@ final class App
 
     private function pageAiModelSave(): void
     {
-        $p = $this->ai()->provider((int)($_POST['provider'] ?? 0)) ?? $this->fail(404, 'ไม่พบผู้ให้บริการ');
+        $p = $this->myProvider((int)($_POST['provider'] ?? 0)) ?? $this->fail(404, 'ไม่พบผู้ให้บริการ');
         $n = $this->ai()->saveModelSelection($p['id'], (array)($_POST['models'] ?? []));
         $this->store()->log((string)$_SESSION['user'], 'ai_models_save', $p['name'] . " เปิด $n โมเดล");
         $this->flash('ok', "บันทึกแล้ว — เปิดใช้ $n โมเดลของ {$p['name']}" . ($n && !$p['enabled'] ? ' (ผู้ให้บริการนี้ยังปิดอยู่ กด เปิดใช้ ก่อน)' : '') . ($n ? ' · เลือกใช้ได้ที่หน้า ผู้ช่วย AI' : ''));
@@ -1300,7 +1321,7 @@ final class App
     {
         $pid = (int)($_POST['provider'] ?? 0);
         $m = trim((string)($_POST['model_id'] ?? ''));
-        if ($this->ai()->provider($pid) && preg_match('#^[\w.:/@+-]{1,200}$#u', $m)) { $this->ai()->addModel($pid, $m); $this->flash('ok', "เพิ่มและเปิดใช้โมเดล $m แล้ว"); }
+        if ($this->myProvider($pid) && preg_match('#^[\w.:/@+-]{1,200}$#u', $m)) { $this->ai()->addModel($pid, $m); $this->flash('ok', "เพิ่มและเปิดใช้โมเดล $m แล้ว"); }
         else $this->flash('err', 'ชื่อโมเดลไม่ถูกต้อง');
         $this->redirect('aiproviders', ['id' => $pid]);
     }

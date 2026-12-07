@@ -51,7 +51,7 @@ $examples = ['สรุปสถานะเครื่อง Proxmox ทุก
         <textarea name="text" rows="1" placeholder="ถามหรือสั่งงาน…" <?= $models ? '' : 'disabled' ?>></textarea>
         <div class="composer-bar">
           <select name="model" title="โมเดล">
-            <?php $g = null; foreach ($models as $m): if ($g !== $m['provider']) { if ($g !== null) echo '</optgroup>'; $g = $m['provider']; echo '<optgroup label="' . h($g) . '">'; } ?>
+            <?php $g = null; foreach ($models as $m): $gl = $m['provider'] . ($m['owner_id'] !== null ? ' (ส่วนตัว)' : ''); if ($g !== $gl) { if ($g !== null) echo '</optgroup>'; $g = $gl; echo '<optgroup label="' . h($g) . '">'; } ?>
               <option value="<?= (int)$m['id'] ?>" <?= (int)$m['id'] === $cur ? 'selected' : '' ?>><?= h($m['model_id']) ?></option>
             <?php endforeach; if ($g !== null) echo '</optgroup>'; ?>
           </select>

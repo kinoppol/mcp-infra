@@ -1,29 +1,37 @@
-<?php use Mcp\Admin\AiClient; $P = AiClient::PRESETS; ?>
+<?php use Mcp\Admin\AiClient; $P = AiClient::PRESETS;
+$uid = (int)$_SESSION['uid'];
+$isAdmin = $app->isAdmin();
+$canManage = fn(array $p) => $p['owner_id'] === null ? $isAdmin : $p['owner_id'] === $uid;
+$scopeTag = fn(array $p) => $p['owner_id'] === null ? '<span class="tag">ส่วนกลาง</span>' : '<span class="tag ok">ส่วนตัว</span>'; ?>
 <div class="bar">
   <h1>ผู้ให้บริการ AI</h1>
   <span><a class="btn sec" href="<?= h($app->url('ai')) ?>">ไปหน้าผู้ช่วย AI →</a></span>
 </div>
 <p class="help">เชื่อมต่อได้หลายราย แต่ละรายเปิด/ปิดได้โดยไม่ต้องลบ · API key เก็บแบบเข้ารหัสและไม่แสดงกลับ ·
-  หลังบันทึกให้กด <b>ทดสอบ / ดึงรายชื่อโมเดล</b> แล้วเลือกเปิดโมเดลที่จะใช้</p>
+  หลังบันทึกให้กด <b>ทดสอบ / ดึงรายชื่อโมเดล</b> แล้วเลือกเปิดโมเดลที่จะใช้<br>
+  <b>ส่วนกลาง</b> = ผู้ดูแลระบบตั้งไว้ ทุกคนใช้ได้ (ไม่เห็น key) · <b>ส่วนตัว</b> = ใช้ API key ของคุณเอง เห็นและใช้ได้เฉพาะคุณ</p>
 
 <?php if ($providers): ?>
 <div class="tablewrap"><table>
-  <thead><tr><th>ชื่อ</th><th>รูปแบบ API / Base URL</th><th>โมเดลที่เปิด</th><th>สถานะ</th><th></th></tr></thead>
+  <thead><tr><th>ประเภท</th><th>ชื่อ</th><th>รูปแบบ API / Base URL</th><th>โมเดลที่เปิด</th><th>สถานะ</th><th></th></tr></thead>
   <tbody>
   <?php foreach ($providers as $p): ?>
     <tr class="<?= $p['enabled'] ? '' : 'off' ?>" data-provider="<?= (int)$p['id'] ?>">
+      <td><?= $scopeTag($p) ?></td>
       <td><b><?= h($p['name']) ?></b><br><span class="muted small"><?= h($P[$p['preset']]['label'] ?? $p['preset']) ?> · key <?= $p['has_key'] ? h($p['key_hint']) : 'ไม่มี' ?></span></td>
       <td><span class="tag"><?= $p['kind'] === 'anthropic' ? 'Anthropic' : 'OpenAI-compatible' ?></span><br><span class="mono small"><?= h($p['base_url']) ?></span></td>
       <td><?= (int)$p['model_on'] ?> / <?= (int)$p['model_count'] ?></td>
       <td class="status"><span class="badge <?= $p['enabled'] ? h($p['last_status']) : '' ?>"><?= $p['enabled'] ? ($p['last_status'] === 'online' ? 'ใช้ได้' : ($p['last_status'] === 'error' ? 'ผิดพลาด' : 'ยังไม่ทดสอบ')) : 'ปิดอยู่' ?></span>
         <div class="muted small msg"><?= h($p['last_message']) ?></div></td>
       <td class="actions">
+        <?php if (!$canManage($p)): ?><span class="muted small">จัดการโดยผู้ดูแลระบบ</span><?php else: ?>
         <a class="btn sm" href="<?= h($app->url('aiproviders', ['id' => $p['id']])) ?>">โมเดล</a>
         <a class="btn sm sec" href="<?= h($app->url('aiproviders', ['edit' => $p['id']])) ?>">แก้ไข</a>
         <form method="post" action="<?= h($app->url('aiprovidertoggle')) ?>" class="inline">
           <input type="hidden" name="_csrf" value="<?= h($app->csrf()) ?>"><input type="hidden" name="id" value="<?= (int)$p['id'] ?>">
           <button class="btn sm <?= $p['enabled'] ? 'sec' : 'ok' ?>"><?= $p['enabled'] ? 'ปิดใช้' : 'เปิดใช้' ?></button>
         </form>
+        <?php endif; ?>
       </td>
     </tr>
   <?php endforeach; ?>
@@ -32,13 +40,18 @@
 <?php endif; ?>
 
 <?php if (!$showForm): ?>
-<details class="addform" id="addprov"<?= $providers ? '' : ' open' ?>>
+<details class="addform" id="addprov"<?= $providers && !isset($_GET['addscope']) ? '' : ' open' ?>>
 <summary class="btn sm">+ เพิ่มผู้ให้บริการ</summary>
 <div class="card">
-  <div class="addhead"><b>เลือกผู้ให้บริการที่จะเพิ่ม</b><button type="button" class="x" data-addform-close aria-label="ปิด">×</button></div>
+  <div class="addhead"><b>เลือกผู้ให้บริการที่จะเพิ่ม<?= $isAdmin ? '' : ' (ส่วนตัว)' ?></b><button type="button" class="x" data-addform-close aria-label="ปิด">×</button></div>
+  <?php $central = $isAdmin && ($_GET['addscope'] ?? '') === 'central'; if ($isAdmin): ?>
+  <div class="btns"><span class="muted small">เพิ่มเป็น:</span>
+    <a class="btn sm <?= $central ? 'sec' : '' ?>" href="<?= h($app->url('aiproviders')) ?>#addprov">ส่วนตัว (key ของฉัน)</a>
+    <a class="btn sm <?= $central ? '' : 'sec' ?>" href="<?= h($app->url('aiproviders', ['addscope' => 'central'])) ?>#addprov">ส่วนกลาง (ทุกคนใช้ได้)</a></div>
+  <?php endif; ?>
   <div class="presetgrid">
   <?php foreach ($P as $k => $pr): ?>
-    <a class="card preset" href="<?= h($app->url('aiproviders', ['preset' => $k])) ?>#provform">
+    <a class="card preset" href="<?= h($app->url('aiproviders', ['preset' => $k] + ($central ? ['scope' => 'central'] : []))) ?>#provform">
       <b><?= h($pr['label']) ?></b>
       <span class="muted small help"><?= h($pr['help']) ?></span>
     </a>
@@ -49,7 +62,7 @@
 <?php endif; ?>
 
 <?php if ($prov): ?>
-<h2 id="models">โมเดลของ <?= h($prov['name']) ?> <?= $prov['enabled'] ? '' : '<span class="badge">ผู้ให้บริการนี้ปิดอยู่</span>' ?></h2>
+<h2 id="models">โมเดลของ <?= h($prov['name']) ?> <?= $scopeTag($prov) ?> <?= $prov['enabled'] ? '' : '<span class="badge">ผู้ให้บริการนี้ปิดอยู่</span>' ?></h2>
 <div class="card" data-provider="<?= (int)$prov['id'] ?>">
   <div class="btns">
     <button type="button" class="btn" data-ai-test="<?= (int)$prov['id'] ?>">ทดสอบ / ดึงรายชื่อโมเดล</button>
@@ -95,10 +108,11 @@
 
 <?php if ($showForm): $isEdit = (int)$f['id'] > 0; ?>
 <form method="post" action="<?= h($app->url('aiprovidersave')) ?>" class="card" id="provform">
-  <div class="addhead"><b><?= $isEdit ? 'แก้ไข ' . h($f['name']) : 'เพิ่มผู้ให้บริการ · ' . h($P[$f['preset']]['label'] ?? $f['preset']) ?></b><a class="x" href="<?= h($app->url('aiproviders')) ?>" aria-label="ปิด">×</a></div>
+  <div class="addhead"><b><?= $isEdit ? 'แก้ไข ' . h($f['name']) : 'เพิ่มผู้ให้บริการ · ' . h($P[$f['preset']]['label'] ?? $f['preset']) ?> <?= $scopeTag($f) ?></b><a class="x" href="<?= h($app->url('aiproviders')) ?>" aria-label="ปิด">×</a></div>
   <input type="hidden" name="_csrf" value="<?= h($app->csrf()) ?>">
   <input type="hidden" name="id" value="<?= (int)$f['id'] ?>">
   <input type="hidden" name="preset" value="<?= h($f['preset']) ?>">
+  <input type="hidden" name="scope" value="<?= $f['owner_id'] === null ? 'central' : 'personal' ?>">
   <p class="help"><?= h($P[$f['preset']]['help'] ?? '') ?></p>
   <div class="grid">
     <label>ชื่อที่แสดง<input name="name" value="<?= h($f['name']) ?>" required maxlength="64"></label>

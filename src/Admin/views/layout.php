@@ -13,7 +13,7 @@ $nav = [
     'users'     => ['ระบบ',        ['users' => 'ผู้ใช้งาน', 'requirements' => 'ตรวจ Package', 'database' => 'ฐานข้อมูล', 'account' => 'บัญชีของฉัน']],
 ];
 if ($isLoggedIn && !$app->isAdmin()) {   // ซ่อนหน้าที่เฉพาะ admin
-    $adminOnly = array_flip(['aiproviders', 'servers', 'presets', 'users', 'requirements', 'database', 'proxmox']);
+    $adminOnly = array_flip(['servers', 'presets', 'users', 'requirements', 'database', 'proxmox']);
     foreach ($nav as $k => [$lbl, $items]) {
         $items = array_diff_key($items, $adminOnly);
         unset($nav[$k]);

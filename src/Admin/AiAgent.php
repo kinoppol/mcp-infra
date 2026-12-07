@@ -172,7 +172,7 @@ final class AiAgent
     private function loop(array $chat, bool $useTools, int $firstNewId): array
     {
         @set_time_limit(900);
-        $model = $this->ai->modelForChat((int)$chat['model_ref']) ?? throw new \RuntimeException('โมเดลของห้องนี้ถูกปิดหรือถูกลบ — เลือกโมเดลใหม่');
+        $model = $this->ai->modelForChat((int)$chat['model_ref'], (int)$chat['user_id']) ?? throw new \RuntimeException('โมเดลของห้องนี้ถูกปิดหรือถูกลบ — เลือกโมเดลใหม่');
         $client = new AiClient($model['kind'], $model['base_url'], $model['api_key'], $model['preset']);
         $ctx = (int)($model['context_window'] ?? 0);
         $allTools = $useTools ? $this->toolsForModel() : [];
