@@ -1443,9 +1443,9 @@ final class App
         exit;
     }
 
-    private function render(string $view, array $data = [], int $status = 200, bool $layout = true): void
+    private function render(string $view, array $data = [], int $httpCode = 200, bool $layout = true): void
     {
-        http_response_code($status);
+        http_response_code($httpCode);
         $flash = $_SESSION['flash'] ?? null;
         unset($_SESSION['flash']);
         $data += ['title' => 'MCP Manager'];
