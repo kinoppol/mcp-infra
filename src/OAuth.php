@@ -75,6 +75,12 @@ final class OAuth
 
         if ($method === 'OPTIONS') { $this->cors(); http_response_code(204); return true; }
 
+        // ใช้โดยหน้าตรวจความพร้อม: path นี้ผ่าน rewrite/.well-known ได้ไหม และ Authorization header ถึง PHP ไหม
+        if ($sub === '.well-known/mcp-infra-probe') {
+            $auth = (string)($_SERVER['HTTP_AUTHORIZATION'] ?? $_SERVER['REDIRECT_HTTP_AUTHORIZATION'] ?? '');
+            $this->json(['probe' => true, 'auth' => $auth === 'Bearer probe'], 200, true);
+            return true;
+        }
         if (str_starts_with($sub, '.well-known/oauth-protected-resource')) {
             $this->json(['resource' => $this->base(), 'authorization_servers' => [$this->base()], 'bearer_methods_supported' => ['header'], 'scopes_supported' => ['mcp']], 200, true);
             return true;

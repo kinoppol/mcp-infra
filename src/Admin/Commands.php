@@ -79,6 +79,11 @@ final class Commands
         if ($deb) {
             $add('apache_modules', 'เปิด Apache modules (rewrite, headers)', 'จำเป็นสำหรับ .htaccess ของระบบนี้', 'sudo a2enmod rewrite headers && sudo systemctl reload apache2', true, true);
             $add('apache_restart', 'Restart Apache', 'โหลด php.ini / config ใหม่', 'sudo systemctl restart apache2', true, true);
+            $pub = dirname(__DIR__, 2) . '/public';
+            $add('apache_override', 'เปิด .htaccess และส่ง Authorization ให้ PHP', "เพิ่มบล็อกนี้นอก <VirtualHost> (เช่นใน /etc/apache2/sites-enabled/000-default.conf) แล้ว reload: <Directory $pub> AllowOverride All / CGIPassAuth On </Directory>",
+                "printf '<Directory $pub>\\n    AllowOverride All\\n    CGIPassAuth On\\n</Directory>\\n' | sudo tee /etc/apache2/conf-available/mcp-infra-public.conf && sudo a2enconf mcp-infra-public && sudo systemctl reload apache2", true, true);
+            $add('apache_dotfiles', 'ยกเว้น /.well-known/ จากกฎซ่อนไฟล์จุด', 'security.conf: RedirectMatch 404 "/\." → "/\.(?!well-known/)"',
+                'sudo sed -i \'s|^\(RedirectMatch 404 "/[\\\\]\.\)"$|\1(?!well-known/)"|\' /etc/apache2/conf-available/security.conf && sudo systemctl reload apache2', true, true);
             $add('deploy_full', 'ติดตั้งทั้งชุดบน Debian (สคริปต์เดิม)', 'ติดตั้ง apache2, mariadb, php และสร้าง token/DB ให้', 'sudo ./deploy/install-debian.sh');
         } else {
             $add('apache_modules', 'เปิด mod_rewrite / mod_headers', 'แก้ httpd.conf: ถอด # หน้า LoadModule rewrite_module และ headers_module', null, false, false,

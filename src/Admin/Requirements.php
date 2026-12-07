@@ -97,6 +97,7 @@ final class Requirements
                 $add('apache_' . $mod, 'Apache', $mod, $has ? 'ok' : 'warn', $has ? 'เปิดอยู่' : 'ยังไม่ได้เปิด — .htaccess บางส่วนไม่ทำงาน', $has ? [] : ['apache_modules', 'apache_restart'], 'optional');
             }
         }
+        $this->probeEndpoint($add);
         if (!Env::isHttps() && !Env::isLoopback()) {
             $add('https', 'Apache', 'HTTPS', 'warn', 'กำลังใช้ HTTP ธรรมดาผ่านเครือข่าย — รหัสผ่านและ token จะไม่ถูกเข้ารหัส', [], 'optional');
         }
@@ -123,6 +124,39 @@ final class Requirements
             }
         }
         return $r;
+    }
+
+    /**
+     * เรียก MCP endpoint ของตัวเองผ่าน URL สาธารณะ: ตรวจว่า .htaccess ทำงาน (AllowOverride),
+     * path /.well-known/ ไม่ถูกกฎ RedirectMatch 404 "/\." ดักไว้ และ Authorization header ถึง PHP
+     */
+    private function probeEndpoint(callable $add): void
+    {
+        if (!extension_loaded('curl') || PHP_SAPI === 'cli') return;
+        $base = rtrim((new \Mcp\OAuth($this->cfg))->base(), '/');
+        if ($base === '') return;
+        $ch = curl_init($base . '/.well-known/mcp-infra-probe');
+        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 5, CURLOPT_CONNECTTIMEOUT => 3,
+            CURLOPT_HTTPHEADER => ['Authorization: Bearer probe'], CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0]);
+        $body = curl_exec($ch);
+        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        curl_close($ch);
+        if ($body === false || $code === 0) {
+            $add('endpoint', 'Apache', 'MCP endpoint ภายนอก', 'warn', "เรียก $base จากเซิร์ฟเวอร์เองไม่ได้ — ข้ามการตรวจ .htaccess / Authorization", [], 'optional');
+            return;
+        }
+        $j = json_decode((string)$body, true);
+        if (!is_array($j) || empty($j['probe'])) {
+            $add('endpoint_wk', 'Apache', '.htaccess และ /.well-known/', 'fail',
+                "เรียก $base/.well-known/... ได้ HTTP $code แต่ไม่ถึงแอป — สาเหตุที่พบบ่อย: (1) AllowOverride None ที่โฟลเดอร์ public ทำให้ .htaccess ไม่ทำงาน "
+                . '(2) /etc/apache2/conf-available/security.conf มี RedirectMatch 404 "/\." ดักทุก path ที่ขึ้นต้นด้วยจุด → OAuth (Claude บนเว็บ/มือถือ) ใช้ไม่ได้',
+                ['apache_override', 'apache_dotfiles', 'apache_modules']);
+            return;
+        }
+        $add('endpoint_wk', 'Apache', '.htaccess และ /.well-known/', 'ok', 'path OAuth discovery ถึงแอปได้');
+        $add('endpoint_auth', 'Apache', 'Authorization header ถึง PHP', $j['auth'] ? 'ok' : 'fail',
+            $j['auth'] ? 'ส่งต่อแล้ว — Bearer token ใช้งานได้' : 'Apache ตัด header ทิ้ง — ทุก client (Claude Desktop/Code) จะได้ 401 unauthorized: เพิ่ม CGIPassAuth On ใน <Directory> ของโฟลเดอร์ public',
+            $j['auth'] ? [] : ['apache_override']);
     }
 
     /** อ่านเวอร์ชันจากแพ็กเก็ตทักทาย (handshake) ของ MySQL/MariaDB โดยไม่ต้องล็อกอิน; null = เชื่อมต่อไม่ได้ */
