@@ -106,10 +106,31 @@ final class SelfUpdate
     {
         $r = $this->git(['fetch', '--prune', 'origin'], 120);
         if ($r['code'] === 0) return ['ok' => true, 'msg' => '', 'out' => $r['out']];
-        $hint = preg_match('/Authentication|could not read Username|Permission denied \(publickey\)/i', $r['out'])
+        $hint = preg_match('/Could not resolve host:\s*([A-Za-z0-9.-]+)/', $r['out'], $m) ? ' — ' . $this->dnsHint($m[1])
+            : (preg_match('/Authentication|could not read Username|Permission denied \(publickey\)/i', $r['out'])
             ? ' — บัญชีเว็บเซิร์ฟเวอร์ไม่มีสิทธิ์ดึงจาก remote (repo ส่วนตัวต้องตั้ง deploy key/credential ให้บัญชีนี้)'
-            : (preg_match('/Permission denied|unable to (create|write)|insufficient permission/i', $r['out']) ? ' — ' . ($this->permissionProblem() ?: 'สิทธิ์เขียนไฟล์ไม่พอ') : '');
+            : (preg_match('/Permission denied|unable to (create|write)|insufficient permission/i', $r['out']) ? ' — ' . ($this->permissionProblem() ?: 'สิทธิ์เขียนไฟล์ไม่พอ') : ''));
         return ['ok' => false, 'msg' => ($r['timeout'] ? 'git fetch หมดเวลา' : 'git fetch ล้มเหลว (exit ' . $r['code'] . ')') . $hint, 'out' => $r['out']];
+    }
+
+    /** หาสาเหตุที่ git (รันด้วยบัญชีเว็บ) แปลงชื่อโฮสต์ไม่ได้ */
+    private function dnsHint(string $host): string
+    {
+        $who = function_exists('posix_geteuid') && function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'บัญชีเว็บเซิร์ฟเวอร์';
+        $notes = [];
+        foreach (['/etc/resolv.conf', '/etc/nsswitch.conf', '/etc/hosts'] as $f) {
+            if (PHP_OS_FAMILY !== 'Windows' && file_exists($f) && !is_readable($f)) $notes[] = "$who อ่าน $f ไม่ได้ (แก้: chmod 644 " . (realpath($f) ?: $f) . ')';
+        }
+        if ($notes) return implode(' · ', $notes);
+        $ip = @gethostbyname($host);
+        if ($ip !== $host) {
+            return "PHP แปลง $host ได้ ($ip) แต่ git ที่รันจากเว็บแปลงไม่ได้ — มักเกิดจาก php-fpm ถูกจำกัดเครือข่ายใน systemd หรือเครื่องต้องออกเน็ตผ่าน proxy"
+                . ' (ทดสอบบนเซิร์ฟเวอร์: sudo -u ' . $who . ' git -C ' . $this->root . ' fetch)';
+        }
+        $ns = [];
+        if (is_readable('/etc/resolv.conf') && preg_match_all('/^\s*nameserver\s+(\S+)/m', (string)@file_get_contents('/etc/resolv.conf'), $mm)) $ns = $mm[1];
+        return "เซิร์ฟเวอร์แปลงชื่อ $host ไม่ได้ในขณะนี้" . ($ns ? ' (DNS: ' . implode(', ', $ns) . ')' : ' (ไม่พบ nameserver ใน /etc/resolv.conf)')
+            . ' — ตรวจ DNS ของเครื่อง/ไฟร์วอลล์ แล้วลองใหม่ · ทดสอบบนเซิร์ฟเวอร์: sudo -u ' . $who . ' getent hosts ' . $host;
     }
 
     private function upstream(): string
