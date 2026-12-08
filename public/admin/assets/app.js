@@ -417,7 +417,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
   if (!root) return;
   const tip = document.querySelector('[data-topo-tip]'), status = document.querySelector('[data-topo-status]');
   const optAnim = document.querySelector('[data-topo-anim]'), optAps = document.querySelector('[data-topo-aps]'), optOff = document.querySelector('[data-topo-offline]');
-  const NS = 'http://www.w3.org/2000/svg', COLW = 300, ROWH = 44, BW = 216, BH = 34;
+  const NS = 'http://www.w3.org/2000/svg', COLW = 300, ROWH = 44, BW = 216, BH = 34, GRIDGAP = 1.35;   // GRIDGAP: ระยะแถวในตาราง AP (เว้นช่องให้เส้นวิ่งผ่าน)
   // ไอคอนประเภทอุปกรณ์ (เส้น 24×24) แสดงคู่กับชื่อย่อในป้าย
   const ICON = {
     internet: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.6 2.6 3.6 5.6 3.6 9s-1 6.4-3.6 9c-2.6-2.6-3.6-5.6-3.6-9s1-6.4 3.6-9z"/>',
@@ -676,8 +676,16 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
       maxD = Math.max(maxD, d);
       const ch = sortK((kids.get(n.id) || []).filter(c => !pos.has(c.id)));
       if (!ch.length) { pos.set(n.id, { x: d, y: row++ }); return; }
-      ch.forEach(c => place(c, d + 1));
-      pos.set(n.id, { x: d, y: (pos.get(ch[0].id).y + pos.get(ch[ch.length - 1].id).y) / 2 });
+      // ลูกที่มีลูกต่อวางตามปกติ; ลูกปลายทาง (เช่น AP) ถ้ามีหลายตัวให้กระจายเป็นตารางหลายคอลัมน์ ผังจะไม่ยาวลงเป็นแถวเดียว
+      const inner = ch.filter(c => (kids.get(c.id) || []).some(k => !pos.has(k.id))), leaves = ch.filter(c => !inner.includes(c));
+      inner.forEach(c => place(c, d + 1));
+      if (leaves.length > 6) {
+        const cols = Math.min(4, Math.ceil(Math.sqrt(leaves.length / 2.5))), rows = Math.ceil(leaves.length / cols);
+        leaves.forEach((c, i) => { const col = Math.floor(i / rows); pos.set(c.id, { x: d + 1 + col, y: row + (i % rows) * GRIDGAP, grid: col }); maxD = Math.max(maxD, d + 1 + col); });
+        row += (rows - 1) * GRIDGAP + 1;
+      } else leaves.forEach(c => place(c, d + 1));
+      const ys = ch.map(c => pos.get(c.id).y);
+      pos.set(n.id, { x: d, y: (Math.min(...ys) + Math.max(...ys)) / 2 });
     };
     sortK(kids.get(null) || []).forEach(n => { place(n, 0); row += .5; });
     // เครื่องที่ไม่มีทางไปถึง root (uplink วนกันเป็นวง) → วางเป็น root ของตัวเอง
@@ -727,7 +735,11 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
       const w = n.online && bps ? 1.5 + 4.5 * Math.min(1, Math.log10(1 + bps / 1e5) / Math.log10(1 + maxBps / 1e5)) : 1.25;
       // สีตามสัดส่วนการใช้ความเร็วลิงก์ (ไม่รู้ความเร็วลิงก์ = ระดับต่ำ)
       const col = !n.online || !bps ? 'var(--rule2)' : u > .8 ? 'var(--flow-4)' : u > .5 ? 'var(--flow-3)' : u > .1 ? 'var(--flow-2)' : 'var(--flow-1)';
-      const path = el('path', { d: `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`, fill: 'none', stroke: col, 'stroke-width': w.toFixed(2), 'stroke-linecap': 'round', class: 'topo-link' }, gl);
+      // ลูกในคอลัมน์ถัดไปของตาราง: เดินเส้นผ่านช่องว่างระหว่างแถว (เหนือกล่อง) แล้วโค้งเข้าทางซ้าย จะได้ไม่ทับกล่องอื่น
+      const gx = (COLW - BW) / 2, xa = X(pp) + COLW - gx, ya = Y(p) - (ROWH * GRIDGAP - BH) / 2, xg = x2 - gx;
+      const ma = (x1 + xa) / 2, d = p.grid ? `M${x1},${y1} C${ma},${y1} ${ma},${ya} ${xa},${ya} L${xg},${ya} Q${x2 - gx * .2},${ya} ${x2 - gx * .2},${(ya + y2) / 2} Q${x2 - gx * .2},${y2} ${x2},${y2}`
+        : `M${x1},${y1} C${mx},${y1} ${mx},${y2} ${x2},${y2}`;
+      const path = el('path', { d, fill: 'none', stroke: col, 'stroke-width': w.toFixed(2), 'stroke-linecap': 'round', class: 'topo-link' }, gl);
       if (l.wireless) path.setAttribute('stroke-dasharray', '2 5');
       else if (l.inferred || !n.online) path.setAttribute('stroke-dasharray', '7 5');
       // ภาพเคลื่อนไหว: จุดวิ่งตามสาย — ยิ่งปริมาณมากยิ่งเร็ว, ทิศตามทางที่ข้อมูลไหลมากกว่า (ลง = ไปทางอุปกรณ์ลูก)
