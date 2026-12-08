@@ -98,6 +98,7 @@ final class Requirements
             }
         }
         $this->probeEndpoint($add);
+        $this->probeExposure($add);
         if (!Env::isHttps() && !Env::isLoopback()) {
             $add('https', 'Apache', 'HTTPS', 'warn', 'กำลังใช้ HTTP ธรรมดาผ่านเครือข่าย — รหัสผ่านและ token จะไม่ถูกเข้ารหัส', [], 'optional');
         }
@@ -184,6 +185,69 @@ final class Requirements
         $add('endpoint_auth', 'Apache', 'Authorization header ถึง PHP', $j['auth'] ? 'ok' : 'fail',
             $j['auth'] ? 'ส่งต่อแล้ว — Bearer token ใช้งานได้' : 'Apache ตัด header ทิ้ง — ทุก client (Claude Desktop/Code) จะได้ 401 unauthorized: เพิ่ม CGIPassAuth On ใน <Directory> ของโฟลเดอร์ public',
             $j['auth'] ? [] : ['apache_override']);
+    }
+
+    /**
+     * ไฟล์นอก public/ ถูกเปิดจากอินเทอร์เน็ตไหม (เช่น /web/logs/ai-secret.key) — เกิดเมื่อวางทั้งโฟลเดอร์ใต้ DocumentRoot
+     * แล้ว .htaccess ที่รากไม่ทำงาน (AllowOverride None)
+     * ใช้ไฟล์ทดสอบที่มีรหัสสุ่มใน logs/ (ไม่ดึงไฟล์ลับจริง) · เก็บผลไว้ 10 นาทีใน logs/exposure.json ไม่ให้แดชบอร์ดช้า
+     */
+    private function probeExposure(callable $add): void
+    {
+        if (!extension_loaded('curl') || PHP_SAPI === 'cli') return;
+        $base = rtrim((new \Mcp\OAuth($this->cfg))->base(), '/');
+        if (!preg_match('#^(https?://.+)/public$#', $base, $m)) return;   // DocumentRoot ชี้ที่ public/ โดยตรง → ไฟล์อื่นไม่มี URL
+        $rootUrl = $m[1];
+        $logs = $this->root . '/logs';
+        if (!is_dir($logs) || !is_writable($logs)) return;
+        $cache = $logs . '/exposure.json';
+        $c = is_file($cache) ? (json_decode((string)@file_get_contents($cache), true) ?: []) : [];
+        if (($c['url'] ?? '') !== $rootUrl || time() - (int)($c['at'] ?? 0) > 600) {
+            $token = 'mcp-exposure-probe-' . bin2hex(random_bytes(12));
+            @file_put_contents($logs . '/exposure-probe.txt', $token);
+            [$lb, $lc] = $this->fetchSelf($rootUrl . '/logs/exposure-probe.txt');
+            [$sb, $sc] = $this->fetchSelf($rootUrl . '/sql/manager.sql');
+            @unlink($logs . '/exposure-probe.txt');
+            $c = ['url' => $rootUrl, 'at' => time(),
+                'logs' => $lc === 200 && is_string($lb) && str_contains($lb, $token),
+                'other' => $sc === 200 && is_string($sb) && str_contains($sb, 'CREATE TABLE'),
+                'reached' => $lc !== 0 || $sc !== 0];
+            @file_put_contents($cache, json_encode($c));
+        }
+        if (empty($c['reached'])) return;   // เรียกตัวเองไม่ได้ (hairpin NAT) — การตรวจ endpoint แจ้งไว้แล้ว
+        if (!empty($c['logs'])) {
+            $add('exposure', 'ไฟล์และสิทธิ์', 'ไฟล์นอก public/ ถูกเปิดสู่ภายนอก', 'fail',
+                "ดาวน์โหลด $rootUrl/logs/... ได้จากอินเทอร์เน็ต — รวมกุญแจเข้ารหัส (logs/ai-secret.key), log และผังเครือข่าย · .htaccess ที่รากโปรเจกต์ไม่ทำงาน (AllowOverride None) "
+                . 'ต้องปิดที่ config ของ Apache (ปุ่มด้านล่าง) หรือชี้ DocumentRoot/Alias ไปที่โฟลเดอร์ public อย่างเดียว · ปิดแล้วควรเปลี่ยน API key ของผู้ให้บริการ AI', ['apache_deny_private']);
+        } elseif (!empty($c['other'])) {
+            $add('exposure', 'ไฟล์และสิทธิ์', 'ไฟล์นอก public/ ถูกเปิดสู่ภายนอก', 'warn',
+                "ดาวน์โหลด $rootUrl/sql/... ได้จากอินเทอร์เน็ต (logs/ ปิดอยู่) — ควรปิดทุกโฟลเดอร์นอก public/", ['apache_deny_private']);
+        } else {
+            $add('exposure', 'ไฟล์และสิทธิ์', 'ไฟล์นอก public/ ไม่ถูกเปิดสู่ภายนอก', 'ok', "ตรวจ $rootUrl/logs/ และ /sql/ แล้ว — เข้าไม่ได้", [], 'optional');
+        }
+    }
+
+    /** GET URL ของเว็บตัวเอง (ถ้าเรียกผ่านชื่อโดเมนไม่ได้ ลองต่อเข้าเครื่องนี้ตรง ๆ) → [body|false, http code] */
+    private function fetchSelf(string $url): array
+    {
+        $ips = [null, ...array_unique(array_filter([(string)($_SERVER['SERVER_ADDR'] ?? ''), '127.0.0.1']))];
+        foreach ($ips as $ip) {
+            $ch = curl_init($url);
+            $opt = [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 5, CURLOPT_CONNECTTIMEOUT => 3, CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0,
+                CURLOPT_FOLLOWLOCATION => false, CURLOPT_RANGE => '0-65535'];
+            if ($ip !== null) {
+                $p = parse_url($url);
+                $port = (int)($p['port'] ?? (($p['scheme'] ?? '') === 'https' ? 443 : 80));
+                $opt[CURLOPT_RESOLVE] = [($p['host'] ?? '') . ":$port:" . (str_contains($ip, ':') ? "[$ip]" : $ip)];
+            }
+            curl_setopt_array($ch, $opt);
+            $body = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            curl_close($ch);
+            if ($code === 206) $code = 200;
+            if ($body !== false && $code !== 0) return [$body, $code];
+        }
+        return [false, 0];
     }
 
     /** อ่านเวอร์ชันจากแพ็กเก็ตทักทาย (handshake) ของ MySQL/MariaDB โดยไม่ต้องล็อกอิน; null = เชื่อมต่อไม่ได้ */

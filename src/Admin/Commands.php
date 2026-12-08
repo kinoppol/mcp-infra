@@ -82,6 +82,9 @@ final class Commands
             $pub = dirname(__DIR__, 2) . '/public';
             $add('apache_override', 'เปิด .htaccess และส่ง Authorization ให้ PHP', "เพิ่มบล็อกนี้นอก <VirtualHost> (เช่นใน /etc/apache2/sites-enabled/000-default.conf) แล้ว reload: <Directory $pub> AllowOverride All / CGIPassAuth On </Directory>",
                 "printf '<Directory $pub>\\n    AllowOverride All\\n    CGIPassAuth On\\n</Directory>\\n' | sudo tee /etc/apache2/conf-available/mcp-infra-public.conf && sudo a2enconf mcp-infra-public && sudo systemctl reload apache2", true, true);
+            $root = dirname(__DIR__, 2);
+            $add('apache_deny_private', 'ปิดโฟลเดอร์นอก public/ จากภายนอก', "ห้ามเข้าถึง logs/ src/ sql/ deploy/ ทางเว็บ (กุญแจเข้ารหัส, log, โค้ด) — ไม่แตะสิทธิ์ของ public/",
+                "printf '<DirectoryMatch \"^" . preg_quote($root, '#') . "/(logs|src|sql|deploy|tests|vendor)(/|$)\">\\n    Require all denied\\n</DirectoryMatch>\\n' | sudo tee /etc/apache2/conf-available/mcp-infra-private.conf && sudo a2enconf mcp-infra-private && sudo apache2ctl configtest && sudo systemctl reload apache2", true, true);
             $add('apache_dotfiles', 'ยกเว้น /.well-known/ จากกฎซ่อนไฟล์จุด', 'security.conf: RedirectMatch 404 "/\." → "/\.(?!well-known/)"',
                 'sudo sed -i \'s|^\(RedirectMatch 404 "/[\\\\]\.\)"$|\1(?!well-known/)"|\' /etc/apache2/conf-available/security.conf && sudo systemctl reload apache2', true, true);
             $add('deploy_full', 'ติดตั้งทั้งชุดบน Debian (สคริปต์เดิม)', 'ติดตั้ง apache2, mariadb, php และสร้าง token/DB ให้', 'sudo ./deploy/install-debian.sh');
