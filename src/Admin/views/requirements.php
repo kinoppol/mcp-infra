@@ -1,7 +1,7 @@
 <?php $sum = Mcp\Admin\Requirements::summary($req); ?>
 <h1>ตรวจสอบ Package และการติดตั้ง</h1>
 <p class="muted">ระบบปฏิบัติการ: <?= h(Mcp\Admin\Env::osLabel()) ?> · PHP <?= h(PHP_VERSION) ?> · ผลตรวจ: ✔ <?= $sum['ok'] ?> · ▲ <?= $sum['warn'] ?> · ✖ <?= $sum['fail'] ?>
-  · <a href="<?= h($app->url('requirements')) ?>">ตรวจใหม่</a></p>
+  · <a href="<?= h($app->url('requirements', ['fresh' => 1])) ?>">ตรวจใหม่</a></p>
 <?php if (!$app->canRun()): ?><div class="flash warn">ปุ่ม "รันเลย" จะแสดงเป็นคำแนะนำ เพราะคุณไม่ได้เรียกจาก localhost (ตั้ง <code>ALLOW_RUN</code> เป็น true ใน config.php เพื่อเปิด)</div><?php endif; ?>
 <?php require __DIR__ . '/_req.php'; ?>
 <div class="card help">

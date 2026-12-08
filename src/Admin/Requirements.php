@@ -202,7 +202,8 @@ final class Requirements
         if (!is_dir($logs) || !is_writable($logs)) return;
         $cache = $logs . '/exposure.json';
         $c = is_file($cache) ? (json_decode((string)@file_get_contents($cache), true) ?: []) : [];
-        if (($c['url'] ?? '') !== $rootUrl || time() - (int)($c['at'] ?? 0) > 600) {
+        $fresh = !empty($_GET['fresh']) || !empty($_POST['fresh']);   // ปุ่ม ตรวจใหม่ — ไม่ใช้ผลที่เก็บไว้
+        if ($fresh || ($c['url'] ?? '') !== $rootUrl || time() - (int)($c['at'] ?? 0) > 600) {
             $token = 'mcp-exposure-probe-' . bin2hex(random_bytes(12));
             @file_put_contents($logs . '/exposure-probe.txt', $token);
             [$lb, $lc] = $this->fetchSelf($rootUrl . '/logs/exposure-probe.txt');

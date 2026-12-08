@@ -297,7 +297,7 @@ document.addEventListener('click', e => {
     }
     const btn = box.querySelector('[data-alerts-refresh]'); btn.disabled = true;
     try {
-      const j = await post('alerts', {});
+      const j = await post('alerts', force ? { fresh: 1 } : {});
       if (!j.ok) throw new Error(j.message || 'ผิดพลาด');
       j.at = Date.now();
       try { sessionStorage.setItem(KEY, JSON.stringify(j)); } catch (_) {}
