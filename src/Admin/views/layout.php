@@ -33,7 +33,7 @@ $initial = mb_strtoupper(mb_substr(($me['display_name'] ?? '') ?: $uname, 0, 1))
 <html lang="th"<?= $theme !== 'system' ? ' data-theme="' . $theme . '"' : '' ?>>
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <meta name="csrf" content="<?= h($app->csrf()) ?>">
 <title><?= h($title) ?> · MCP Manager</title>
 <link rel="icon" type="image/svg+xml" href="assets/favicon.svg?v=<?= $v('favicon.svg') ?>">

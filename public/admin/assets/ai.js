@@ -397,7 +397,20 @@ async function call(page, data, text) {
   }
   setBusy(false);
   toBottom();
-  form.text.focus();
+  if (!touch) form.text.focus();   // มือถือ: ไม่เปิดคีย์บอร์ดเองทุกครั้งที่ตอบเสร็จ
+}
+
+// มือถือ: Enter = ขึ้นบรรทัด (ส่งด้วยปุ่ม) · หน้าแชทสูงเท่าพื้นที่เหนือคีย์บอร์ด ช่องพิมพ์จึงไม่ถูกบัง
+const touch = matchMedia('(pointer:coarse)').matches;
+function fitViewport() {
+  const vv = window.visualViewport;
+  if (!vv || !form) return;
+  if (innerWidth > 1000) { document.documentElement.style.removeProperty('--app-h'); return; }
+  const stick = nearBottom();
+  document.documentElement.style.setProperty('--app-h', Math.round(vv.height) + 'px');
+  // iOS เลื่อนทั้งหน้าขึ้นเมื่อคีย์บอร์ดเปิด — ดึงกลับให้หัวหน้าอยู่ที่เดิม
+  if (window.scrollY) window.scrollTo(0, 0);
+  if (stick) toBottom(true);
 }
 
 function autoGrow() {
@@ -428,9 +441,15 @@ if (form) {
     call('aisend', { chat: form.chat.value, text, model: form.model.value, tools: form.tools.checked ? '1' : '0' }, text);
   });
   form.text.addEventListener('keydown', e => {
-    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) { e.preventDefault(); form.requestSubmit(); }
   });
   form.text.addEventListener('input', autoGrow);
+  if (window.visualViewport) {
+    visualViewport.addEventListener('resize', fitViewport);
+    visualViewport.addEventListener('scroll', fitViewport);
+    fitViewport();
+  }
+  form.text.addEventListener('focus', () => setTimeout(() => { fitViewport(); toBottom(true); }, 300));
   document.addEventListener('click', e => {
     const ex = e.target.closest('.aichip');
     if (ex) { form.text.value = ex.textContent; autoGrow(); form.text.focus(); }

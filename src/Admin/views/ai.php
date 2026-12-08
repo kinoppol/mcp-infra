@@ -52,7 +52,8 @@ $examples = ['สรุปสถานะเครื่อง Proxmox ทุก
         <div class="composer-bar">
           <select name="model" title="โมเดล">
             <?php $g = null; foreach ($models as $m): $gl = $m['provider'] . ($m['owner_id'] !== null ? ' (ส่วนตัว)' : ''); if ($g !== $gl) { if ($g !== null) echo '</optgroup>'; $g = $gl; echo '<optgroup label="' . h($g) . '">'; } ?>
-              <option value="<?= (int)$m['id'] ?>" <?= (int)$m['id'] === $cur ? 'selected' : '' ?>><?= h($m['model_id']) ?></option>
+              <?php $short = preg_replace('~^.*/~', '', (string)$m['model_id']) ?: $m['model_id']; // ตัด prefix เช่น unsloth/ , models/ ออก ?>
+              <option value="<?= (int)$m['id'] ?>" title="<?= h($m['model_id']) ?>" <?= (int)$m['id'] === $cur ? 'selected' : '' ?>><?= h($short) ?></option>
             <?php endforeach; if ($g !== null) echo '</optgroup>'; ?>
           </select>
           <label class="check small" title="ให้ผู้ช่วยเรียก tool ดูข้อมูลจริง (ปิดถ้าโมเดลไม่รองรับ tool calling)"><input type="checkbox" name="tools" value="1" checked> tools</label>
