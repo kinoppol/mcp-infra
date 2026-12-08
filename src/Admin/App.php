@@ -379,7 +379,7 @@ final class App
     {
         $edit = isset($_GET['edit']) ? $this->store()->userById((int)$_GET['edit']) : null;
         $this->render('users', ['title' => 'ผู้ใช้งาน', 'users' => $this->store()->users(), 'edit' => $edit, 'add' => isset($_GET['add']), 'meId' => (int)$this->me['id'],
-            'login' => ['mode' => Sso::mode($this->cfg), 'cfg' => $this->cfg, 'configured' => (new Sso($this->cfg))->configured(), 'startUrl' => $this->absUrl('sso')],
+            'login' => ['mode' => Sso::mode($this->cfg), 'cfg' => $this->cfg, 'configured' => (new Sso($this->cfg))->configured(), 'startUrl' => preg_replace('#/admin/index\.php\?.*$#', '/auth/login.php', $this->absUrl('sso'))],
             'devices' => \Mcp\Server::devices($this->cfg), 'assigned' => $this->store()->allAssigned()]);
     }
 

@@ -20,8 +20,8 @@ final class Sso
 
     /** ค่ามาตรฐานของ RVC-ONE — ใช้เมื่อ config.php ไม่มีค่า/ปล่อยว่าง (config.php เดิมไม่มี key ใหม่เหล่านี้) */
     public const DEFAULTS = [
-        'OA_AUTHORIZE_URL' => 'http://workspace.rvc.ac.th/oa/index.php',
-        'OA_VERIFY_URL' => 'http://workspace.rvc.ac.th/oa/api/verify_token.php',
+        'OA_AUTHORIZE_URL' => 'https://workspace.rvc.ac.th/oa/index.php',
+        'OA_VERIFY_URL' => 'https://workspace.rvc.ac.th/oa/api/verify_token.php',
     ];
 
     public function __construct(private Config $cfg) {}
