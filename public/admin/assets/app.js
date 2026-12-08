@@ -487,27 +487,70 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
     busy = false;
   }
 
+  // วาดผังแบบไม่กระพริบ: สร้างใหม่เฉพาะ site ที่ข้อมูลหรือตัวเลือกเปลี่ยน และแก้ใน element เดิม
+  // (ไม่ย้าย/แทนกล่อง site เดิม — กล่องที่เต็มจออยู่จะไม่หลุดจาก fullscreen, ตำแหน่งเลื่อน/ซูม/tooltip คงเดิม)
+  const optSig = () => [optAps.checked, optOff.checked, optAnim.checked].join();
   function render() {
-    const scroll = {};
-    root.querySelectorAll('[data-site]').forEach(s => { const w = s.querySelector('.topo-canvas'); if (w) scroll[s.dataset.site] = [w.scrollLeft, w.scrollTop]; });
-    root.replaceChildren();
-    // แท็บแยก site (จำ site ที่เลือกไว้ใน sessionStorage)
+    // ล้างสิ่งที่ไม่ใช่กล่อง site (skeleton, ข้อความ error) และกล่องของ site ที่หายไป
+    const keys = new Set(data.sites.map(s => s.key));
+    [...root.children].forEach(c => { if (!c.dataset.site || !keys.has(c.dataset.site)) c.remove(); });
     let sel = sessionStorage.getItem('topoSite');
-    if (!data.sites.some(s => s.key === sel)) sel = data.sites[0].key;
-    const tabs = document.createElement('div');
-    tabs.className = 'subtabs topo-tabs'; tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'site');
-    for (const s of data.sites) {
-      const devs = s.nodes.filter(n => n.kind !== 'internet'), on = devs.filter(n => n.online).length;
-      const b = document.createElement('a');
-      b.href = '#'; b.setAttribute('role', 'tab'); b.dataset.topoTab = s.key;
-      b.innerHTML = `${esc(s.name)} <span class="tabcount ${on < devs.length ? (on ? 'warn' : 'bad') : 'ok'}">${on}/${devs.length}</span>`;
-      tabs.appendChild(b);
+    if (!keys.has(sel)) sel = data.sites[0].key;
+
+    // แท็บ: สร้างใหม่เมื่อรายชื่อ site เปลี่ยน ไม่งั้นแก้แค่ตัวเลข
+    const tabSig = data.sites.map(s => s.key + '\u0001' + s.name).join('\u0002');
+    const slot = document.querySelector('[data-topo-tabslot]');
+    const count = s => { const devs = s.nodes.filter(n => n.kind !== 'internet'), on = devs.filter(n => n.online).length; return [`${on}/${devs.length}`, on < devs.length ? (on ? 'warn' : 'bad') : 'ok']; };
+    let newTabs = false;
+    if (slot._sig !== tabSig) {
+      const tabs = document.createElement('div');
+      tabs.className = 'subtabs topo-tabs'; tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'site');
+      for (const s of data.sites) {
+        const b = document.createElement('a');
+        b.href = '#'; b.setAttribute('role', 'tab'); b.dataset.topoTab = s.key;
+        b.innerHTML = `${esc(s.name)} <span class="tabcount"></span>`;
+        tabs.appendChild(b);
+      }
+      slot.replaceChildren(tabs); slot._sig = tabSig; newTabs = true;
     }
-    document.querySelector('[data-topo-tabslot]').replaceChildren(tabs);
-    const maxed = document.querySelector('.topo-max')?.dataset.site;
-    for (const s of data.sites) root.appendChild(siteCard(s, scroll[s.key]));
-    selectSite(sel);
-    if (maxed) { const c = root.querySelector(`[data-site="${CSS.escape(maxed)}"]`); if (c) { c.classList.add('topo-max'); c.querySelector('[data-topo-fs]').textContent = 'ออกจากเต็มจอ'; c.appendChild(tip); } }
+    for (const s of data.sites) {
+      const c = slot.querySelector(`[data-topo-tab="${CSS.escape(s.key)}"] .tabcount`), [txt, cls] = count(s);
+      if (c) { c.textContent = txt; c.className = 'tabcount ' + cls; }
+    }
+
+    // กล่อง site
+    let prev = null;
+    for (const s of data.sites) {
+      const sig = JSON.stringify(s) + optSig();
+      let card = root.querySelector(`:scope > [data-site="${CSS.escape(s.key)}"]`);
+      if (!card) {
+        card = siteCard(s); card._sig = sig; card.hidden = s.key !== sel;
+        root.insertBefore(card, prev ? prev.nextSibling : root.firstChild);
+      } else if (card._sig !== sig) {
+        patchCard(card, siteCard(s)); card._sig = sig;
+      }
+      prev = card;
+    }
+    if (newTabs) selectSite(sel);
+  }
+
+  /** ย้ายเนื้อหาจากกล่องที่สร้างใหม่เข้ากล่องเดิม — ผืนผัง (.topo-canvas) ใช้ element เดิม สลับแค่ SVG */
+  function patchCard(card, fresh) {
+    const ow = card.querySelector('.topo-canvas'), fw = fresh.querySelector('.topo-canvas');
+    const sl = ow.scrollLeft, st = ow.scrollTop;
+    const open = [...card.querySelectorAll('details')].map(d => d.open);
+    const inTip = tip.parentNode === card;
+    [...card.childNodes].forEach(n => { if (n !== ow && !n.contains?.(ow) && n !== tip) n.remove(); });
+    // วางส่วนอื่นของกล่องใหม่ไว้รอบผืนผังเดิม ตามลำดับเดิม
+    const kids = [...fresh.childNodes], at = kids.findIndex(n => n === fw || n.contains?.(fw));
+    if (at < 0 || ow.parentNode !== card || fw.parentNode !== fresh) { card.replaceChildren(...fresh.childNodes); if (inTip) card.appendChild(tip); return; }
+    kids.slice(0, at).forEach(n => card.insertBefore(n, ow));
+    kids.slice(at + 1).forEach(n => card.insertBefore(n, inTip ? tip : null));
+    ow.replaceChildren(...fw.childNodes);
+    ow._site = fw._site; ow._site.z = zoomOf.get(fw._site.key) || 1;
+    ow.scrollLeft = sl; ow.scrollTop = st;
+    card.querySelectorAll('details').forEach((d, i) => { if (open[i] !== undefined) d.open = open[i]; });
+    if (card.classList.contains('topo-max')) { const b = card.querySelector('[data-topo-fs]'); if (b) b.textContent = 'ออกจากเต็มจอ'; }
   }
 
   // ---------- ย่อ/ขยาย และเต็มจอ (ขนาด zoom จำไว้ต่อ site แม้โหลดข้อมูลใหม่)
@@ -599,7 +642,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
   }));
   window.addEventListener('afterprint', () => document.body.classList.remove('topo-print-all'));
 
-  function siteCard(site, keep) {
+  function siteCard(site) {
     const all = site.nodes, byId = new Map(all.map(n => [n.id, n]));
     all.forEach(n => delete n._cycle);
     const devs = all.filter(n => n.kind !== 'internet');
@@ -717,7 +760,6 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
     wrap.appendChild(svg);
     wrap._site = { byId, W, H, key: site.key };
     setZoom(wrap, zoomOf.get(site.key) || 1, false);
-    if (keep) requestAnimationFrame(() => { wrap.scrollLeft = keep[0]; wrap.scrollTop = keep[1]; });
     return card;
   }
 
