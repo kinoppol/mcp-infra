@@ -46,6 +46,7 @@ $devSummary = function (array $u) use ($assigned) {
     <li><b>ผู้ดูแลระบบ (admin)</b> — ทุกอย่าง: ตั้งค่าอุปกรณ์/ผู้ให้บริการ AI, เปิด/ปิด tool, จัดการผู้ใช้</li>
     <li><b>ผู้ปฏิบัติงาน (operator)</b> — ใช้ tool ทั้งหมด (tool แก้ไขระบบยังต้องอนุมัติทุกครั้ง), ดูรายการอุปกรณ์และกดทดสอบได้ แต่แก้การตั้งค่าไม่ได้</li>
     <li><b>ดูอย่างเดียว (viewer)</b> — เห็นเฉพาะ tool อ่านอย่างเดียว ทั้งใน Claude และผู้ช่วย AI</li>
+    <li><b>ผู้เยี่ยมชม (guest)</b> — ดูได้เฉพาะสถานะอุปกรณ์ (แดชบอร์ด) และผังเครือข่าย · ผู้ใช้ที่เข้าผ่าน RVC-ONE ครั้งแรกได้บทบาทนี้ — เปลี่ยนบทบาทเพื่อมอบหมายให้ใช้ส่วนอื่น</li>
   </ul>
   <p class="help">มอบหมายอุปกรณ์: ผู้ปฏิบัติงาน/ผู้ดูที่ตั้งเป็น "เฉพาะเครื่องที่เลือก" จะใช้ tool ได้กับเครื่องเหล่านั้นเท่านั้น (Proxmox ทั้ง cluster ของเครื่องนั้น, router, firewall, controller WiFi)</p>
 </div>
@@ -55,8 +56,8 @@ $devSummary = function (array $u) use ($assigned) {
   <tbody>
   <?php foreach ($users as $u): $self = (int)$u['id'] === $meId; ?>
     <tr class="<?= $u['disabled'] ? 'off' : '' ?>">
-      <td><b><?= h($u['username']) ?></b><?= $self ? ' <span class="tag">คุณ</span>' : '' ?><?php if ($u['display_name'] !== ''): ?><br><span class="muted small"><?= h($u['display_name']) ?></span><?php endif; ?></td>
-      <td><?= h(Access::ROLES[$u['role']] ?? $u['role']) ?></td>
+      <td><b><?= h($u['username']) ?></b><?= $self ? ' <span class="tag">คุณ</span>' : '' ?><?= !empty($u['sso_id']) ? ' <span class="tag" title="RVC-ONE #' . h($u['sso_id']) . '">RVC-ONE</span>' : '' ?><?php if ($u['display_name'] !== ''): ?><br><span class="muted small"><?= h($u['display_name']) ?></span><?php endif; ?></td>
+      <td><?= $u['role'] === 'guest' ? '<span class="warntext" title="ยังไม่ได้มอบหมายสิทธิ์">' . h(Access::ROLES['guest']) . '</span>' : h(Access::ROLES[$u['role']] ?? $u['role']) ?></td>
       <td><?= $devSummary($u) ?></td>
       <td><?= $u['totp_secret'] ? '<span class="badge online">เปิด</span>' : '<span class="badge">ปิด</span>' ?></td>
       <td class="mono"><?= (int)$u['tokens'] ?></td>
@@ -104,3 +105,32 @@ $devSummary = function (array $u) use ($assigned) {
 </form>
 </details>
 <?php endif; ?>
+
+<?php $L = $login; $c = $L['cfg']; $secretSet = (string)$c->get('OA_CLIENT_SECRET', '') !== ''; ?>
+<form method="post" action="<?= h($app->url('loginsave')) ?>" class="card" id="login" style="max-width:720px;margin-top:28px">
+  <?= $csrf ?>
+  <b>วิธีเข้าสู่ระบบ</b>
+  <div class="loginmodes">
+  <?php foreach (\Mcp\Admin\Sso::MODES as $k => $label): ?>
+    <label class="check"><input type="radio" name="login_mode" value="<?= $k ?>"<?= $L['mode'] === $k ? ' checked' : '' ?>> <?= h($label) ?></label>
+  <?php endforeach; ?>
+  </div>
+  <p class="help">SSO อย่างเดียว: หน้าเข้าสู่ระบบมีเฉพาะปุ่ม RVC-ONE และลิงก์สำรองให้ <b>admin</b> ใช้ชื่อผู้ใช้/รหัสผ่านได้ (เผื่อ SSO มีปัญหา) — ผู้ใช้อื่นต้องเข้าผ่าน SSO
+    · ผู้ใช้ที่เข้าผ่าน SSO ครั้งแรกจะได้บทบาท <b>ผู้เยี่ยมชม</b> (ดูสถานะอุปกรณ์ + ผังเครือข่าย) จนกว่าจะเปลี่ยนบทบาทในตารางด้านบน</p>
+  <details<?= $L['configured'] ? '' : ' open' ?>>
+    <summary class="small"><b>ค่าการเชื่อมต่อ RVC-ONE</b> <?= $L['configured'] ? '<span class="badge online">ครบ</span>' : '<span class="badge">ยังไม่ครบ</span>' ?></summary>
+    <div class="grid">
+      <label>client_id<input name="OA_CLIENT_ID" value="<?= h((string)$c->get('OA_CLIENT_ID', '')) ?>" autocomplete="off" placeholder="cl_…"></label>
+      <label>client_secret <span class="muted small"><?= $secretSet ? '(ตั้งไว้แล้ว — เว้นว่าง = ใช้ค่าเดิม)' : '' ?></span>
+        <input type="password" name="OA_CLIENT_SECRET" autocomplete="new-password" placeholder="<?= $secretSet ? '••••••••' : 'คัดลอกจากหน้าแก้ไขแอปใน RVC-ONE' ?>"></label>
+    </div>
+    <label>redirect_uri <span class="muted small">(ต้องตรงกับที่ลงทะเบียนไว้ทุกตัวอักษร)</span><input name="OA_REDIRECT_URI" value="<?= h((string)$c->get('OA_REDIRECT_URI', '')) ?>" placeholder="https://…/public/auth/callback"></label>
+    <div class="grid">
+      <label>Authorization endpoint<input name="OA_AUTHORIZE_URL" value="<?= h((string)$c->get('OA_AUTHORIZE_URL', '')) ?>"></label>
+      <label>Token verify endpoint<input name="OA_VERIFY_URL" value="<?= h((string)$c->get('OA_VERIFY_URL', '')) ?>"></label>
+    </div>
+    <p class="help">URL เริ่ม SSO ของแอป (กรอกที่หน้าแก้ไขแอปใน RVC-ONE ให้ไทล์ใน Workspace เข้าได้ในคลิกเดียว):<br><span class="ssourl"><?= h($L['startUrl']) ?></span>
+      <br>client_secret เก็บใน config.php (ไม่อยู่ใน git) หรือตั้งเป็น env <code>OA_CLIENT_SECRET</code></p>
+  </details>
+  <div class="btns"><button class="btn">บันทึกวิธีเข้าสู่ระบบ</button></div>
+</form>

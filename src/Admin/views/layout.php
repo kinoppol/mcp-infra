@@ -20,6 +20,9 @@ if ($isLoggedIn && !$app->isAdmin()) {   // ซ่อนหน้าที่เ
         if ($items && array_keys($items) !== ['account']) $nav[array_key_first($items)] = [$lbl, $items];   // "บัญชีของฉัน" อย่างเดียว → ใช้ลิงก์ที่การ์ดผู้ใช้แทน
     }
 }
+if ($isLoggedIn && \Mcp\Access::isGuest($app->me())) {   // ผู้เยี่ยมชม: สถานะอุปกรณ์ + ผังเครือข่ายเท่านั้น
+    $nav = ['dashboard' => ['ภาพรวม', ['dashboard' => 'สถานะอุปกรณ์']], 'topology' => ['ผังเครือข่าย', ['topology' => 'ผังเครือข่าย']]];
+}
 $section = null; $crumb = '';
 foreach ($nav as $k => [$lbl, $items]) if (isset($items[$cur])) { $section = $k; $crumb = $lbl; }
 if ($crumb === $title) $crumb = '';   // ไม่ให้ซ้ำ เช่น "ผู้ช่วย AI / ผู้ช่วย AI"
@@ -50,7 +53,7 @@ $initial = mb_strtoupper(mb_substr(($me['display_name'] ?? '') ?: $uname, 0, 1))
   <?php endforeach; ?>
   </nav>
   <div class="sidefoot">
-    <a class="me" href="<?= h($app->url('account')) ?>" title="บัญชีของฉัน"<?= $cur === 'account' ? ' aria-current="page"' : '' ?>>
+    <a class="me" href="<?= h(\Mcp\Access::isGuest($me) ? $app->url('dashboard') : $app->url('account')) ?>" title="<?= \Mcp\Access::isGuest($me) ? h($me['display_name'] ?? '') : 'บัญชีของฉัน' ?>"<?= $cur === 'account' ? ' aria-current="page"' : '' ?>>
       <span class="avatar-sm" aria-hidden="true"><?= h($initial) ?></span>
       <span class="who"><b><?= h($uname) ?></b><?php if ($me): ?><span><?= h(\Mcp\Access::ROLES[$me['role']] ?? $me['role']) ?></span><?php endif; ?></span>
     </a>

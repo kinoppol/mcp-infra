@@ -13,7 +13,7 @@ final class App
     private Config $cfg;
     private ?Store $store = null;
     private const PAGES = [
-        'login', 'logout', 'setup', 'dashboard', 'requirements', 'servers', 'server', 'serverform', 'serversave', 'serverdelete',
+        'login', 'logout', 'setup', 'sso', 'ssocallback', 'loginsave', 'dashboard', 'requirements', 'servers', 'server', 'serverform', 'serversave', 'serverdelete',
         'servertoggle', 'servertest', 'run', 'presets', 'mobile', 'history', 'account', 'exportjson',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest', 'network', 'netsave', 'netdelete', 'nettest', 'netcloudkey', 'netexport', 'netimport', 'tools', 'toolssave',
         'topology', 'topodata', 'alerts', 'database', 'dbmigrate', 'dbaccept', 'dbbackup',
@@ -21,12 +21,12 @@ final class App
         'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
         'users', 'usersave', 'userdelete', 'tokencreate', 'tokendelete',
     ];
-    private const PUBLIC = ['login', 'setup'];
+    private const PUBLIC = ['login', 'setup', 'sso', 'ssocallback'];
     /** หน้าที่เฉพาะ admin: ตั้งค่าระบบ, ดู/แก้ secret, รันคำสั่งบนเซิร์ฟเวอร์, จัดการผู้ใช้ */
     private const ADMIN_ONLY = [
         'requirements', 'run', 'servers', 'server', 'serverform', 'serversave', 'serverdelete', 'servertoggle', 'servertest', 'exportjson', 'presets',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'netsave', 'netdelete', 'netcloudkey', 'netexport', 'netimport', 'toolssave',
-        'users', 'usersave', 'userdelete', 'database', 'dbmigrate', 'dbaccept', 'dbbackup',
+        'users', 'usersave', 'userdelete', 'loginsave', 'database', 'dbmigrate', 'dbaccept', 'dbbackup',
     ];
     /** ผู้ใช้ที่ล็อกอินอยู่ (โหลดจากฐานข้อมูลทุกคำขอ — ปิดใช้งาน/เปลี่ยนบทบาทมีผลทันที) */
     private ?array $me = null;
@@ -69,9 +69,13 @@ final class App
                 }
                 $_SESSION['user'] = $this->me['username'];
                 if (in_array($p, self::ADMIN_ONLY, true) && !$this->isAdmin()) $this->fail(403, 'หน้านี้สำหรับผู้ดูแลระบบ (admin) เท่านั้น');
+                // guest (ผู้ใช้ SSO ที่ยังไม่ได้รับมอบหมาย): ดูได้เฉพาะสถานะอุปกรณ์และผังเครือข่าย
+                if (Access::isGuest($this->me) && !in_array($p, Access::GUEST_PAGES, true) && !in_array($p, self::PUBLIC, true)) {
+                    $this->fail(403, 'บัญชีของคุณดูได้เฉพาะสถานะอุปกรณ์และผังเครือข่าย — ติดต่อผู้ดูแลระบบเพื่อขอสิทธิ์ใช้งานส่วนอื่น');
+                }
             }
 
-            if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+            if ($_SERVER['REQUEST_METHOD'] === 'POST' && $p !== 'ssocallback') {   // ssocallback ใช้ state ของ SSO แทน CSRF token
                 $t = (string)($_POST['_csrf'] ?? $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '');
                 if (!hash_equals($this->csrf(), $t)) $this->fail(400, 'CSRF token ไม่ถูกต้อง — โหลดหน้าใหม่แล้วลองอีกครั้ง');
             }
@@ -92,6 +96,10 @@ final class App
     private function pageLogin(): void
     {
         if (!empty($_SESSION['uid'])) $this->redirect('dashboard');
+        $sso = new Sso($this->cfg);
+        // โหมด SSO อย่างเดียว: ซ่อนฟอร์มรหัสผ่าน เหลือลิงก์สำรองสำหรับ admin (?admin=1) เผื่อ SSO มีปัญหา
+        $adminOnly = !$sso->passwordForAll();
+        $showForm = !$adminOnly || isset($_GET['admin']) || !empty($_SESSION['2fa_pending']) || $_SERVER['REQUEST_METHOD'] === 'POST';
         $err = '';
         $pending = $_SESSION['2fa_pending'] ?? null;
         if ($pending && (time() - $pending['at'] > 300 || $pending['tries'] >= 5)) { unset($_SESSION['2fa_pending']); $pending = null; $err = 'หมดเวลาหรือใส่รหัสผิดหลายครั้ง — เข้าสู่ระบบใหม่'; }
@@ -112,6 +120,7 @@ final class App
                 $this->store()->ensureUsers();
                 $u = $this->store()->user(trim((string)($_POST['username'] ?? '')));
                 if ($u && !empty($u['disabled'])) $u = null;   // บัญชีที่ถูกปิดใช้งาน — ตอบเหมือนรหัสผิด
+                if ($u && $adminOnly && $u['role'] !== 'admin') $u = null;   // โหมด SSO: รหัสผ่านใช้ได้เฉพาะ admin
                 if ($u && password_verify((string)($_POST['password'] ?? ''), $u['password_hash'])) {
                     if (!empty($u['totp_secret'])) {
                         session_regenerate_id(true);
@@ -124,13 +133,100 @@ final class App
                 $err = 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง';
             }
         }
-        $this->render('login', ['title' => 'เข้าสู่ระบบ', 'err' => $err, 'step2' => !empty($_SESSION['2fa_pending'])], 200, false);
+        if (isset($_SESSION['sso_err'])) { $err = (string)$_SESSION['sso_err']; unset($_SESSION['sso_err']); }
+        $this->render('login', ['title' => 'เข้าสู่ระบบ', 'err' => $err, 'step2' => !empty($_SESSION['2fa_pending']),
+            'ssoOn' => $sso->enabled(), 'showForm' => $showForm, 'adminOnly' => $adminOnly], 200, false);
     }
 
-    private function finishLogin(array $u): never
+    // ===================================================================== SSO (RVC-ONE)
+    /** เริ่ม SSO: state สุ่มใน session แล้วพาไป RVC-ONE — URL นี้ใส่ในช่อง "URL เริ่ม SSO ของแอป" ได้ */
+    private function pageSso(): never
+    {
+        $sso = new Sso($this->cfg);
+        if (!$sso->enabled()) { $_SESSION['sso_err'] = 'ระบบนี้ยังไม่เปิดใช้การเข้าสู่ระบบผ่าน RVC-ONE'; $this->redirect('login'); }
+        $state = bin2hex(random_bytes(16));
+        $_SESSION['sso_state'] = ['v' => $state, 'at' => time()];
+        header('Location: ' . $sso->authorizeUrl($state));
+        exit;
+    }
+
+    /** ปลายทางจาก public/auth/callback.php (ส่งต่อแบบ same-site เพื่อให้มี cookie session) */
+    private function pageSsoCallback(): never
+    {
+        $sso = new Sso($this->cfg);
+        $deny = function (int $code, string $msg) use ($sso): never {
+            unset($_SESSION['sso_state']);
+            $this->render('login', ['title' => 'เข้าสู่ระบบ', 'err' => $msg, 'step2' => false, 'ssoOn' => $sso->enabled(),
+                'showForm' => $sso->passwordForAll(), 'adminOnly' => !$sso->passwordForAll()], $code, false);
+            exit;
+        };
+        if (!$sso->enabled()) $deny(403, 'ระบบนี้ยังไม่เปิดใช้การเข้าสู่ระบบผ่าน RVC-ONE');
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $e = (string)($_GET['error'] ?? '');
+            $deny($e === 'access_denied' ? 200 : 400, match ($e) {
+                'access_denied' => 'ยกเลิกการเข้าสู่ระบบผ่าน RVC-ONE แล้ว (ไม่ได้อนุญาตให้ระบบนี้เข้าถึงข้อมูล)',
+                'no_post' => 'ไม่ได้รับข้อมูลยืนยันตัวตนจาก RVC-ONE — ตรวจว่า redirect_uri ที่ลงทะเบียนไม่ถูก redirect (เช่น http → https) ระหว่างทาง',
+                default => 'RVC-ONE แจ้งข้อผิดพลาด: ' . mb_substr($e, 0, 80),
+            });
+        }
+        // ตรวจ state กัน CSRF: เก็บไว้ต้องตรง (อายุ ≤ 10 นาที) · ไม่ได้เก็บและ state ว่าง = เปิดจากหน้า Workspace ของ IdP (ใช้ได้)
+        $posted = (string)($_POST['state'] ?? '');
+        $saved = $_SESSION['sso_state'] ?? null;
+        unset($_SESSION['sso_state']);
+        if ($saved) {
+            if ($posted === '' || !hash_equals((string)$saved['v'], $posted)) $deny(400, 'คำขอเข้าสู่ระบบไม่ถูกต้อง (state ไม่ตรง) — เริ่มเข้าสู่ระบบใหม่อีกครั้ง');
+            if (time() - (int)$saved['at'] > 600) $deny(400, 'คำขอเข้าสู่ระบบหมดเวลา — เริ่มเข้าสู่ระบบใหม่อีกครั้ง');
+        } elseif ($posted !== '') {
+            $deny(400, 'คำขอเข้าสู่ระบบไม่ถูกต้อง (ไม่พบ state ใน session) — เริ่มเข้าสู่ระบบใหม่จากหน้านี้');
+        }
+        try {
+            $info = $sso->verify((string)($_POST['token_id'] ?? ''), (string)($_POST['token_key'] ?? ''));
+        } catch (\RuntimeException $e) {
+            $deny(401, $e->getMessage());
+        }
+        $st = $this->store();
+        $ssoId = (string)$info['id'];
+        $display = Sso::displayName($info);
+        $u = $st->userBySso($ssoId);
+        if (!$u) {
+            $id = $st->createSsoUser($ssoId, $display, (string)($info['username'] ?? ''));
+            $u = $st->userById($id);
+            $st->log($u['username'], 'sso_user_create', "RVC-ONE #$ssoId · $display — บทบาท guest รอ admin มอบหมาย");
+        } elseif ($display !== '' && $u['display_name'] !== $display) {
+            $st->updateUser((int)$u['id'], ['display_name' => mb_substr($display, 0, 120)]);
+        }
+        if (!empty($u['disabled'])) $deny(403, 'บัญชีนี้ถูกปิดใช้งาน — ติดต่อผู้ดูแลระบบ');
+        $st->log($u['username'], 'sso_login', 'RVC-ONE');
+        $this->finishLogin($u, 'sso');
+    }
+
+    /** admin ตั้งวิธีเข้าสู่ระบบ + ค่า SSO (เขียน config.php) */
+    private function pageLoginSave(): void
+    {
+        $mode = (string)($_POST['login_mode'] ?? 'password');
+        if (!isset(Sso::MODES[$mode])) $mode = 'password';
+        $changes = ['LOGIN_MODE' => $mode];
+        foreach (['OA_CLIENT_ID', 'OA_REDIRECT_URI', 'OA_AUTHORIZE_URL', 'OA_VERIFY_URL'] as $k) {
+            if (isset($_POST[$k])) $changes[$k] = trim((string)$_POST[$k]);
+        }
+        $secret = trim((string)($_POST['OA_CLIENT_SECRET'] ?? ''));
+        if ($secret !== '') $changes['OA_CLIENT_SECRET'] = $secret;   // ว่าง = ใช้ค่าเดิม
+        foreach (['OA_REDIRECT_URI', 'OA_AUTHORIZE_URL', 'OA_VERIFY_URL'] as $k) {
+            if (($changes[$k] ?? '') !== '' && !preg_match('#^https?://#i', $changes[$k])) { $this->flash('err', "$k ต้องขึ้นต้นด้วย http:// หรือ https://"); $this->redirect('users'); }
+        }
+        $next = new Sso($this->cfg->with($changes));
+        if ($mode !== 'password' && !$next->configured()) { $this->flash('err', 'ตั้งค่า SSO ยังไม่ครบ (client_id, client_secret, redirect_uri) — ยังเปิดใช้ SSO ไม่ได้'); $this->redirect('users'); }
+        if (!ConfigWriter::save($this->root, $changes)) { $this->flash('err', 'เขียน config.php ไม่ได้ — ตรวจสิทธิ์การเขียนไฟล์'); $this->redirect('users'); }
+        $this->store()->log($this->me['username'], 'login_mode', Sso::MODES[$mode] . (isset($changes['OA_CLIENT_SECRET']) ? ' · เปลี่ยน client secret' : ''));
+        $this->flash('ok', 'บันทึกวิธีเข้าสู่ระบบแล้ว: ' . Sso::MODES[$mode]);
+        $this->redirect('users');
+    }
+
+    private function finishLogin(array $u, string $via = 'password'): never
     {
         session_regenerate_id(true);
         $_SESSION['uid'] = (int)$u['id'];
+        $_SESSION['via'] = $via;   // sso = ยืนยันตัวตนที่ RVC-ONE แล้ว (มี OTP ของ IdP) — ไม่ต้องเตือนเรื่อง 2FA
         $_SESSION['user'] = $u['username'];
         $this->store()->touchLogin((int)$u['id']);
         Migrator::for($this->store()->db, $this->root)->upgrade('login: ' . $u['username']);   // รัน migration ใหม่ของเวอร์ชันถัดไปอัตโนมัติ
@@ -269,6 +365,7 @@ final class App
     {
         $edit = isset($_GET['edit']) ? $this->store()->userById((int)$_GET['edit']) : null;
         $this->render('users', ['title' => 'ผู้ใช้งาน', 'users' => $this->store()->users(), 'edit' => $edit, 'add' => isset($_GET['add']), 'meId' => (int)$this->me['id'],
+            'login' => ['mode' => Sso::mode($this->cfg), 'cfg' => $this->cfg, 'configured' => (new Sso($this->cfg))->configured(), 'startUrl' => $this->absUrl('sso')],
             'devices' => \Mcp\Server::devices($this->cfg), 'assigned' => $this->store()->allAssigned()]);
     }
 
@@ -944,14 +1041,17 @@ final class App
             foreach ($ds as $k => $v) {
                 [$t, $n] = explode(':', $k, 2) + ['', ''];
                 if (!empty($v['ok']) || !isset($known[$k]) || !$this->netAllowed($t, $n)) continue;
-                $add('bad', ($labels[$t] ?? $t) . " $n เชื่อมต่อไม่ได้", (string)$v['message'], $this->url($t === 'pve' ? 'proxmox' : 'network'), (int)($v['since'] ?? $v['at']));
+                $add('bad', ($labels[$t] ?? $t) . " $n เชื่อมต่อไม่ได้", (string)$v['message'], $this->url(Access::isGuest($this->me) ? 'dashboard' : ($t === 'pve' ? 'proxmox' : 'network')), (int)($v['since'] ?? $v['at']));
             }
             $me = $this->me ?? [];
-            if (empty($me['totp_secret'])) $add('warn', 'ยังไม่ได้เปิด 2FA', 'บัญชีของคุณควรเปิดยืนยันตัวตนสองขั้น', $this->url('account'));
-            $soon = array_filter($this->store()->tokens((int)($me['id'] ?? 0)), fn($t) => !$t['expired'] && $t['expires_at'] && strtotime($t['expires_at']) < time() + 7 * 86400);
+            $guest = Access::isGuest($me);   // ผู้เยี่ยมชม: แจ้งเฉพาะสถานะอุปกรณ์
+            if (!$guest && empty($me['totp_secret']) && !$this->viaSso()) $add('warn', 'ยังไม่ได้เปิด 2FA', 'บัญชีของคุณควรเปิดยืนยันตัวตนสองขั้น', $this->url('account'));
+            $soon = $guest ? [] : array_filter($this->store()->tokens((int)($me['id'] ?? 0)), fn($t) => !$t['expired'] && $t['expires_at'] && strtotime($t['expires_at']) < time() + 7 * 86400);
             foreach ($soon as $t) $add('warn', "Token \"{$t['name']}\" ใกล้หมดอายุ", 'หมดอายุ ' . $t['expires_at'], $this->url('account') . '#tokens');
 
             if ($this->isAdmin()) {
+                $guests = array_filter($this->store()->users(), fn($u) => $u['role'] === 'guest' && !$u['disabled'] && !empty($u['sso_id']));
+                if ($guests) $add('warn', 'ผู้ใช้ RVC-ONE รอมอบหมายสิทธิ์ ' . count($guests) . ' คน', implode(', ', array_slice(array_map(fn($u) => $u['display_name'] ?: $u['username'], $guests), 0, 5)), $this->url('users'));
                 foreach ($this->requirements()->all() as $r) {
                     if ($r['status'] === 'ok') continue;
                     $add($r['status'] === 'fail' ? 'bad' : 'warn', $r['label'], $r['detail'], $this->url('requirements'));
@@ -1418,6 +1518,12 @@ final class App
         return in_array($name, $scope[$dtype] ?? [], true);
     }
 
+    /** session นี้เข้าสู่ระบบผ่าน SSO (ไม่ต้องเตือนเรื่อง 2FA) */
+    public function viaSso(): bool
+    {
+        return ($_SESSION['via'] ?? '') === 'sso';
+    }
+
     public function isAdmin(): bool
     {
         return ($this->me['role'] ?? '') === 'admin';
@@ -1436,6 +1542,13 @@ final class App
     public function csrf(): string
     {
         return $_SESSION['csrf'] ??= bin2hex(random_bytes(24));
+    }
+
+    /** URL เต็มของหน้า (ใช้แสดงให้นำไปตั้งค่าที่ระบบอื่น) */
+    public function absUrl(string $p): string
+    {
+        $dir = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/admin/index.php'))), '/');
+        return (Env::isHttps() ? 'https' : 'http') . '://' . ($_SERVER['HTTP_HOST'] ?? 'localhost') . $dir . '/' . $this->url($p);
     }
 
     public function url(string $p, array $q = []): string

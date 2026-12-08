@@ -59,6 +59,16 @@ return [
     // ผู้ใช้พร้อมกันที่แนะนำต่อ AP (ใช้ระบายสีภาระในผังเครือข่าย) — ทับค่าเริ่มต้นตามรหัสรุ่นหรือชื่อรุ่น เช่น ['U7LR' => 50, 'U6 Lite' => 70]
     'UNIFI_AP_CAPACITY' => [],
 
+    // ---------- การเข้าสู่ระบบหน้าจัดการ (ตั้งได้ที่หน้า ระบบ › ผู้ใช้งาน) ----------
+    // password = ชื่อผู้ใช้+รหัสผ่าน · sso = RVC-ONE อย่างเดียว (มีลิงก์สำรองให้เฉพาะ admin ใช้รหัสผ่าน) · both = ทั้งสองแบบ
+    'LOGIN_MODE' => 'password',
+    // SSO RVC-ONE — ผู้ใช้ที่เข้าครั้งแรกได้บทบาท guest (ดูสถานะอุปกรณ์ + ผังเครือข่าย) จนกว่า admin จะมอบหมายสิทธิ์
+    'OA_AUTHORIZE_URL' => 'http://workspace.rvc.ac.th/oa/index.php',
+    'OA_VERIFY_URL'    => 'http://workspace.rvc.ac.th/oa/api/verify_token.php',
+    'OA_CLIENT_ID'     => '',
+    'OA_CLIENT_SECRET' => '',   // ห้าม commit — ใส่ใน config.php หรือ env OA_CLIENT_SECRET
+    'OA_REDIRECT_URI'  => '',   // ต้องตรงกับที่ลงทะเบียนไว้ทุกตัวอักษร เช่น https://mcp.example/web/public/auth/callback
+
     // time zone ของเวลาทั้งหมดในระบบ (ค่าเริ่มต้น Asia/Bangkok)
     'TIMEZONE' => 'Asia/Bangkok',
 

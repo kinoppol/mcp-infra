@@ -34,6 +34,10 @@ $deviceStatus = function () use ($devices, $app): void {
 $online = count(array_filter($servers, fn($s) => $s['last_status'] === 'online'));
 ?>
 <h1>แดชบอร์ด</h1>
+<?php if (\Mcp\Access::isGuest($app->me())): $me = $app->me(); ?>
+<p class="help">ยินดีต้อนรับ <?= h(($me['display_name'] ?? '') ?: $me['username']) ?> · บัญชีนี้ดูได้เฉพาะสถานะอุปกรณ์และ<a href="<?= h($app->url('topology')) ?>">ผังเครือข่าย</a> — ติดต่อผู้ดูแลระบบหากต้องการใช้งานส่วนอื่น</p>
+<?php if (!$devices): ?><div class="card muted">ยังไม่มีอุปกรณ์ให้แสดง</div><?php endif; ?>
+<?php $deviceStatus(); return; endif; ?>
 <?php if (!$app->isAdmin()): $me = $app->me(); ?>
 <p class="help">ยินดีต้อนรับ <?= h(($me['display_name'] ?? '') ?: $me['username']) ?> · บทบาท <b><?= h(\Mcp\Access::ROLES[$me['role']] ?? $me['role']) ?></b><?= \Mcp\Access::canWrite($app->principal()) ? ' — ใช้ tool แก้ไขระบบได้หลังกดอนุมัติ' : ' — ใช้ได้เฉพาะ tool อ่านอย่างเดียว' ?></p>
 <div class="card">
@@ -42,7 +46,7 @@ $online = count(array_filter($servers, fn($s) => $s['last_status'] === 'online')
     <li><a href="<?= h($app->url('ai')) ?>">ผู้ช่วย AI</a> — ถามสถานะระบบเป็นภาษาไทยได้ทันทีในหน้าเว็บ</li>
     <li><a href="<?= h($app->url('account')) ?>#tokens">สร้าง token ส่วนตัว</a> — ใช้กับ Claude Code / Claude Desktop</li>
     <li><a href="<?= h($app->url('mobile')) ?>">เชื่อม Claude เว็บ / มือถือ</a> — ล็อกอินด้วยบัญชีนี้ผ่าน OAuth</li>
-    <li><a href="<?= h($app->url('account')) ?>">เปิด 2FA และเปลี่ยนรหัสผ่าน</a> — ควรทำตั้งแต่ล็อกอินครั้งแรก</li>
+    <?php if (!$app->viaSso()): ?><li><a href="<?= h($app->url('account')) ?>">เปิด 2FA และเปลี่ยนรหัสผ่าน</a> — ควรทำตั้งแต่ล็อกอินครั้งแรก</li><?php endif; ?>
   </ul>
 </div>
 <?php $deviceStatus(); return; endif; ?>

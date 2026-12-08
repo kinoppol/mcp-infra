@@ -10,6 +10,8 @@
   # ส่ง Authorization header ต่อให้ PHP (Apache บางเครื่องตัดทิ้ง)
   RewriteCond %{HTTP:Authorization} .
   RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+  # SSO RVC-ONE: redirect_uri /auth/callback (ไม่มีนามสกุล — ต้องตรงกับที่ลงทะเบียน)
+  RewriteRule ^auth/callback/?$ auth/callback.php [L]
   # หน้าจัดการ /admin ใช้ front controller ของตัวเอง
   RewriteRule ^admin(/|$) - [L]
   RewriteCond %{REQUEST_FILENAME} !-f

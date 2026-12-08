@@ -71,7 +71,8 @@ final class Store
         if ($done) return;
         if (!$this->db->query("SHOW COLUMNS FROM mgr_users LIKE 'role'")->fetchColumn()
             || !$this->db->query("SHOW TABLES LIKE 'mgr_tokens'")->fetchColumn()
-            || !$this->db->query("SHOW TABLES LIKE 'mgr_user_devices'")->fetchColumn()) {
+            || !$this->db->query("SHOW TABLES LIKE 'mgr_user_devices'")->fetchColumn()
+            || !$this->db->query("SHOW COLUMNS FROM mgr_users LIKE 'sso_id'")->fetchColumn()) {
             Migrator::for($this->db, dirname(__DIR__, 2))->upgrade('auto');
         }
         $done = true;
@@ -98,6 +99,31 @@ final class Store
     {
         $this->ensureUsers();
         return (int)$this->db->query("SELECT COUNT(*) FROM mgr_users WHERE role = 'admin' AND disabled = 0")->fetchColumn();
+    }
+
+    // ---------- SSO (RVC-ONE) ----------
+    public function userBySso(string $ssoId): ?array
+    {
+        $this->ensureUsers();
+        $s = $this->db->prepare('SELECT * FROM mgr_users WHERE sso_id = ?');
+        $s->execute([$ssoId]);
+        return $s->fetch() ?: null;
+    }
+
+    /**
+     * สร้างบัญชีจาก SSO ครั้งแรก — บทบาท guest (ดูสถานะ + ผัง) จนกว่า admin จะมอบหมาย
+     * รหัสผ่านสุ่มที่ไม่มีใครรู้ → ล็อกอินด้วยรหัสผ่านไม่ได้ ต้องผ่าน SSO เท่านั้น
+     */
+    public function createSsoUser(string $ssoId, string $display, string $preferred = ''): int
+    {
+        $this->ensureUsers();
+        $base = preg_replace('/[^a-z0-9._-]+/', '', strtolower($preferred)) ?: 'rvc-' . preg_replace('/[^A-Za-z0-9]+/', '', $ssoId);
+        $base = substr($base, 0, 56);
+        $name = $base;
+        for ($i = 2; $this->user($name); $i++) $name = $base . '-' . $i;
+        $s = $this->db->prepare("INSERT INTO mgr_users (username, password_hash, role, display_name, sso_id) VALUES (?, ?, 'guest', ?, ?)");
+        $s->execute([$name, password_hash(bin2hex(random_bytes(32)), PASSWORD_DEFAULT), mb_substr($display, 0, 120), $ssoId]);
+        return (int)$this->db->lastInsertId();
     }
 
     /** ลบผู้ใช้พร้อม token, OAuth token และห้องสนทนา AI ของเขา */
