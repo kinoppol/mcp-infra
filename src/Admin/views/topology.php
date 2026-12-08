@@ -5,11 +5,18 @@
 <div class="topo-bar">
   <div class="topo-tabslot" data-topo-tabslot><span class="skel-tab"></span><span class="skel-tab" style="width:80px"></span><span class="skel-tab" style="width:95px"></span></div>
   <span class="small muted topo-status" data-topo-status>กำลังโหลด…</span>
+  <!-- ความถี่อัปเดตสถานะอัตโนมัติ: ลูกศร 3/2/1 ตัว = เร็ว/ปานกลาง/ช้า -->
+  <div class="topo-rate" role="radiogroup" aria-label="ความถี่อัปเดตสถานะอัตโนมัติ">
+    <?php foreach (['fast' => ['เร็ว', 'ทุก 1 นาที', 3], 'medium' => ['ปานกลาง', 'ทุก 3 นาที', 2], 'slow' => ['ช้า', 'ทุก 10 นาที', 1]] as $k => [$label, $every, $n]): ?>
+      <button type="button" role="radio" aria-checked="false" data-topo-rate="<?= $k ?>" title="อัปเดตสถานะ<?= $label ?> — <?= $every ?>" aria-label="<?= $label ?> (<?= $every ?>)">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><?php for ($i = 0; $i < $n; $i++): $x = 12 - ($n - 1) * 3 + $i * 6; ?><path d="M<?= $x - 3 ?> 7l5 5-5 5"/><?php endfor; ?></svg>
+      </button>
+    <?php endforeach; ?>
+  </div>
   <button type="button" class="btn sm" data-topo-refresh title="ดึงข้อมูลจากอุปกรณ์ใหม่">โหลดใหม่</button>
   <details class="menu">
     <summary class="btn sm sec">ตัวเลือก</summary>
     <div class="menu-list topo-opts">
-      <label class="check small"><input type="checkbox" data-topo-auto> อัปเดตอัตโนมัติทุก 30 วินาที</label>
       <label class="check small"><input type="checkbox" data-topo-anim checked> ภาพเคลื่อนไหวการจราจร</label>
       <label class="check small"><input type="checkbox" data-topo-aps checked> แสดง AP</label>
       <label class="check small"><input type="checkbox" data-topo-offline checked> แสดงเครื่องที่ออฟไลน์</label>
@@ -27,6 +34,11 @@
       <span><svg width="28" height="10" aria-hidden="true"><line x1="0" y1="5" x2="28" y2="5" stroke="var(--mut)" stroke-width="2" stroke-dasharray="2 4"/></svg>ไร้สาย (mesh)</span>
       <span><svg width="28" height="10" aria-hidden="true"><line x1="0" y1="5" x2="28" y2="5" stroke="var(--mut)" stroke-width="2" stroke-dasharray="7 4"/></svg>อนุมาน / ออฟไลน์</span>
       <span class="small muted">ความหนา = ปริมาณข้อมูล · จุดวิ่ง = ทิศทางและความเร็วการไหล</span>
+      <b class="small" style="margin-top:6px">แถบซ้ายของ AP = ผู้ใช้ / ที่แนะนำของรุ่น</b>
+      <span><i class="lg-swatch" style="background:var(--ok)"></i>&lt; 60% ปกติ</span>
+      <span><i class="lg-swatch" style="background:var(--warn)"></i>60–90% ค่อนข้างแน่น</span>
+      <span><i class="lg-swatch" style="background:var(--bad)"></i>≥ 90% เต็ม / เกินที่แนะนำ</span>
+      <span class="small muted">ตัวเลข เช่น 16/40 = ผู้ใช้ตอนนี้ / ที่แนะนำ (ปรับได้ด้วย UNIFI_AP_CAPACITY ใน config)</span>
     </div>
   </details>
   <details class="menu">

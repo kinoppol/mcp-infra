@@ -56,6 +56,8 @@ return [
         // 'hq' => ['url' => 'https://192.168.1.1', 'api_key' => '', 'path' => '/proxy/network/integration', 'verify_ssl' => false],
     ],
     'UNIFI_SITE_MANAGER_KEY' => '',
+    // ผู้ใช้พร้อมกันที่แนะนำต่อ AP (ใช้ระบายสีภาระในผังเครือข่าย) — ทับค่าเริ่มต้นตามรหัสรุ่นหรือชื่อรุ่น เช่น ['U7LR' => 50, 'U6 Lite' => 70]
+    'UNIFI_AP_CAPACITY' => [],
 
     // time zone ของเวลาทั้งหมดในระบบ (ค่าเริ่มต้น Asia/Bangkok)
     'TIMEZONE' => 'Asia/Bangkok',

@@ -219,6 +219,33 @@ final class Unifi
     }
 
     /**
+     * จำนวนผู้ใช้พร้อมกันที่แนะนำต่อ AP (ใช้งานลื่น ไม่ใช่ขีดจำกัดของฮาร์ดแวร์ที่ spec บอก 250–500+)
+     * เป็นค่าประมาณสำหรับงานทั่วไปในสถานศึกษา — ปรับได้ใน config: 'UNIFI_AP_CAPACITY' => ['U7LR' => 50, 'U6 Lite' => 70]
+     */
+    private const AP_CAP = [
+        'U7LT' => 30, 'U7LR' => 40, 'U7MSH' => 30, 'U7IW' => 30, 'U7IWP' => 30, 'U7PG2' => 60, 'U7MP' => 60,
+        'U7NHD' => 75, 'UFLHD' => 75, 'U7HD' => 100, 'U7SHD' => 100, 'UCXG' => 75,
+        'UAL6' => 60, 'UALR6' => 80, 'UALR6v2' => 80, 'UALR6v3' => 80, 'U6M' => 60, 'U6IW' => 60, 'U6EXT' => 40,
+        'UAP6MP' => 100, 'UAE6' => 150, 'UAPA6A4' => 80,
+    ];
+
+    private function apCapacity(array $d): int
+    {
+        $code = (string)($d['model'] ?? ''); $name = self::modelName($d);
+        foreach ((array)$this->c->get('UNIFI_AP_CAPACITY', []) as $k => $v) {
+            if ((int)$v > 0 && (strcasecmp((string)$k, $code) === 0 || strcasecmp((string)$k, $name) === 0)) return (int)$v;
+        }
+        if (isset(self::AP_CAP[$code])) return self::AP_CAP[$code];
+        // รุ่นที่ไม่อยู่ในตาราง: เดาจากรุ่น WiFi ในชื่อ
+        return match (true) {
+            (bool)preg_match('/^U7\b|U7 /i', $name) => 120,
+            (bool)preg_match('/Enterprise|Pro/i', $name) => 100,
+            (bool)preg_match('/^U6|WiFi ?6/i', $name) => 70,
+            default => 40,
+        };
+    }
+
+    /**
      * API แบบดั้งเดิมของ UniFi Network (/proxy/network/api/...) — ใช้ X-API-KEY เดียวกันได้บน UniFi OS รุ่นใหม่
      * ใช้เฉพาะสิ่งที่ Network API ทางการยังไม่มี (firmware, locate)
      */
@@ -520,7 +547,8 @@ final class Unifi
                 $ports = (array)($d['port_table'] ?? []);
                 $devs[] = [
                     'mac' => strtolower((string)($d['mac'] ?? '')), 'name' => (string)(($d['name'] ?? '') ?: ($d['model'] ?? $d['mac'] ?? '?')),
-                    'kind' => $kind((string)($d['type'] ?? '')), 'model' => (string)($d['model'] ?? ''), 'ip' => (string)($d['ip'] ?? ''),
+                    'kind' => $kind((string)($d['type'] ?? '')), 'model' => (string)($d['model'] ?? ''), 'model_name' => self::modelName($d), 'ip' => (string)($d['ip'] ?? ''),
+                    'cap' => ($d['type'] ?? '') === 'uap' ? $this->apCapacity($d) : null,
                     'online' => (int)($d['state'] ?? 0) === 1, 'clients' => (int)($d['num_sta'] ?? 0), 'version' => (string)($d['version'] ?? ''),
                     'uptime' => (int)($d['uptime'] ?? 0), 'last_seen' => (int)($d['last_seen'] ?? 0),
                     'client_list' => $sta[strtolower((string)($d['mac'] ?? ''))] ?? [],

@@ -670,3 +670,20 @@ details.alerts.has-warn .alertbadge{background:var(--warn)}
 .topo-skel .skel-box:nth-of-type(3n){animation-delay:.4s}
 .skel-note{margin:6px 0 0}
 @keyframes skel-pulse{0%,100%{opacity:1}50%{opacity:.45}}
+
+/* ---------- ความถี่อัปเดตผังเครือข่าย (เร็ว/ปานกลาง/ช้า) ---------- */
+.topo-rate{display:inline-flex;flex:none;margin-bottom:6px;border:1px solid var(--rule2);border-radius:999px;background:var(--paper);padding:2px}
+.topo-rate button{display:grid;place-items:center;width:34px;height:26px;border:0;border-radius:999px;background:transparent;color:var(--mut);cursor:pointer;transition:background-color .15s,color .15s}
+.topo-rate button:hover{color:var(--ink)}
+.topo-rate button.on{background:var(--sigbg);color:var(--sigtx)}
+.topo-rate button:focus-visible{outline:0;box-shadow:var(--ring)}
+.topo-rate svg path{fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+
+/* ---------- ภาระ AP (ผู้ใช้ปัจจุบัน / ที่แนะนำของรุ่น) — สีแถบซ้ายของกล่อง ---------- */
+.topo-node.load-low .ns{fill:var(--ok)}
+.topo-node.load-mid .ns{fill:var(--warn)}
+.topo-node.load-high .ns{fill:var(--bad)}
+.topo-node.load-mid .ns2{fill:var(--warn)}
+.topo-node.load-high .ns2{fill:var(--bad);font-weight:600}
+.topo-node.load-high .nb{stroke:var(--bad)}
+.lg-swatch{display:inline-block;width:5px;height:14px;border-radius:2px;margin:0 9px 0 11px}

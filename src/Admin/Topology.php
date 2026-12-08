@@ -34,8 +34,8 @@ final class Topology
                         foreach ($s['devices'] as $d) {
                             $macSite[$d['mac']] = $key;
                             $nodes[$d['mac']] = [
-                                'id' => $d['mac'], 'name' => $d['name'], 'kind' => $d['kind'], 'source' => 'UniFi', 'model' => $d['model'], 'ip' => $d['ip'],
-                                'online' => $d['online'], 'clients' => $d['clients'], 'client_list' => $d['client_list'] ?? [], 'parent' => $d['uplink']['mac'] ?: null,
+                                'id' => $d['mac'], 'name' => $d['name'], 'kind' => $d['kind'], 'source' => 'UniFi', 'model' => ($d['model_name'] ?? '') ?: $d['model'], 'ip' => $d['ip'],
+                                'online' => $d['online'], 'clients' => $d['clients'], 'cap' => $d['cap'] ?? null, 'client_list' => $d['client_list'] ?? [], 'parent' => $d['uplink']['mac'] ?: null,
                                 'link' => ['port' => $d['uplink']['port'], 'speed' => $d['uplink']['speed'], 'wireless' => $d['uplink']['wireless'],
                                     'tx_bps' => $d['uplink']['tx_bps'], 'rx_bps' => $d['uplink']['rx_bps'], 'inferred' => false],
                                 'info' => array_filter(['เฟิร์มแวร์' => $d['version'], 'พอร์ตที่ใช้' => $d['ports'] ? "{$d['ports_up']}/{$d['ports']}" : '',
