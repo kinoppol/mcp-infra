@@ -29,13 +29,35 @@ final class SelfUpdate
     /** บัญชีเว็บเซิร์ฟเวอร์เขียน .git และไฟล์โปรเจกต์ได้ไหม ('' = ได้) */
     public function permissionProblem(): string
     {
-        foreach (['/.git', '/.git/objects', '/src', '/public'] as $d) {
-            if (!is_writable($this->root . $d)) {
-                $who = function_exists('posix_geteuid') && function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'บัญชีเว็บเซิร์ฟเวอร์';
-                return "$who เขียน " . ltrim($d, '/') . ' ไม่ได้ — ให้สิทธิ์ครั้งเดียว: sudo chown -R ' . $who . ' ' . $this->root;
+        // ตรวจทุกโฟลเดอร์ + ทุกไฟล์ใน .git (ไฟล์ที่ root สร้างไว้ตอนสั่ง git ด้วย root เช่น .git/FETCH_HEAD ทำให้ fetch ล้ม)
+        $bad = [];
+        $root = rtrim($this->root, '/\\');
+        if (!is_writable($root)) $bad[] = '.';
+        $it = new \RecursiveIteratorIterator(new \RecursiveCallbackFilterIterator(
+            new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS),
+            fn(\SplFileInfo $f) => !($f->isDir() && in_array($f->getFilename(), ['logs', 'node_modules'], true) && dirname($f->getPathname()) === $root)
+        ), \RecursiveIteratorIterator::SELF_FIRST);
+        // Linux: ไฟล์ทุกตัวต้องเป็นของบัญชีเว็บ (object ของ git เป็นไฟล์อ่านอย่างเดียวโดยปกติ จึงดูเจ้าของแทนสิทธิ์เขียน)
+        $uid = function_exists('posix_geteuid') ? posix_geteuid() : null;
+        foreach ($it as $f) {
+            if ($f->isLink()) continue;
+            $rel = str_replace('\\', '/', substr($f->getPathname(), strlen($root) + 1));
+            $wrong = $uid !== null ? @fileowner($f->getPathname()) !== $uid
+                : ($f->isDir() || (str_starts_with($rel, '.git/') && !str_starts_with($rel, '.git/objects/'))) && !is_writable($f->getPathname());
+            if ($wrong) {
+                $bad[] = $rel;
+                if (count($bad) >= 200) break;
             }
         }
-        return '';
+        if (!$bad) return '';
+        $who = 'www-data'; $grp = 'www-data';
+        if (function_exists('posix_geteuid') && function_exists('posix_getpwuid')) {
+            $who = posix_getpwuid(posix_geteuid())['name'] ?? $who;
+            $grp = function_exists('posix_getgrgid') ? (posix_getgrgid(posix_getegid())['name'] ?? $who) : $who;
+        }
+        return "$who เขียนไฟล์ของระบบได้ไม่ครบ (เช่น " . $bad[0] . (count($bad) > 1 ? ' และอีก ' . (count($bad) - 1) . (count($bad) >= 200 ? '+' : '') . ' รายการ' : '')
+            . ') มักเกิดจากเคยสั่ง git ด้วย root — แก้ครั้งเดียวบนเซิร์ฟเวอร์: chown -R ' . $who . ':' . $grp . ' ' . $root
+            . ' · ต่อไปให้อัปเดตผ่านปุ่มนี้ หรือสั่งด้วย sudo -u ' . $who . ' git -C ' . $root . ' pull';
     }
 
     /** สถานะปัจจุบัน (ไม่ใช้เครือข่าย) */
@@ -51,6 +73,7 @@ final class SelfUpdate
     /** ดึงข้อมูลจาก remote แล้วบอก commit ที่ยังไม่มี */
     public function check(): array
     {
+        if (($p = $this->permissionProblem()) !== '') return ['ok' => false, 'msg' => $p, 'out' => ''];
         $f = $this->fetch();
         if (!$f['ok']) return $f;
         $up = $this->upstream();
