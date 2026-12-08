@@ -135,17 +135,44 @@ final class Requirements
         if (!extension_loaded('curl') || PHP_SAPI === 'cli') return;
         $base = rtrim((new \Mcp\OAuth($this->cfg))->base(), '/');
         if ($base === '') return;
-        $ch = curl_init($base . '/.well-known/mcp-infra-probe');
-        curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 5, CURLOPT_CONNECTTIMEOUT => 3,
-            CURLOPT_HTTPHEADER => ['Authorization: Bearer probe'], CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0]);
-        $body = curl_exec($ch);
-        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        curl_close($ch);
+        $url = $base . '/.well-known/mcp-infra-probe';
+        $get = function (?string $ip) use ($url): array {
+            $ch = curl_init($url);
+            $opt = [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 5, CURLOPT_CONNECTTIMEOUT => 3,
+                CURLOPT_HTTPHEADER => ['Authorization: Bearer probe'], CURLOPT_SSL_VERIFYPEER => false, CURLOPT_SSL_VERIFYHOST => 0];
+            if ($ip !== null) {
+                // ต่อเข้าเครื่องตัวเองตรง ๆ แต่ยังใช้ชื่อโดเมนเดิม (Host/SNI ถูกต้อง) — แก้กรณีเรียก IP สาธารณะของตัวเองจากข้างในไม่ได้ (hairpin NAT)
+                $p = parse_url($url);
+                $port = (int)($p['port'] ?? (($p['scheme'] ?? '') === 'https' ? 443 : 80));
+                $opt[CURLOPT_RESOLVE] = [($p['host'] ?? '') . ":$port:" . (str_contains($ip, ':') ? "[$ip]" : $ip)];
+            }
+            curl_setopt_array($ch, $opt);
+            $body = curl_exec($ch);
+            $res = [$body, (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE), curl_error($ch)];
+            curl_close($ch);
+            return $res;
+        };
+        [$body, $code, $err] = $get(null);
+        $via = '';
         if ($body === false || $code === 0) {
-            $add('endpoint', 'Apache', 'MCP endpoint ภายนอก', 'warn', "เรียก $base จากเซิร์ฟเวอร์เองไม่ได้ — ข้ามการตรวจ .htaccess / Authorization", [], 'optional');
-            return;
+            $firstErr = $err;
+            foreach (array_unique(array_filter([(string)($_SERVER['SERVER_ADDR'] ?? ''), '127.0.0.1'])) as $ip) {
+                [$body, $code, $err] = $get($ip);
+                if ($body !== false && $code !== 0) { $via = " (ทดสอบผ่าน $ip — เครื่องนี้เรียก IP สาธารณะของตัวเองไม่ได้ แต่ client ภายนอกไม่กระทบ)"; break; }
+            }
+            if ($body === false || $code === 0) {
+                $add('endpoint', 'Apache', 'MCP endpoint ภายนอก', 'warn',
+                    "เรียก $base จากเซิร์ฟเวอร์เองไม่ได้ ($firstErr) — ข้ามการตรวจ .htaccess / Authorization · มักเกิดจาก router ไม่รองรับ hairpin NAT หรือ firewall: "
+                    . 'ถ้า Claude/client ภายนอกเชื่อมต่อได้ปกติ ละเลยได้ หรือเพิ่มบรรทัดชื่อโดเมนนี้ชี้ไป 127.0.0.1 ในไฟล์ hosts ของเซิร์ฟเวอร์', [], 'optional');
+                return;
+            }
         }
         $j = json_decode((string)$body, true);
+        if ((!is_array($j) || empty($j['probe'])) && $via !== '') {
+            $add('endpoint', 'Apache', 'MCP endpoint ภายนอก', 'warn',
+                "เรียก $base จากเซิร์ฟเวอร์เองไม่ได้ และเมื่อต่อเข้าเครื่องตัวเองตรง ๆ ได้ HTTP $code ที่ไม่ใช่แอปนี้ (อาจมี reverse proxy อยู่หน้าเครื่อง) — ข้ามการตรวจ .htaccess / Authorization", [], 'optional');
+            return;
+        }
         if (!is_array($j) || empty($j['probe'])) {
             $add('endpoint_wk', 'Apache', '.htaccess และ /.well-known/', 'fail',
                 "เรียก $base/.well-known/... ได้ HTTP $code แต่ไม่ถึงแอป — สาเหตุที่พบบ่อย: (1) AllowOverride None ที่โฟลเดอร์ public ทำให้ .htaccess ไม่ทำงาน "
@@ -153,7 +180,7 @@ final class Requirements
                 ['apache_override', 'apache_dotfiles', 'apache_modules']);
             return;
         }
-        $add('endpoint_wk', 'Apache', '.htaccess และ /.well-known/', 'ok', 'path OAuth discovery ถึงแอปได้');
+        $add('endpoint_wk', 'Apache', '.htaccess และ /.well-known/', 'ok', 'path OAuth discovery ถึงแอปได้' . $via);
         $add('endpoint_auth', 'Apache', 'Authorization header ถึง PHP', $j['auth'] ? 'ok' : 'fail',
             $j['auth'] ? 'ส่งต่อแล้ว — Bearer token ใช้งานได้' : 'Apache ตัด header ทิ้ง — ทุก client (Claude Desktop/Code) จะได้ 401 unauthorized: เพิ่ม CGIPassAuth On ใน <Directory> ของโฟลเดอร์ public',
             $j['auth'] ? [] : ['apache_override']);
