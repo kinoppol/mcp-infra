@@ -88,7 +88,9 @@ trait UnifiExtra
         usort($rows, fn($x, $y) => [$x['time'], $x['ap'] ?? $x['client'] ?? ''] <=> [$y['time'], $y['ap'] ?? $y['client'] ?? '']);
 
         $res = ['console' => $c, 'site' => $s, 'interval' => $interval, 'type' => $type, 'from' => date('Y-m-d H:i', $start), 'to' => date('Y-m-d H:i', $end), 'points' => count($rows)];
-        if (!$rows) return $res + ['note' => 'ไม่มีข้อมูลในช่วงนี้ — อาจเลยระยะ Data Retention ของ controller (ลอง interval ที่หยาบขึ้น เช่น hourly/daily หรือเพิ่ม retention ใน Settings › System)'];
+        if (!$rows && $data) return $res + ['controller_points' => count($data), 'first_time' => date('Y-m-d H:i', (int)(($data[0]['time'] ?? 0) / 1000)),
+            'note' => 'controller ส่งข้อมูลมาแต่อยู่นอกช่วงเวลาที่ขอ — ตรวจ start/end และ time zone'];
+        if (!$rows) return $res + ['note' =>'ไม่มีข้อมูลในช่วงนี้ — อาจเลยระยะ Data Retention ของ controller (ลอง interval ที่หยาบขึ้น เช่น hourly/daily หรือเพิ่ม retention ใน Settings › System)'];
 
         // สรุป: ต่อ AP (type=ap) หรือภาพรวม
         if ($type === 'ap') {

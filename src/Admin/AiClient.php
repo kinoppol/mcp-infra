@@ -40,6 +40,22 @@ final class AiClient
     }
 
     // ------------------------------------------------------------------ HTTP
+    /** แชร์ DNS cache ระหว่าง request ในรอบเดียวกัน (agent เรียกโมเดลหลายรอบต่อคำถาม) */
+    private static function share(): \CurlShareHandle
+    {
+        static $sh = null;
+        if ($sh === null) { $sh = curl_share_init(); curl_share_setopt($sh, CURLSHOPT_SHARE, CURL_LOCK_DATA_DNS); }
+        return $sh;
+    }
+
+    /** ตัดส่วนคิด <think>…</think> ของโมเดลแนว reasoning (Qwen3, DeepSeek-R1, Pathumma-think) ออกจากคำตอบ */
+    public static function stripThink(string $t): string
+    {
+        $t = (string)preg_replace('~<think>.*?(</think>|$)~s', '', $t);
+        if (($p = strpos($t, '</think>')) !== false) $t = substr($t, $p + 8);   // บาง server ตัด <think> เปิดทิ้ง เหลือแต่ปิด
+        return ltrim($t);
+    }
+
     private function http(string $method, string $path, ?array $body = null, int $timeout = 240): array
     {
         $url = self::normalizeBase($this->kind, $this->base) . $path;
@@ -51,16 +67,29 @@ final class AiClient
             $h[] = 'Authorization: Bearer ' . $this->key;
         }
         if ($this->preset === 'openrouter') { $h[] = 'X-Title: MCP Manager'; }
-        $ch = curl_init($url);
-        $o = [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $timeout, CURLOPT_CONNECTTIMEOUT => 15];
+        $o = [CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => $timeout, CURLOPT_CONNECTTIMEOUT => 15,
+              CURLOPT_SHARE => self::share(), CURLOPT_DNS_CACHE_TIMEOUT => 600];
         if ($body !== null) { $o[CURLOPT_POSTFIELDS] = json_encode($body, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE); $h[] = 'Content-Type: application/json'; }
         $o[CURLOPT_HTTPHEADER] = $h;
-        curl_setopt_array($ch, $o);
-        $res = curl_exec($ch);
-        $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        $err = curl_error($ch);
-        curl_close($ch);
-        if ($res === false) throw new \RuntimeException('เชื่อมต่อไม่ได้: ' . $err);
+        // DNS/เชื่อมต่อล้มชั่วคราว (เช่น "Resolving timed out", "Could not resolve host") → ลองใหม่ 2 ครั้ง ครั้งหลังบังคับ IPv4
+        // (resolver ใน LXC บางเครื่องค้างที่ AAAA) — ไม่ลองใหม่ถ้าเชื่อมต่อได้แล้วแต่รอคำตอบนาน เพราะ request อาจถูกประมวลผลไปแล้ว
+        for ($try = 0; ; $try++) {
+            $ch = curl_init($url);
+            curl_setopt_array($ch, $o + ($try > 0 ? [CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4] : []));
+            $res = curl_exec($ch);
+            $code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            $err = curl_error($ch);
+            $errno = curl_errno($ch);
+            $connected = (float)curl_getinfo($ch, CURLINFO_CONNECT_TIME) > 0;
+            curl_close($ch);
+            $transient = $res === false && (in_array($errno, [6, 7], true) || ($errno === 28 && !$connected));
+            if (!$transient || $try >= 2) break;
+            usleep(($try + 1) * 1500000);
+        }
+        if ($res === false) {
+            $hint = in_array($errno, [6, 28], true) && !$connected ? ' — เครื่องนี้หา IP ของผู้ให้บริการ AI ไม่ได้ (ตรวจ DNS ใน /etc/resolv.conf ของเซิร์ฟเวอร์)' : '';
+            throw new \RuntimeException('เชื่อมต่อไม่ได้: ' . $err . ($try ? ' (ลองแล้ว ' . ($try + 1) . ' ครั้ง)' : '') . $hint);
+        }
         $j = json_decode((string)$res, true);
         if ($code >= 400 || !is_array($j)) {
             $msg = is_array($j) ? ($j['error']['message'] ?? $j['error'] ?? $j['message'] ?? '') : '';
@@ -189,7 +218,7 @@ final class AiClient
             $args = json_decode((string)($c['function']['arguments'] ?? '{}'), true);
             $calls[] = ['id' => (string)($c['id'] ?? ('call_' . bin2hex(random_bytes(6)))), 'name' => (string)($c['function']['name'] ?? ''), 'args' => is_array($args) ? $args : []];
         }
-        $text = is_string($msg['content'] ?? null) ? $msg['content'] : '';
+        $text = self::stripThink(is_string($msg['content'] ?? null) ? $msg['content'] : '');
         $stop = (string)($j['choices'][0]['finish_reason'] ?? '');
         if ($stop === 'length') $text .= "\n\n⚠ คำตอบถูกตัดเพราะยาวเกินขีดจำกัด";
         return ['text' => $text, 'calls' => $calls, 'stop' => $stop, 'raw' => null,

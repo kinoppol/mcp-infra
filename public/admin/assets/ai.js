@@ -243,6 +243,8 @@ function addMessage(m, live) {
   }
   if (!turn) newTurn();
   if (m.role === 'assistant') {
+    // ข้อความเก่าที่บันทึกไว้ก่อนตัดส่วนคิด <think>…</think> ของโมเดล reasoning
+    if (m.text) m = { ...m, text: m.text.replace(/<think>[\s\S]*?(<\/think>|$)/g, '').replace(/^[\s\S]*?<\/think>/, '').trimStart() };
     (m.calls || []).forEach(c => stepRow(c.id, c.name, c.args));
     if (m.text && m.text.trim()) {
       hideThinking();
