@@ -16,7 +16,7 @@ final class App
         'login', 'logout', 'setup', 'sso', 'ssocallback', 'loginsave', 'dashboard', 'requirements', 'servers', 'server', 'serverform', 'serversave', 'serverdelete',
         'servertoggle', 'servertest', 'run', 'presets', 'mobile', 'history', 'account', 'exportjson',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest', 'network', 'netsave', 'netdelete', 'nettest', 'netcloudkey', 'netexport', 'netimport', 'tools', 'toolssave',
-        'topology', 'topodata', 'alerts', 'database', 'dbmigrate', 'dbaccept', 'dbbackup',
+        'topology', 'topodata', 'alerts', 'database', 'dbmigrate', 'dbaccept', 'dbbackup', 'update', 'updatecheck', 'updaterun',
         'ai', 'aisend', 'aiapprove', 'aichatdelete', 'aiautoclear',
         'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
         'users', 'usersave', 'userdelete', 'tokencreate', 'tokendelete',
@@ -26,7 +26,7 @@ final class App
     private const ADMIN_ONLY = [
         'requirements', 'run', 'servers', 'server', 'serverform', 'serversave', 'serverdelete', 'servertoggle', 'servertest', 'exportjson', 'presets',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'netsave', 'netdelete', 'netcloudkey', 'netexport', 'netimport', 'toolssave',
-        'users', 'usersave', 'userdelete', 'loginsave', 'database', 'dbmigrate', 'dbaccept', 'dbbackup',
+        'users', 'usersave', 'userdelete', 'loginsave', 'update', 'updatecheck', 'updaterun', 'database', 'dbmigrate', 'dbaccept', 'dbbackup',
     ];
     /** ผู้ใช้ที่ล็อกอินอยู่ (โหลดจากฐานข้อมูลทุกคำขอ — ปิดใช้งาน/เปลี่ยนบทบาทมีผลทันที) */
     private ?array $me = null;
@@ -550,6 +550,47 @@ final class App
         $this->render('database', ['title' => 'ฐานข้อมูล', 'status' => $m->status(), 'check' => $m->schemaCheck(), 'info' => $m->info(),
             'hasTable' => $m->hasTable(), 'cfgDb' => ['host' => (string)$this->cfg->get('MGR_DB_HOST', '127.0.0.1'), 'port' => (int)$this->cfg->get('MGR_DB_PORT', 3306), 'user' => (string)$this->cfg->get('MGR_DB_USER', '')],
             'history' => array_values(array_filter($this->store()->recentLog(300), fn($r) => in_array($r['action'], ['db_migrate', 'db_backup', 'db_accept'], true)))]);
+    }
+
+    // ================================================== อัปเดตระบบจาก git
+    private function pageUpdate(): void
+    {
+        $su = new SelfUpdate($this->cfg, $this->root);
+        $why = $su->unavailable();
+        $res = $_SESSION['update_result'] ?? null;
+        unset($_SESSION['update_result']);
+        $this->render('update', ['title' => 'อัปเดตระบบ', 'why' => $why, 'status' => $why === '' ? $su->status() : null,
+            'perm' => $why === '' ? $su->permissionProblem() : '', 'res' => $res,
+            'history' => array_values(array_filter($this->store()->recentLog(300), fn($r) => $r['action'] === 'self_update'))]);
+    }
+
+    private function pageUpdateCheck(): never
+    {
+        $su = new SelfUpdate($this->cfg, $this->root);
+        @set_time_limit(180);
+        $_SESSION['update_result'] = ($w = $su->unavailable()) !== '' ? ['ok' => false, 'msg' => $w, 'out' => ''] : ['kind' => 'check'] + $su->check();
+        $this->redirect('update');
+    }
+
+    private function pageUpdateRun(): never
+    {
+        $su = new SelfUpdate($this->cfg, $this->root);
+        @set_time_limit(300);
+        if (($w = $su->unavailable()) !== '') { $_SESSION['update_result'] = ['ok' => false, 'msg' => $w, 'out' => '']; $this->redirect('update'); }
+        $r = ['kind' => 'run'] + $su->update();
+        if ($r['ok']) {
+            // โค้ดใหม่อาจมี migration — รันให้เลย (ไฟล์ migration ถูกอ่านจากดิสก์ใหม่)
+            try {
+                $m = Migrator::for($this->store()->db, $this->root)->upgrade('update: ' . $this->me['username']);
+                if (!empty($m['ran'])) $r['msg'] .= ' · รัน migration ' . implode(', ', $m['ran']);
+                if (!$m['ok']) $r['msg'] .= ' · migration ผิดพลาด: ' . $m['error'];
+            } catch (\Throwable $e) {
+                $r['msg'] .= ' · ตรวจ migration ไม่ได้: ' . $e->getMessage();
+            }
+        }
+        $this->store()->log($this->me['username'], 'self_update', $r['msg'], $r['ok'] ? 0 : 1, (string)$r['out']);
+        $_SESSION['update_result'] = $r;
+        $this->redirect('update');
     }
 
     private function pageDbMigrate(): never

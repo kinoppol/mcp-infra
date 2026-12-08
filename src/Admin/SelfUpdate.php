@@ -1,0 +1,106 @@
+<?php
+declare(strict_types=1);
+
+namespace Mcp\Admin;
+
+use Mcp\Config;
+
+/**
+ * อัปเดตระบบจาก git (หน้า ระบบ › อัปเดตระบบ — admin เท่านั้น)
+ * รันเฉพาะคำสั่ง git ที่กำหนดไว้ (ไม่รับข้อความคำสั่งจากผู้ใช้) · ปิดได้ด้วย SELF_UPDATE => false
+ * อัปเดต = git fetch แล้ว reset --hard ไปที่ upstream (config.php / logs/ อยู่ใน .gitignore จึงไม่ถูกแตะ)
+ */
+final class SelfUpdate
+{
+    public function __construct(private Config $cfg, private string $root) {}
+
+    /** เหตุผลที่ใช้ไม่ได้ ('' = ใช้ได้) */
+    public function unavailable(): string
+    {
+        $v = $this->cfg->get('SELF_UPDATE', true);
+        if ($v === false || $v === '0' || strtolower((string)$v) === 'false') return 'ปิดไว้ใน config.php (SELF_UPDATE => false)';
+        if (!is_dir($this->root . '/.git')) return 'โฟลเดอร์ระบบไม่ได้ติดตั้งด้วย git clone (ไม่พบ .git)';
+        if (!Env::procAvailable()) return 'proc_open ถูกปิดใน php.ini จึงสั่ง git จากหน้าเว็บไม่ได้';
+        $r = $this->git(['--version'], 10);
+        if ($r['code'] !== 0) return 'ไม่พบคำสั่ง git บนเซิร์ฟเวอร์ (ติดตั้ง: apt-get install -y git)';
+        return '';
+    }
+
+    /** บัญชีเว็บเซิร์ฟเวอร์เขียน .git และไฟล์โปรเจกต์ได้ไหม ('' = ได้) */
+    public function permissionProblem(): string
+    {
+        foreach (['/.git', '/.git/objects', '/src', '/public'] as $d) {
+            if (!is_writable($this->root . $d)) {
+                $who = function_exists('posix_geteuid') && function_exists('posix_getpwuid') ? (posix_getpwuid(posix_geteuid())['name'] ?? 'www-data') : 'บัญชีเว็บเซิร์ฟเวอร์';
+                return "$who เขียน " . ltrim($d, '/') . ' ไม่ได้ — ให้สิทธิ์ครั้งเดียว: sudo chown -R ' . $who . ' ' . $this->root;
+            }
+        }
+        return '';
+    }
+
+    /** สถานะปัจจุบัน (ไม่ใช้เครือข่าย) */
+    public function status(): array
+    {
+        $head = $this->git(['log', '-1', '--format=%h%x09%s%x09%ci'], 10);
+        [$hash, $subject, $date] = explode("\t", trim($head['out'])) + ['', '', ''];
+        $branch = trim($this->git(['rev-parse', '--abbrev-ref', 'HEAD'], 10)['out']);
+        $dirty = array_values(array_filter(explode("\n", rtrim($this->git(['status', '--porcelain', '--untracked-files=no'], 20)['out']))));
+        return ['hash' => $hash, 'subject' => $subject, 'date' => $date, 'branch' => $branch, 'upstream' => $this->upstream(), 'dirty' => $dirty];
+    }
+
+    /** ดึงข้อมูลจาก remote แล้วบอก commit ที่ยังไม่มี */
+    public function check(): array
+    {
+        $f = $this->fetch();
+        if (!$f['ok']) return $f;
+        $up = $this->upstream();
+        $log = $this->git(['log', '--format=%h%x09%s%x09%ci', 'HEAD..' . $up], 20);
+        $items = [];
+        foreach (array_filter(explode("\n", trim($log['out']))) as $l) {
+            [$h, $s, $d] = explode("\t", $l) + ['', '', ''];
+            $items[] = ['hash' => $h, 'subject' => $s, 'date' => $d];
+        }
+        return ['ok' => true, 'msg' => $items ? 'มีอัปเดต ' . count($items) . ' รายการจาก ' . $up : 'เป็นรุ่นล่าสุดแล้ว (' . $up . ')', 'items' => $items, 'out' => $f['out']];
+    }
+
+    /** fetch + reset --hard upstream */
+    public function update(): array
+    {
+        if (($p = $this->permissionProblem()) !== '') return ['ok' => false, 'msg' => $p, 'out' => ''];
+        $before = trim($this->git(['rev-parse', '--short', 'HEAD'], 10)['out']);
+        $f = $this->fetch();
+        if (!$f['ok']) return $f;
+        $up = $this->upstream();
+        $r = $this->git(['reset', '--hard', $up], 120);
+        $out = $f['out'] . "\n" . $r['out'];
+        if ($r['code'] !== 0) return ['ok' => false, 'msg' => 'git reset ล้มเหลว (exit ' . $r['code'] . ')', 'out' => $out];
+        $after = trim($this->git(['rev-parse', '--short', 'HEAD'], 10)['out']);
+        if (function_exists('opcache_reset')) @opcache_reset();
+        return ['ok' => true, 'msg' => $before === $after ? "เป็นรุ่นล่าสุดอยู่แล้ว ($after)" : "อัปเดตแล้ว $before → $after", 'out' => trim($out), 'before' => $before, 'after' => $after];
+    }
+
+    private function fetch(): array
+    {
+        $r = $this->git(['fetch', '--prune', 'origin'], 120);
+        if ($r['code'] === 0) return ['ok' => true, 'msg' => '', 'out' => $r['out']];
+        $hint = preg_match('/Authentication|could not read Username|Permission denied \(publickey\)/i', $r['out'])
+            ? ' — บัญชีเว็บเซิร์ฟเวอร์ไม่มีสิทธิ์ดึงจาก remote (repo ส่วนตัวต้องตั้ง deploy key/credential ให้บัญชีนี้)'
+            : (preg_match('/Permission denied|unable to (create|write)|insufficient permission/i', $r['out']) ? ' — ' . ($this->permissionProblem() ?: 'สิทธิ์เขียนไฟล์ไม่พอ') : '');
+        return ['ok' => false, 'msg' => ($r['timeout'] ? 'git fetch หมดเวลา' : 'git fetch ล้มเหลว (exit ' . $r['code'] . ')') . $hint, 'out' => $r['out']];
+    }
+
+    private function upstream(): string
+    {
+        $r = $this->git(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], 10);
+        $u = trim($r['out']);
+        return $r['code'] === 0 && $u !== '' ? $u : 'origin/main';
+    }
+
+    /** @return array{code:int,out:string,timeout:bool} */
+    private function git(array $args, int $timeout): array
+    {
+        $home = is_dir($this->root . '/logs') ? $this->root . '/logs' : sys_get_temp_dir();
+        return Env::run(['git', '-c', 'safe.directory=' . $this->root, '-c', 'core.quotepath=off', ...$args], $timeout, $this->root,
+            ['GIT_TERMINAL_PROMPT' => '0', 'HOME' => getenv('HOME') ?: $home, 'LC_ALL' => 'C']);
+    }
+}

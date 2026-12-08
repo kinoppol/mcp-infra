@@ -69,6 +69,9 @@ return [
     'OA_CLIENT_SECRET' => '',   // ห้าม commit — ใส่ใน config.php หรือ env OA_CLIENT_SECRET
     'OA_REDIRECT_URI'  => '',   // ต้องตรงกับที่ลงทะเบียนไว้ทุกตัวอักษร เช่น https://mcp.example/web/public/auth/callback
 
+    // ปุ่ม อัปเดตระบบ (ระบบ › อัปเดตระบบ — git fetch + reset --hard, admin เท่านั้น) · false = ปิด
+    'SELF_UPDATE' => true,
+
     // time zone ของเวลาทั้งหมดในระบบ (ค่าเริ่มต้น Asia/Bangkok)
     'TIMEZONE' => 'Asia/Bangkok',
 

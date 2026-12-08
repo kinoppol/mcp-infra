@@ -59,12 +59,13 @@ final class Env
      * รันคำสั่ง (แบบ array ไม่ผ่าน shell) แล้วรอจบ/หมดเวลา
      * @return array{code:int,out:string,timeout:bool}
      */
-    public static function run(array $argv, int $timeout = 30, ?string $cwd = null): array
+    /** @param ?array<string,string> $env ตัวแปรเพิ่มเติม (รวมกับ environment เดิม) */
+    public static function run(array $argv, int $timeout = 30, ?string $cwd = null, ?array $env = null): array
     {
         if (!self::procAvailable()) return ['code' => -1, 'out' => 'proc_open ถูกปิดใช้งานใน php.ini (disable_functions)', 'timeout' => false];
 
         $tmp = tempnam(sys_get_temp_dir(), 'mcp');
-        $proc = @proc_open($argv, [0 => ['pipe', 'r'], 1 => ['file', $tmp, 'w'], 2 => ['redirect', 1]], $pipes, $cwd);
+        $proc = @proc_open($argv, [0 => ['pipe', 'r'], 1 => ['file', $tmp, 'w'], 2 => ['redirect', 1]], $pipes, $cwd, $env === null ? null : array_merge(getenv(), $env));
         if (!is_resource($proc)) {
             @unlink($tmp);
             return ['code' => -1, 'out' => 'เริ่มโปรเซสไม่ได้: ' . $argv[0], 'timeout' => false];
