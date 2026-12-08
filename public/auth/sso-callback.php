@@ -1,7 +1,7 @@
 <?php
 // ปลายทาง redirect_uri ของ SSO RVC-ONE (/auth/callback → ไฟล์นี้ ผ่าน .htaccess · ห้ามตั้งชื่อ callback.php เพราะ MultiViews)
-// IdP POST กลับมาแบบ cross-site — cookie session (SameSite=Strict) จึงไม่ถูกส่งมา
-// หน้านี้ไม่เปิด session: แค่ส่งฟิลด์ต่อไปยังหน้าจัดการจากเว็บเราเอง (same-site) เพื่อให้ตรวจ state กับ session ได้
+// IdP POST กลับมาแบบ cross-site — cookie session (SameSite=Lax) จึงไม่ถูกส่งมากับ POST
+// ไฟล์นี้ไม่เปิด session: ส่งต่อไปหน้าจัดการ ?p=ssocallback (https: 307 · http: หน้าส่งต่ออัตโนมัติ)
 header('X-Frame-Options: DENY');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
@@ -25,6 +25,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     header('Location: ' . $target . '&' . http_build_query(array_map('strval', $q)), true, 303);
     exit;
 }
+// https: ส่งต่อด้วย 307 (เบราว์เซอร์ POST ฟิลด์เดิมซ้ำไปที่หน้าจัดการเอง ไม่ต้องแสดงหน้านี้)
+// ตรวจ state ด้วย cookie mcpsso (SameSite=None; Secure) ซึ่งส่งมากับคำขอข้ามเว็บได้
+if ($https || str_starts_with($target, 'https://')) {
+    header('Location: ' . $target, true, 307);
+    exit;
+}
+// http (เช่น เครื่องทดสอบ): cookie ข้ามเว็บไม่ได้ → แสดงหน้าส่งต่อจากเว็บเราเองแทน
 $f = [];
 foreach (['token_id', 'token_key', 'state'] as $k) $f[$k] = substr((string)($_POST[$k] ?? ''), 0, 512);
 $h = fn($s) => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
