@@ -5,10 +5,19 @@
 header('X-Frame-Options: DENY');
 header('X-Content-Type-Options: nosniff');
 header('Referrer-Policy: no-referrer');
-header("Content-Security-Policy: default-src 'self'; form-action 'self'; frame-ancestors 'none'");
+header("Content-Security-Policy: default-src 'self'; form-action 'self' https:; frame-ancestors 'none'");
 header('Cache-Control: no-store');
 
 $target = '../admin/index.php?p=ssocallback';
+// redirect_uri ที่ลงทะเบียนเป็น http แต่เว็บจริงใช้ https: ส่งต่อไปที่ https (cookie session ตั้งเป็น Secure ส่งทาง http ไม่ได้)
+// ยกเว้น localhost / IP ที่มักไม่มี https
+$https = (($_SERVER['HTTPS'] ?? '') !== '' && $_SERVER['HTTPS'] !== 'off') || strtolower($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https';
+$host = (string)($_SERVER['HTTP_HOST'] ?? '');
+$bare = preg_replace('/:\d+$/', '', $host);
+if (!$https && $bare !== '' && $bare !== 'localhost' && !filter_var(trim($bare, '[]'), FILTER_VALIDATE_IP) && preg_match('/^[A-Za-z0-9.-]+$/', $bare)) {
+    $dir = rtrim(str_replace('\\', '/', dirname(dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/auth/callback.php')))), '/');
+    $target = 'https://' . $bare . $dir . '/admin/index.php?p=ssocallback';
+}
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
     // GET: ผู้ใช้กดไม่อนุญาต (?error=access_denied) หรือข้อมูล POST หายระหว่างทาง
     $q = array_intersect_key($_GET, ['error' => 1, 'error_description' => 1]);
