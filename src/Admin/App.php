@@ -42,7 +42,8 @@ final class App
     public function run(): void
     {
         session_name('mcpmgr');
-        session_set_cookie_params(['httponly' => true, 'samesite' => 'Strict', 'secure' => Env::isHttps(), 'path' => '/']);
+        // Lax (ไม่ใช่ Strict): ให้ cookie ไปกับลิงก์/redirect จากเว็บอื่น เช่น กลับจาก RVC-ONE — ฟอร์ม POST ทุกตัวมี CSRF token อยู่แล้ว
+        session_set_cookie_params(['httponly' => true, 'samesite' => 'Lax', 'secure' => Env::isHttps(), 'path' => '/']);
         session_start();
         header('X-Frame-Options: DENY');
         header('X-Content-Type-Options: nosniff');
@@ -146,6 +147,9 @@ final class App
         if (!$sso->enabled()) { $_SESSION['sso_err'] = 'ระบบนี้ยังไม่เปิดใช้การเข้าสู่ระบบผ่าน RVC-ONE'; $this->redirect('login'); }
         $state = bin2hex(random_bytes(16));
         $_SESSION['sso_state'] = ['v' => $state, 'at' => time()];
+        // สำเนา state ใน cookie แยก (SameSite=None) — ส่งไปถึง callback ได้แม้ IdP ส่งกลับมาทาง http แล้วต่อไป https
+        // (เบราว์เซอร์ถือว่า http/https ของโดเมนเดียวกันเป็นคนละเว็บ cookie session จึงไม่ถูกส่ง)
+        $this->ssoStateCookie($state . '.' . time(), time() + 600);
         header('Location: ' . $sso->authorizeUrl($state));
         exit;
     }
@@ -172,7 +176,9 @@ final class App
         // ตรวจ state กัน CSRF: เก็บไว้ต้องตรง (อายุ ≤ 10 นาที) · ไม่ได้เก็บและ state ว่าง = เปิดจากหน้า Workspace ของ IdP (ใช้ได้)
         $posted = (string)($_POST['state'] ?? '');
         $saved = $_SESSION['sso_state'] ?? null;
+        if (!$saved && preg_match('/^([a-f0-9]{32})\.(\d+)$/', (string)($_COOKIE[self::SSO_COOKIE] ?? ''), $m)) $saved = ['v' => $m[1], 'at' => (int)$m[2]];
         unset($_SESSION['sso_state']);
+        if (isset($_COOKIE[self::SSO_COOKIE])) $this->ssoStateCookie('', time() - 3600);
         if ($saved) {
             if ($posted === '' || !hash_equals((string)$saved['v'], $posted)) $deny(400, 'คำขอเข้าสู่ระบบไม่ถูกต้อง (state ไม่ตรง) — เริ่มเข้าสู่ระบบใหม่อีกครั้ง');
             if (time() - (int)$saved['at'] > 600) $deny(400, 'คำขอเข้าสู่ระบบหมดเวลา — เริ่มเข้าสู่ระบบใหม่อีกครั้ง');
@@ -198,6 +204,14 @@ final class App
         if (!empty($u['disabled'])) $deny(403, 'บัญชีนี้ถูกปิดใช้งาน — ติดต่อผู้ดูแลระบบ');
         $st->log($u['username'], 'sso_login', 'RVC-ONE');
         $this->finishLogin($u, 'sso');
+    }
+
+    private const SSO_COOKIE = 'mcpsso';
+
+    private function ssoStateCookie(string $v, int $exp): void
+    {
+        $secure = Env::isHttps();
+        setcookie(self::SSO_COOKIE, $v, ['expires' => $exp, 'path' => '/', 'httponly' => true, 'secure' => $secure, 'samesite' => $secure ? 'None' : 'Lax']);
     }
 
     /** admin ตั้งวิธีเข้าสู่ระบบ + ค่า SSO (เขียน config.php) */
