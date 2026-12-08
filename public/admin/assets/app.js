@@ -436,7 +436,10 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
 
   async function load() {
     if (busy) return; busy = true;
-    status.textContent = 'กำลังดึงข้อมูลจากอุปกรณ์…';
+    // นับวินาทีระหว่างรอ ให้รู้ว่ายังทำงานอยู่ (รอบแรกมี skeleton แสดงในผัง)
+    const t0 = Date.now(), tick = () => { status.textContent = 'กำลังดึงข้อมูลจากอุปกรณ์… ' + Math.round((Date.now() - t0) / 1000) + ' วิ'; };
+    tick(); status.className = 'small muted';
+    const counter = setInterval(tick, 1000);
     try {
       const r = await post('topodata', {});
       if (!r.ok) throw new Error(r.message || 'ผิดพลาด');
@@ -444,7 +447,14 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
       status.textContent = 'อัปเดต ' + new Date(r.at * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + (r.errors.length ? ' · ⚠ ดึงไม่ได้ ' + r.errors.length + ' เครื่อง' : '');
       status.title = r.errors.join(' | ');
       status.className = 'small ' + (r.errors.length ? 'errtext' : 'muted');
-    } catch (e) { status.textContent = '✖ ' + e.message; status.className = 'small errtext'; }
+    } catch (e) {
+      status.textContent = '✖ ' + e.message; status.className = 'small errtext';
+      if (!data) {   // รอบแรกล้ม → เอา skeleton ออก แสดงข้อความแทน
+        root.innerHTML = '<div class="card errtext">ดึงข้อมูลผังเครือข่ายไม่ได้: ' + esc(e.message) + ' — กด โหลดใหม่ เพื่อลองอีกครั้ง</div>';
+        document.querySelector('[data-topo-tabslot]').replaceChildren();
+      }
+    }
+    clearInterval(counter);
     busy = false;
   }
 
@@ -452,7 +462,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
     const scroll = {};
     root.querySelectorAll('[data-site]').forEach(s => { const w = s.querySelector('.topo-canvas'); if (w) scroll[s.dataset.site] = [w.scrollLeft, w.scrollTop]; });
     root.replaceChildren();
-    if (!data.sites.length) { root.innerHTML = '<div class="card muted">ยังไม่มีอุปกรณ์ที่ให้ข้อมูล topology ได้ (รองรับ UniFi, MikroTik, pfSense) — เพิ่มที่แท็บ อุปกรณ์เครือข่าย</div>'; return; }
+    if (!data.sites.length) { document.querySelector('[data-topo-tabslot]').replaceChildren(); root.innerHTML = '<div class="card muted">ยังไม่มีอุปกรณ์ที่ให้ข้อมูล topology ได้ (รองรับ UniFi, MikroTik, pfSense) — เพิ่มที่แท็บ อุปกรณ์เครือข่าย</div>'; return; }
     // แท็บแยก site (จำ site ที่เลือกไว้ใน sessionStorage)
     let sel = sessionStorage.getItem('topoSite');
     if (!data.sites.some(s => s.key === sel)) sel = data.sites[0].key;

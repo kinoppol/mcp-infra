@@ -656,3 +656,17 @@ details.alerts.has-warn .alertbadge{background:var(--warn)}
 .alertempty{padding:14px 10px;margin:0}
 .alertfoot{border-top:1px solid var(--rule);padding:8px 14px;font-size:.78rem;color:var(--mut)}
 .warn.dot{background:var(--warn)}
+
+/* ---------- skeleton ผังเครือข่ายระหว่างโหลดรอบแรก ---------- */
+:root{--skel:color-mix(in srgb,var(--ink) 11%,transparent)}
+.skel-bar{display:inline-block;height:14px;border-radius:999px;background:var(--skel)}
+.topo-tabslot:has(.skel-tab){white-space:nowrap;overflow:hidden;min-width:0}
+.skel-tab{display:inline-block;width:110px;height:18px;margin:8px 6px 10px 0;border-radius:999px;background:var(--skel)}
+.skel-canvas{cursor:default;padding:12px}
+.skel-box{fill:var(--skel)}
+.skel-line{fill:none;stroke:var(--skel);stroke-width:2}
+.topo-skel .skel-bar,.topo-skel .skel-box,.skel-tab{animation:skel-pulse 1.4s ease-in-out infinite}
+.topo-skel .skel-box:nth-of-type(2n){animation-delay:.2s}
+.topo-skel .skel-box:nth-of-type(3n){animation-delay:.4s}
+.skel-note{margin:6px 0 0}
+@keyframes skel-pulse{0%,100%{opacity:1}50%{opacity:.45}}

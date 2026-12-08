@@ -3,7 +3,7 @@
 
 <!-- แถวเดียว: แท็บ site (ซ้าย) · สถานะ + ปุ่ม (ขวา) -->
 <div class="topo-bar">
-  <div class="topo-tabslot" data-topo-tabslot></div>
+  <div class="topo-tabslot" data-topo-tabslot><span class="skel-tab"></span><span class="skel-tab" style="width:80px"></span><span class="skel-tab" style="width:95px"></span></div>
   <span class="small muted topo-status" data-topo-status>กำลังโหลด…</span>
   <button type="button" class="btn sm" data-topo-refresh title="ดึงข้อมูลจากอุปกรณ์ใหม่">โหลดใหม่</button>
   <details class="menu">
@@ -38,5 +38,12 @@
   </details>
 </div>
 
-<div data-topo class="topo-sites"></div>
+<div data-topo class="topo-sites">
+  <!-- skeleton ระหว่างรอข้อมูลรอบแรก (render() จะแทนที่ทั้งหมด) -->
+  <div class="card topo-site topo-skel" aria-busy="true" aria-label="กำลังดึงข้อมูลผังเครือข่าย">
+    <div class="topo-head"><span class="skel-bar" style="width:160px"></span><span class="skel-bar" style="width:90px"></span><span class="skel-bar" style="width:120px"></span><span class="skel-bar" style="width:110px;margin-left:auto"></span></div>
+    <div class="topo-canvas skel-canvas"><svg viewBox="0 0 960 320" width="100%" preserveAspectRatio="xMinYMid meet" aria-hidden="true"><path class="skel-line" d="M220 160 C260 160 240 85 280 85"/><path class="skel-line" d="M220 160 C260 160 240 235 280 235"/><path class="skel-line" d="M460 85 C500 85 500 60 540 60"/><path class="skel-line" d="M460 85 C500 85 500 160 540 160"/><path class="skel-line" d="M460 235 C500 235 500 260 540 260"/><path class="skel-line" d="M700 60 C740 60 760 35 800 35"/><path class="skel-line" d="M700 60 C740 60 760 85 800 85"/><path class="skel-line" d="M700 160 C740 160 760 135 800 135"/><path class="skel-line" d="M700 160 C740 160 760 185 800 185"/><path class="skel-line" d="M700 260 C740 260 760 235 800 235"/><path class="skel-line" d="M700 260 C740 260 760 285 800 285"/><rect class="skel-box" x="20" y="143" width="200" height="34" rx="8"/><rect class="skel-box" x="280" y="68" width="180" height="34" rx="8"/><rect class="skel-box" x="280" y="218" width="180" height="34" rx="8"/><rect class="skel-box" x="540" y="43" width="160" height="34" rx="8"/><rect class="skel-box" x="540" y="143" width="160" height="34" rx="8"/><rect class="skel-box" x="540" y="243" width="160" height="34" rx="8"/><rect class="skel-box" x="800" y="18" width="140" height="34" rx="8"/><rect class="skel-box" x="800" y="68" width="140" height="34" rx="8"/><rect class="skel-box" x="800" y="118" width="140" height="34" rx="8"/><rect class="skel-box" x="800" y="168" width="140" height="34" rx="8"/><rect class="skel-box" x="800" y="218" width="140" height="34" rx="8"/><rect class="skel-box" x="800" y="268" width="140" height="34" rx="8"/></svg></div>
+    <p class="small muted skel-note">กำลังดึงข้อมูลจาก controller และอุปกรณ์แต่ละตัว — อาจใช้เวลา 10–30 วินาทีเมื่อมีหลาย site</p>
+  </div>
+</div>
 <div class="topo-tip" data-topo-tip hidden></div>
