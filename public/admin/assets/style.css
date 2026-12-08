@@ -687,3 +687,7 @@ details.alerts.has-warn .alertbadge{background:var(--warn)}
 .topo-node.load-high .ns2{fill:var(--bad);font-weight:600}
 .topo-node.load-high .nb{stroke:var(--bad)}
 .lg-swatch{display:inline-block;width:5px;height:14px;border-radius:2px;margin:0 9px 0 11px}
+
+/* อุปกรณ์ที่ดึงรอบล่าสุดไม่ได้ (แสดงข้อมูลเดิม) */
+.topo-node.stale .nb{stroke-dasharray:4 3;stroke:var(--warn)}
+.topo-node.stale .nt,.topo-node.stale .ns2{opacity:.7}

@@ -450,8 +450,9 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
       : '<div class="card muted">ยังไม่มีอุปกรณ์ที่ให้ข้อมูล topology ได้ (รองรับ UniFi, MikroTik, pfSense) — เพิ่มที่แท็บ อุปกรณ์เครือข่าย</div>';
   }
   function summarize(r) {
-    const warn = r.errors.length, stale = r.sources.filter(s => s.fails && !r.errors.some(e => e.startsWith(s.label + ':'))).length;
-    statusBase = (r.at ? 'อัปเดต ' + tm(r.at) : 'ยังไม่มีข้อมูล') + (warn ? ' · ⚠ ดึงไม่ได้ ' + warn + ' เครื่อง' : '') + (stale ? ' · ใช้ข้อมูลเดิม ' + stale + ' เครื่อง' : '');
+    const warn = r.errors.length, stale = r.sources.filter(s => s.fails && !r.errors.some(e => e.startsWith(s.label + ':')));
+    const names = l => l.slice(0, 2).map(s => s.label.replace(/^(UniFi|MikroTik|pfSense) /, '')).join(', ') + (l.length > 2 ? ` +${l.length - 2}` : '');
+    statusBase = (r.at ? 'อัปเดต ' + tm(r.at) : 'ยังไม่มีข้อมูล') + (warn ? ' · ⚠ ดึงไม่ได้ ' + warn + ' เครื่อง' : '') + (stale.length ? ' · ใช้ข้อมูลเดิม: ' + names(stale) : '');
     status.title = r.sources.filter(s => s.fails).map(s => `${s.label}: ${s.error} (พลาดติดกัน ${s.fails} รอบ` + (s.at ? ` · ข้อมูลล่าสุด ${tm(s.at)})` : ')')).join('\n');
     status.className = 'small ' + (warn ? 'errtext' : 'muted');
     status.textContent = statusBase;
@@ -741,7 +742,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
     }
     for (const [id, p] of pos) {
       const n = byId.get(id), ld = n.online ? loadLevel(n) : '';
-      const g = el('g', { transform: `translate(${X(p)},${Y(p)})`, class: 'topo-node' + (n.online ? '' : ' off') + ' k-' + n.kind + (ld ? ' load-' + ld : ''), 'data-tip': id, tabindex: 0 }, gn);
+      const g = el('g', { transform: `translate(${X(p)},${Y(p)})`, class: 'topo-node' + (n.online ? '' : ' off') + (n.stale ? ' stale' : '') + ' k-' + n.kind + (ld ? ' load-' + ld : ''), 'data-tip': id, tabindex: 0 }, gn);
       el('rect', { width: BW, height: BH, rx: 8, class: 'nb' }, g);
       el('rect', { x: 0, y: 0, width: 4, height: BH, rx: 2, class: 'ns' }, g);
       el('rect', { x: 10, y: 7, width: 46, height: 20, rx: 6, class: 'nk' }, g);
@@ -775,6 +776,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
       else if (n.clients) rows.push(['ผู้ใช้ที่ต่อ', n.clients]);
       if (n.hosts) rows.push(['เครื่องในเครือข่าย', n.hosts + ' (จากตาราง ARP · ต่อสาย + ไร้สาย)']);
       for (const k in n.info || {}) rows.push([k, n.info[k]]);
+      if (n.stale) rows.push(['⚠ ข้อมูลเดิม', (n.stale.at ? 'เมื่อ ' + new Date(n.stale.at * 1000).toLocaleTimeString('th-TH') + ' · ' : '') + `ดึงใหม่ไม่ได้ ${n.stale.fails} รอบ: ${n.stale.error}`]);
     }
     if (L && p) {
       rows.push(['ต่อกับ', p.name + (L.port > 0 ? ' · พอร์ต ' + L.port : '') + (L.wireless ? ' (ไร้สาย)' : '') + (L.inferred ? ' (อนุมาน)' : '')]);

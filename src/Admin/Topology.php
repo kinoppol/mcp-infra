@@ -84,7 +84,12 @@ final class Topology
         foreach (self::sources($cfg, $allowed) as $src) {
             $e = $cache[$src['id']] ?? [];
             $status[] = $src + ['at' => (int)($e['at'] ?? 0), 'fails' => (int)($e['fails'] ?? 0), 'error' => (string)($e['error'] ?? '')];
-            if (!empty($e['part'])) $parts[$src['id']] = $e['part'];
+            if (!empty($e['part'])) {
+                $part = $e['part'];
+                // ดึงรอบล่าสุดไม่ได้ → ติดป้ายว่าใช้ข้อมูลเดิม (เวลา + สาเหตุ) ให้หน้าเว็บแสดงบนกล่องอุปกรณ์
+                if (!empty($e['fails'])) $part['stale'] = ['at' => (int)($e['at'] ?? 0), 'error' => (string)($e['error'] ?? ''), 'fails' => (int)$e['fails']];
+                $parts[$src['id']] = $part;
+            }
             elseif (!empty($e['fails']) && !str_starts_with($src['id'], 'unifi:')) {
                 // gateway ที่ยังไม่เคยดึงได้เลย → แสดงเป็นกล่องออฟไลน์
                 [$t, $n] = explode(':', $src['id'], 2);
@@ -181,10 +186,10 @@ final class Topology
         foreach ($parts as $part) {
             if (($part['type'] ?? '') === 'unifi') {
                 foreach ($part['sites'] as $key => $site) {
-                    foreach ($site['nodes'] as $mac => $_) $macSite[$mac] = $key;
+                    foreach ($site['nodes'] as $mac => $_) { $macSite[$mac] = $key; if (!empty($part['stale'])) $site['nodes'][$mac]['stale'] = $part['stale']; }
                     $sites[$key] = $site;
                 }
-            } elseif (($part['type'] ?? '') === 'gw') $gws[] = $part['g'];
+            } elseif (($part['type'] ?? '') === 'gw') $gws[] = $part['g'] + (!empty($part['stale']) ? ['stale' => $part['stale']] : []);
         }
 
         foreach ($gws as $g) {
@@ -204,7 +209,7 @@ final class Topology
             $wanRx = array_sum(array_column($g['wan'] ?? [], 'rx_bps')); $wanTx = array_sum(array_column($g['wan'] ?? [], 'tx_bps'));
             $sites[$key]['nodes'][$g['id']] = [
                 'id' => $g['id'], 'name' => $g['name'], 'kind' => 'gateway', 'source' => $g['label'], 'model' => $g['model'] ?? $g['label'], 'ip' => '',
-                'online' => empty($g['down']), 'clients' => 0, 'hosts' => (int)($g['hosts'] ?? 0), 'parent' => $inet, 'evidence' => $why, 'macs' => $g['macs'] ?? [], 'arp' => !empty($hits),
+                'online' => empty($g['down']), 'clients' => 0, 'hosts' => (int)($g['hosts'] ?? 0), 'stale' => $g['stale'] ?? null, 'parent' => $inet, 'evidence' => $why, 'macs' => $g['macs'] ?? [], 'arp' => !empty($hits),
                 'link' => ['port' => 0, 'speed' => 0, 'wireless' => false, 'tx_bps' => $wanTx, 'rx_bps' => $wanRx, 'inferred' => false,
                     'label' => implode(', ', array_map(fn($i) => $i['name'] . ($i['comment'] ?? '' ? " ({$i['comment']})" : ''), $g['wan'] ?? []))],
                 'ifaces' => array_map(fn($i) => ['name' => $i['name'] . (($i['comment'] ?? '') !== '' ? " · {$i['comment']}" : ''), 'rx_bps' => $i['rx_bps'], 'tx_bps' => $i['tx_bps']], $g['ifaces'] ?? []),
