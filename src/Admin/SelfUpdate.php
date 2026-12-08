@@ -104,7 +104,12 @@ final class SelfUpdate
 
     private function fetch(): array
     {
-        $r = $this->git(['fetch', '--prune', 'origin'], 120);
+        // DNS ของบางเครือข่ายแปลงชื่อพลาดเป็นครั้งคราว → ลองซ้ำอีก 2 ครั้งก่อนแจ้งว่าล้มเหลว
+        for ($i = 0; $i < 3; $i++) {
+            if ($i) sleep(2);
+            $r = $this->git(['fetch', '--prune', 'origin'], 120);
+            if ($r['code'] === 0 || !str_contains($r['out'], 'Could not resolve host')) break;
+        }
         if ($r['code'] === 0) return ['ok' => true, 'msg' => '', 'out' => $r['out']];
         $hint = preg_match('/Could not resolve host:\s*([A-Za-z0-9.-]+)/', $r['out'], $m) ? ' — ' . $this->dnsHint($m[1])
             : (preg_match('/Authentication|could not read Username|Permission denied \(publickey\)/i', $r['out'])
