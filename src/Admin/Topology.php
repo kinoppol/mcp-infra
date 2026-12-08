@@ -16,69 +16,147 @@ use Mcp\Tools\Unifi;
  */
 final class Topology
 {
-    /** @param callable(string,string):bool $allowed (ชนิด, ชื่อเครื่อง) — กรองตามสิทธิ์ผู้ใช้ */
+    /** ไฟล์เก็บผลล่าสุดของแต่ละอุปกรณ์ (ไม่อยู่ใน git) */
+    private const CACHE = '/logs/topocache.json';
+    /** ดึงไม่ได้ติดกันกี่รอบจึงแจ้งเตือน (ระหว่างนั้นใช้ข้อมูลเดิม) */
+    public const WARN_AFTER = 3;
+
+    /**
+     * อุปกรณ์ที่ให้ข้อมูลผังได้ (ตามสิทธิ์ผู้ใช้) — หน้าเว็บดึงทีละตัวตามลำดับนี้
+     * @param callable(string,string):bool $allowed (ชนิด, ชื่อเครื่อง)
+     * @return list<array{id:string,label:string}>
+     */
+    public static function sources(Config $cfg, callable $allowed): array
+    {
+        $out = [];
+        foreach (['unifi' => [Unifi::hosts($cfg), 'UniFi'], 'mikrotik' => [Mikrotik::hosts($cfg), 'MikroTik'], 'pfsense' => [Pfsense::hosts($cfg), 'pfSense']] as $t => [$hosts, $label]) {
+            foreach (array_keys($hosts) as $n) if ($allowed($t, (string)$n)) $out[] = ['id' => "$t:$n", 'label' => "$label $n"];
+        }
+        return $out;
+    }
+
+    /**
+     * ดึงข้อมูลอุปกรณ์ตัวเดียวแล้วเก็บลง cache (ล้ม = เก็บข้อมูลเดิมไว้ นับจำนวนครั้งที่ล้มติดกัน)
+     * @return array{ok:bool,error:string}
+     */
+    public static function refresh(Config $cfg, string $id): array
+    {
+        [$t, $n] = explode(':', $id, 2) + ['', ''];
+        try {
+            $part = match ($t) { 'unifi' => self::fetchUnifi($cfg, $n), 'mikrotik' => self::fetchMikrotik($cfg, $n), 'pfsense' => self::fetchPfsense($cfg, $n),
+                default => throw new \InvalidArgumentException("ไม่รู้จักอุปกรณ์ $id") };
+            self::store($cfg, $id, fn($e) => ['part' => $part, 'at' => time(), 'fails' => 0, 'error' => '']);
+            return ['ok' => true, 'error' => ''];
+        } catch (\Throwable $e) {
+            $msg = self::short($e);
+            self::store($cfg, $id, fn($e0) => ['part' => $e0['part'] ?? null, 'at' => $e0['at'] ?? 0, 'fails' => (int)($e0['fails'] ?? 0) + 1, 'error' => $msg]);
+            return ['ok' => false, 'error' => $msg];
+        }
+    }
+
+    /** ผังจาก cache ของอุปกรณ์ที่ผู้ใช้เห็นได้ + สถานะการดึงของแต่ละตัว */
+    public static function fromCache(Config $cfg, callable $allowed): array
+    {
+        $cache = self::load($cfg);
+        $parts = []; $status = [];
+        foreach (self::sources($cfg, $allowed) as $src) {
+            $e = $cache[$src['id']] ?? [];
+            $status[] = $src + ['at' => (int)($e['at'] ?? 0), 'fails' => (int)($e['fails'] ?? 0), 'error' => (string)($e['error'] ?? '')];
+            if (!empty($e['part'])) $parts[$src['id']] = $e['part'];
+            elseif (!empty($e['fails']) && !str_starts_with($src['id'], 'unifi:')) {
+                // gateway ที่ยังไม่เคยดึงได้เลย → แสดงเป็นกล่องออฟไลน์
+                [$t, $n] = explode(':', $src['id'], 2);
+                $parts[$src['id']] = ['type' => 'gw', 'g' => ['id' => ($t === 'mikrotik' ? 'mt:' : 'pf:') . $n, 'name' => $n, 'label' => $t === 'mikrotik' ? 'MikroTik' : 'pfSense', 'down' => (string)$e['error']]];
+            }
+        }
+        $errors = array_values(array_map(fn($s) => $s['label'] . ': ' . $s['error'], array_filter($status, fn($s) => $s['fails'] >= self::WARN_AFTER)));
+        $ats = array_filter(array_column($status, 'at'));
+        return ['sites' => self::merge($parts), 'sources' => $status, 'errors' => $errors, 'at' => $ats ? max($ats) : 0];
+    }
+
+    /** เดิม: ดึงทุกตัวพร้อมกันในคำขอเดียว (ใช้กับสคริปต์/ที่อื่น) */
     public static function build(Config $cfg, callable $allowed): array
     {
-        $sites = []; $errors = []; $macSite = [];
+        foreach (self::sources($cfg, $allowed) as $s) self::refresh($cfg, $s['id']);
+        return self::fromCache($cfg, $allowed);
+    }
 
-        // ---------- UniFi
-        $uni = Unifi::hosts($cfg);
-        if ($uni) {
-            $u = new Unifi($cfg);
-            foreach (array_keys($uni) as $con) {
-                if (!$allowed('unifi', (string)$con)) continue;
-                try {
-                    foreach ($u->topology((string)$con) as $s) {
-                        $key = 'unifi:' . $con . ':' . $s['ref'];
-                        $nodes = [];
-                        foreach ($s['devices'] as $d) {
-                            $macSite[$d['mac']] = $key;
-                            $nodes[$d['mac']] = [
-                                'id' => $d['mac'], 'name' => $d['name'], 'kind' => $d['kind'], 'source' => 'UniFi', 'model' => ($d['model_name'] ?? '') ?: $d['model'], 'ip' => $d['ip'],
-                                'online' => $d['online'], 'clients' => $d['clients'], 'cap' => $d['cap'] ?? null, 'client_list' => $d['client_list'] ?? [], 'parent' => $d['uplink']['mac'] ?: null,
-                                'link' => ['port' => $d['uplink']['port'], 'speed' => $d['uplink']['speed'], 'wireless' => $d['uplink']['wireless'],
-                                    'tx_bps' => $d['uplink']['tx_bps'], 'rx_bps' => $d['uplink']['rx_bps'], 'inferred' => false],
-                                'info' => array_filter(['เฟิร์มแวร์' => $d['version'], 'พอร์ตที่ใช้' => $d['ports'] ? "{$d['ports_up']}/{$d['ports']}" : '',
-                                    'ออนไลน์มา' => $d['online'] && $d['uptime'] ? self::ago($d['uptime']) : '',
-                                    'เห็นล่าสุด' => !$d['online'] && $d['last_seen'] ? date('Y-m-d H:i', $d['last_seen']) : '']),
-                            ];
-                        }
-                        $sites[$key] = ['key' => $key, 'name' => $s['name'], 'source' => "UniFi · $con", 'nodes' => $nodes, 'notes' => []];
-                    }
-                } catch (\Throwable $e) { $errors[] = "UniFi $con: " . self::short($e); }
-            }
-        }
+    // ------------------------------------------------------------ cache
+    private static function load(Config $cfg): array
+    {
+        $f = $cfg->root . self::CACHE;
+        return is_file($f) ? (json_decode((string)@file_get_contents($f), true) ?: []) : [];
+    }
 
-        // ---------- gateway / router
-        $gws = [];
-        $mts = Mikrotik::hosts($cfg);
-        if ($mts) {
-            $m = new Mikrotik($cfg);
-            foreach (array_keys($mts) as $n) {
-                if (!$allowed('mikrotik', (string)$n)) continue;
-                try {
-                    $t = $m->topology((string)$n);
-                    $wan = array_values(array_filter($t['ifaces'], fn($i) => $i['type'] === 'pppoe-out' || preg_match('/wan|internet|isp/i', $i['comment'] . ' ' . $i['name'])));
-                    $wan = array_values(array_filter($wan, fn($i) => $i['type'] === 'pppoe-out')) ?: $wan;   // PPPoE คือขาออกจริง (ether ใต้ PPPoE นับซ้ำ)
-                    $gws[] = ['id' => "mt:$n", 'name' => (string)$n, 'label' => 'MikroTik', 'model' => $t['model'], 'macs' => $t['macs'], 'seen' => $t['seen'],
-                        'wan' => $wan, 'ifaces' => $t['ifaces'],
-                        'info' => array_filter(['identity' => $t['identity'] !== $n ? $t['identity'] : '', 'RouterOS' => $t['version'], 'CPU' => $t['cpu'] . '%', 'ออนไลน์มา' => $t['uptime'],
-                            'neighbor' => implode(', ', array_map(fn($x) => $x['identity'] . ' (' . $x['interface'] . ')', $t['neighbors']))])];
-                } catch (\Throwable $e) { $errors[] = "MikroTik $n: " . self::short($e); $gws[] = ['id' => "mt:$n", 'name' => (string)$n, 'label' => 'MikroTik', 'down' => self::short($e)]; }
+    /** แก้รายการเดียวใน cache แบบล็อกไฟล์ (หลายคนเปิดผังพร้อมกันได้) */
+    private static function store(Config $cfg, string $id, callable $fn): void
+    {
+        $dir = $cfg->root . '/logs';
+        if (!is_dir($dir) || !is_writable($dir)) return;
+        $h = @fopen($cfg->root . self::CACHE, 'c+');
+        if (!$h) return;
+        flock($h, LOCK_EX);
+        $all = json_decode((string)stream_get_contents($h), true) ?: [];
+        $all[$id] = $fn($all[$id] ?? []);
+        ftruncate($h, 0); rewind($h);
+        fwrite($h, json_encode($all, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+        fflush($h); flock($h, LOCK_UN); fclose($h);
+    }
+
+    // ------------------------------------------------------------ ดึงทีละชนิด
+    private static function fetchUnifi(Config $cfg, string $con): array
+    {
+        $sites = [];
+        foreach ((new Unifi($cfg))->topology($con) as $s) {
+            $key = 'unifi:' . $con . ':' . $s['ref'];
+            $nodes = [];
+            foreach ($s['devices'] as $d) {
+                $nodes[$d['mac']] = [
+                    'id' => $d['mac'], 'name' => $d['name'], 'kind' => $d['kind'], 'source' => 'UniFi', 'model' => ($d['model_name'] ?? '') ?: $d['model'], 'ip' => $d['ip'],
+                    'online' => $d['online'], 'clients' => $d['clients'], 'cap' => $d['cap'] ?? null, 'client_list' => $d['client_list'] ?? [], 'parent' => $d['uplink']['mac'] ?: null,
+                    'link' => ['port' => $d['uplink']['port'], 'speed' => $d['uplink']['speed'], 'wireless' => $d['uplink']['wireless'],
+                        'tx_bps' => $d['uplink']['tx_bps'], 'rx_bps' => $d['uplink']['rx_bps'], 'inferred' => false],
+                    'info' => array_filter(['เฟิร์มแวร์' => $d['version'], 'พอร์ตที่ใช้' => $d['ports'] ? "{$d['ports_up']}/{$d['ports']}" : '',
+                        'ออนไลน์มา' => $d['online'] && $d['uptime'] ? self::ago($d['uptime']) : '',
+                        'เห็นล่าสุด' => !$d['online'] && $d['last_seen'] ? date('Y-m-d H:i', $d['last_seen']) : '']),
+                ];
             }
+            $sites[$key] = ['key' => $key, 'name' => $s['name'], 'source' => "UniFi · $con", 'nodes' => $nodes, 'notes' => []];
         }
-        $pfs = Pfsense::hosts($cfg);
-        if ($pfs) {
-            $p = new Pfsense($cfg);
-            foreach (array_keys($pfs) as $n) {
-                if (!$allowed('pfsense', (string)$n)) continue;
-                try {
-                    $t = $p->topology((string)$n);
-                    $gws[] = ['id' => "pf:$n", 'name' => (string)$n, 'label' => 'pfSense', 'model' => 'pfSense', 'macs' => $t['macs'], 'seen' => $t['seen'],
-                        'wan' => array_values(array_filter($t['ifaces'], fn($i) => $i['gateway'] !== '')) ?: array_values(array_filter($t['ifaces'], fn($i) => $i['id'] === 'wan' || preg_match('/wan|internet|isp/i', $i['name']))), 'ifaces' => $t['ifaces'],
-                        'info' => array_filter(['gateway' => implode(', ', array_map(fn($g) => "{$g['name']}: {$g['status']} {$g['delay']} loss {$g['loss']}", $t['gateways']))])];
-                } catch (\Throwable $e) { $errors[] = "pfSense $n: " . self::short($e); $gws[] = ['id' => "pf:$n", 'name' => (string)$n, 'label' => 'pfSense', 'down' => self::short($e)]; }
-            }
+        return ['type' => 'unifi', 'sites' => $sites];
+    }
+
+    private static function fetchMikrotik(Config $cfg, string $n): array
+    {
+        $t = (new Mikrotik($cfg))->topology($n);
+        $wan = array_values(array_filter($t['ifaces'], fn($i) => $i['type'] === 'pppoe-out' || preg_match('/wan|internet|isp/i', $i['comment'] . ' ' . $i['name'])));
+        $wan = array_values(array_filter($wan, fn($i) => $i['type'] === 'pppoe-out')) ?: $wan;   // PPPoE คือขาออกจริง (ether ใต้ PPPoE นับซ้ำ)
+        return ['type' => 'gw', 'g' => ['id' => "mt:$n", 'name' => $n, 'label' => 'MikroTik', 'model' => $t['model'], 'macs' => $t['macs'], 'seen' => $t['seen'], 'hosts' => $t['hosts'] ?? 0,
+            'wan' => $wan, 'ifaces' => $t['ifaces'],
+            'info' => array_filter(['identity' => $t['identity'] !== $n ? $t['identity'] : '', 'RouterOS' => $t['version'], 'CPU' => $t['cpu'] . '%', 'ออนไลน์มา' => $t['uptime'],
+                'neighbor' => implode(', ', array_map(fn($x) => $x['identity'] . ' (' . $x['interface'] . ')', $t['neighbors']))])]];
+    }
+
+    private static function fetchPfsense(Config $cfg, string $n): array
+    {
+        $t = (new Pfsense($cfg))->topology($n);
+        return ['type' => 'gw', 'g' => ['id' => "pf:$n", 'name' => $n, 'label' => 'pfSense', 'model' => 'pfSense', 'macs' => $t['macs'], 'seen' => $t['seen'], 'hosts' => $t['hosts'] ?? 0,
+            'wan' => array_values(array_filter($t['ifaces'], fn($i) => $i['gateway'] !== '')) ?: array_values(array_filter($t['ifaces'], fn($i) => $i['id'] === 'wan' || preg_match('/wan|internet|isp/i', $i['name']))), 'ifaces' => $t['ifaces'],
+            'info' => array_filter(['gateway' => implode(', ', array_map(fn($g) => "{$g['name']}: {$g['status']} {$g['delay']} loss {$g['loss']}", $t['gateways']))])]];
+    }
+
+    // ------------------------------------------------------------ รวมเป็น site
+    /** @param array<string,array> $parts ผลดึงของแต่ละอุปกรณ์ */
+    private static function merge(array $parts): array
+    {
+        $sites = []; $macSite = []; $gws = [];
+        foreach ($parts as $part) {
+            if (($part['type'] ?? '') === 'unifi') {
+                foreach ($part['sites'] as $key => $site) {
+                    foreach ($site['nodes'] as $mac => $_) $macSite[$mac] = $key;
+                    $sites[$key] = $site;
+                }
+            } elseif (($part['type'] ?? '') === 'gw') $gws[] = $part['g'];
         }
 
         foreach ($gws as $g) {
@@ -98,7 +176,7 @@ final class Topology
             $wanRx = array_sum(array_column($g['wan'] ?? [], 'rx_bps')); $wanTx = array_sum(array_column($g['wan'] ?? [], 'tx_bps'));
             $sites[$key]['nodes'][$g['id']] = [
                 'id' => $g['id'], 'name' => $g['name'], 'kind' => 'gateway', 'source' => $g['label'], 'model' => $g['model'] ?? $g['label'], 'ip' => '',
-                'online' => empty($g['down']), 'clients' => 0, 'parent' => $inet, 'evidence' => $why, 'macs' => $g['macs'] ?? [], 'arp' => !empty($hits),
+                'online' => empty($g['down']), 'clients' => 0, 'hosts' => (int)($g['hosts'] ?? 0), 'parent' => $inet, 'evidence' => $why, 'macs' => $g['macs'] ?? [], 'arp' => !empty($hits),
                 'link' => ['port' => 0, 'speed' => 0, 'wireless' => false, 'tx_bps' => $wanTx, 'rx_bps' => $wanRx, 'inferred' => false,
                     'label' => implode(', ', array_map(fn($i) => $i['name'] . ($i['comment'] ?? '' ? " ({$i['comment']})" : ''), $g['wan'] ?? []))],
                 'ifaces' => array_map(fn($i) => ['name' => $i['name'] . (($i['comment'] ?? '') !== '' ? " · {$i['comment']}" : ''), 'rx_bps' => $i['rx_bps'], 'tx_bps' => $i['tx_bps']], $g['ifaces'] ?? []),
@@ -129,7 +207,7 @@ final class Topology
         }
         unset($s);
         uasort($sites, fn($a, $b) => strnatcasecmp($a['name'], $b['name']));
-        return ['sites' => array_values($sites), 'errors' => $errors, 'at' => time()];
+        return array_values($sites);
     }
 
     private static function short(\Throwable $e): string

@@ -217,9 +217,16 @@ final class Mikrotik
         if ($run) foreach ((array)self::req($h, 'POST', '/interface/monitor-traffic', ['interface' => implode(',', array_column($run, 'name')), 'once' => '']) as $m) {
             $rate[$m['name'] ?? ''] = [(int)($m['rx-bits-per-second'] ?? 0), (int)($m['tx-bits-per-second'] ?? 0)];
         }
-        $seen = [];
+        $seen = []; $hosts = [];
         foreach (['/ip/arp', '/interface/bridge/host'] as $p) {
-            try { foreach ((array)self::req($h, 'GET', $p) as $x) if (!empty($x['mac-address'])) $seen[] = strtolower((string)$x['mac-address']); } catch (\Throwable) {}
+            try {
+                foreach ((array)self::req($h, 'GET', $p) as $x) {
+                    if (empty($x['mac-address'])) continue;
+                    $seen[] = strtolower((string)$x['mac-address']);
+                    // นับเครื่องในเครือข่าย (สาย + ไร้สาย) จาก ARP ที่ยังใช้งาน — ไม่นับ bridge host ซ้ำ
+                    if ($p === '/ip/arp' && ($x['invalid'] ?? 'false') !== 'true' && ($x['dynamic'] ?? 'true') === 'true') $hosts[strtolower((string)$x['mac-address'])] = 1;
+                }
+            } catch (\Throwable) {}
         }
         $nb = [];
         try { foreach ((array)self::req($h, 'GET', '/ip/neighbor') as $x) $nb[] = ['interface' => (string)($x['interface'] ?? ''), 'identity' => (string)($x['identity'] ?? ''), 'mac' => strtolower((string)($x['mac-address'] ?? '')), 'platform' => (string)($x['platform'] ?? ''), 'board' => (string)($x['board'] ?? '')]; } catch (\Throwable) {}
@@ -227,7 +234,7 @@ final class Mikrotik
             'identity' => (string)($ident['name'] ?? $r), 'model' => (string)($res['board-name'] ?? ''), 'version' => (string)($res['version'] ?? ''),
             'uptime' => (string)($res['uptime'] ?? ''), 'cpu' => (int)($res['cpu-load'] ?? 0),
             'macs' => array_values(array_unique(array_filter(array_map(fn($i) => strtolower((string)($i['mac-address'] ?? '')), $ifs)))),
-            'seen' => array_values(array_unique($seen)), 'neighbors' => $nb,
+            'seen' => array_values(array_unique($seen)), 'hosts' => count($hosts), 'neighbors' => $nb,
             'ifaces' => array_map(fn($i) => ['name' => (string)$i['name'], 'type' => (string)($i['type'] ?? ''), 'comment' => (string)($i['comment'] ?? ''),
                 'rx_bps' => $rate[$i['name']][0] ?? 0, 'tx_bps' => $rate[$i['name']][1] ?? 0], $run),
         ];

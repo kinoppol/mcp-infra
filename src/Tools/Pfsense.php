@@ -87,7 +87,7 @@ final class Pfsense
         $gw = [];
         try { foreach ((array)$this->get($h, '/status/gateways') as $g) $gw[] = ['name' => (string)($g['name'] ?? ''), 'status' => (string)($g['status'] ?? ''), 'delay' => (string)($g['delay'] ?? ''), 'loss' => (string)($g['loss'] ?? '')]; } catch (\Throwable) {}
         return ['macs' => array_values(array_unique(array_filter(array_map(fn($i) => strtolower((string)($i['macaddr'] ?? '')), $b)))),
-            'seen' => array_values(array_unique($seen)), 'ifaces' => $ifaces, 'gateways' => $gw];
+            'seen' => array_values(array_unique($seen)), 'hosts' => count(array_unique($seen)), 'ifaces' => $ifaces, 'gateways' => $gw];
     }
 
     public function tools(): array

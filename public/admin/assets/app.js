@@ -436,20 +436,44 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
   // ภาระ AP = ผู้ใช้ปัจจุบัน / ผู้ใช้ที่แนะนำของรุ่น: < 60% ปกติ · 60–90% ค่อนข้างแน่น · ≥ 90% เต็ม/เกิน
   const loadLevel = n => !n.cap ? '' : (n.clients || 0) / n.cap >= .9 ? 'high' : (n.clients || 0) / n.cap >= .6 ? 'mid' : 'low';
 
+  // ดึงทีละอุปกรณ์: แสดงผังจาก cache ทันที แล้วไล่ดึงใหม่ทีละตัว วาดใหม่ทุกครั้งที่ได้ข้อมูล
+  // ตัวที่ดึงไม่ได้ใช้ข้อมูลเดิมแล้วข้ามไป — เตือนเมื่อพลาดติดกันตั้งแต่ WARN_AFTER รอบ (นับฝั่งเซิร์ฟเวอร์)
+  const tm = t => new Date(t * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  function show(r, final) {
+    data = r;
+    if (r.sites.length) { render(); return; }
+    if (!final) return;   // ยังไม่มีข้อมูลเลย → คง skeleton ไว้จนกว่าจะได้ตัวแรก
+    const bad = r.sources.filter(s => s.fails);
+    document.querySelector('[data-topo-tabslot]').replaceChildren();
+    root.innerHTML = bad.length
+      ? '<div class="card errtext">ดึงข้อมูลผังเครือข่ายไม่ได้: ' + esc(bad.map(s => s.label + ' — ' + s.error).join(' · ')) + '</div>'
+      : '<div class="card muted">ยังไม่มีอุปกรณ์ที่ให้ข้อมูล topology ได้ (รองรับ UniFi, MikroTik, pfSense) — เพิ่มที่แท็บ อุปกรณ์เครือข่าย</div>';
+  }
+  function summarize(r) {
+    const warn = r.errors.length, stale = r.sources.filter(s => s.fails && !r.errors.some(e => e.startsWith(s.label + ':'))).length;
+    statusBase = (r.at ? 'อัปเดต ' + tm(r.at) : 'ยังไม่มีข้อมูล') + (warn ? ' · ⚠ ดึงไม่ได้ ' + warn + ' เครื่อง' : '') + (stale ? ' · ใช้ข้อมูลเดิม ' + stale + ' เครื่อง' : '');
+    status.title = r.sources.filter(s => s.fails).map(s => `${s.label}: ${s.error} (พลาดติดกัน ${s.fails} รอบ` + (s.at ? ` · ข้อมูลล่าสุด ${tm(s.at)})` : ')')).join('\n');
+    status.className = 'small ' + (warn ? 'errtext' : 'muted');
+    status.textContent = statusBase;
+  }
   async function load() {
     if (busy) return; busy = true;
-    // นับวินาทีระหว่างรอ ให้รู้ว่ายังทำงานอยู่ (รอบแรกมี skeleton แสดงในผัง)
-    const t0 = Date.now(), tick = () => { status.textContent = 'กำลังดึงข้อมูลจากอุปกรณ์… ' + Math.round((Date.now() - t0) / 1000) + ' วิ'; };
-    tick(); status.className = 'small muted';
+    let label = 'อุปกรณ์', t0 = Date.now(), step = '';
+    const tick = () => { status.textContent = `กำลังดึง ${label}${step} · ${Math.round((Date.now() - t0) / 1000)} วิ`; };
+    status.className = 'small muted'; tick();
     const counter = setInterval(tick, 1000);
     try {
-      const r = await post('topodata', {});
+      let r = await post('topodata', {});
       if (!r.ok) throw new Error(r.message || 'ผิดพลาด');
-      data = r; render();
-      statusBase = 'อัปเดต ' + new Date(r.at * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit', second: '2-digit' }) + (r.errors.length ? ' · ⚠ ดึงไม่ได้ ' + r.errors.length + ' เครื่อง' : '');
-      status.textContent = statusBase;
-      status.title = r.errors.join(' | ');
-      status.className = 'small ' + (r.errors.length ? 'errtext' : 'muted');
+      show(r, false);
+      const list = r.sources;
+      for (let i = 0; i < list.length; i++) {
+        label = list[i].label; step = ` (${i + 1}/${list.length})`; t0 = Date.now(); tick();
+        try { const x = await post('topodata', { src: list[i].id }); if (x.ok) { r = x; show(r, false); } }
+        catch (_) { /* เครือข่ายสะดุด — ข้ามไปตัวถัดไป ใช้ข้อมูลเดิม */ }
+      }
+      show(r, true);
+      summarize(r);
     } catch (e) {
       statusBase = '✖ ' + e.message; status.textContent = statusBase; status.className = 'small errtext';   // ลองใหม่เองตามรอบถัดไป
       if (!data) {   // รอบแรกล้ม → เอา skeleton ออก แสดงข้อความแทน
@@ -465,7 +489,6 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
     const scroll = {};
     root.querySelectorAll('[data-site]').forEach(s => { const w = s.querySelector('.topo-canvas'); if (w) scroll[s.dataset.site] = [w.scrollLeft, w.scrollTop]; });
     root.replaceChildren();
-    if (!data.sites.length) { document.querySelector('[data-topo-tabslot]').replaceChildren(); root.innerHTML = '<div class="card muted">ยังไม่มีอุปกรณ์ที่ให้ข้อมูล topology ได้ (รองรับ UniFi, MikroTik, pfSense) — เพิ่มที่แท็บ อุปกรณ์เครือข่าย</div>'; return; }
     // แท็บแยก site (จำ site ที่เลือกไว้ใน sessionStorage)
     let sel = sessionStorage.getItem('topoSite');
     if (!data.sites.some(s => s.key === sel)) sel = data.sites[0].key;
@@ -580,6 +603,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
     const devs = all.filter(n => n.kind !== 'internet');
     const online = devs.filter(n => n.online).length, clients = devs.reduce((a, n) => a + (n.clients || 0), 0);
     const gws = all.filter(n => n.kind === 'gateway');
+    const hosts = gws.reduce((a, n) => a + (n.hosts || 0), 0);
     const wanRx = gws.reduce((a, n) => a + (n.link?.rx_bps || 0), 0), wanTx = gws.reduce((a, n) => a + (n.link?.tx_bps || 0), 0);
 
     // กรองตามตัวเลือก (AP ที่ซ่อนจะนับรวมเป็นสรุปบนอุปกรณ์แม่)
@@ -621,6 +645,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
         <div class="topo-kpis" title="${esc(site.source)}">
           <span><b>${online}/${devs.length}</b> ออนไลน์</span>
           <span><b>${clients}</b> ผู้ใช้</span>
+          ${hosts ? `<span title="เครื่องที่ router เห็นในตาราง ARP (ต่อสาย + ไร้สาย)"><b>${hosts}</b> เครื่องในเครือข่าย</span>` : ''}
           ${gws.length ? `<span title="ขาอินเทอร์เน็ต (WAN)"><b>↓ ${fmt(wanRx)}</b> <b>↑ ${fmt(wanTx)}</b> อินเทอร์เน็ต</span>` : ''}
           ${devs.length - online ? `<span><b class="errtext">${devs.length - online}</b> ออฟไลน์</span>` : ''}
           ${site.notes.map(t => `<span class="topo-note" title="${esc(t)}">ⓘ มีลิงก์อนุมาน</span>`).join('')}
@@ -682,6 +707,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
       const a = apSum.get(id);
       const sub = n.kind === 'internet' ? 'ผู้ให้บริการ (ISP)'
         : !n.online ? 'ออฟไลน์'
+        : n.kind === 'gateway' && n.hosts ? `${n.hosts} เครื่องในเครือข่าย` + (n.model ? ' · ' + n.model : '')
         : [n.cap ? `${n.clients || 0}/${n.cap} ผู้ใช้ (${Math.round((n.clients || 0) / n.cap * 100)}%)` : n.clients ? n.clients + ' ผู้ใช้' : '', a ? `AP ${a.on}/${a.n}` + (a.c ? ` · ${a.c} ผู้ใช้` : '') : '', !n.clients && !a ? n.model : ''].filter(Boolean).join(' · ');
       const t2 = el('text', { x: 64, y: 28, class: 'ns2' }, g); t2.textContent = cut(sub, 27);
     }
@@ -703,6 +729,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
       rows.push(['สถานะ', n.online ? 'ออนไลน์' : 'ออฟไลน์']);
       if (n.cap) rows.push(['ผู้ใช้ที่ต่อ', `${n.clients || 0} จากที่แนะนำ ${n.cap} (${Math.round((n.clients || 0) / n.cap * 100)}%)`]);
       else if (n.clients) rows.push(['ผู้ใช้ที่ต่อ', n.clients]);
+      if (n.hosts) rows.push(['เครื่องในเครือข่าย', n.hosts + ' (จากตาราง ARP · ต่อสาย + ไร้สาย)']);
       for (const k in n.info || {}) rows.push([k, n.info[k]]);
     }
     if (L && p) {
@@ -740,7 +767,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
   });
   root.addEventListener('mouseleave', () => { tip.hidden = true; });
 
-  [optAps, optOff, optAnim].forEach(o => o.addEventListener('change', () => data && render()));
+  [optAps, optOff, optAnim].forEach(o => o.addEventListener('change', () => data?.sites.length && render()));
   // ---------- อัปเดตสถานะอัตโนมัติ 3 ระดับ (จำค่าใน localStorage) — นับจากโหลดเสร็จ จึงไม่ซ้อนกันแม้ดึงข้อมูลนาน
   const RATE = { fast: 60, medium: 180, slow: 600 };
   let rate = RATE[localStorage.getItem('topoRate')] ? localStorage.getItem('topoRate') : 'medium', due = 0;

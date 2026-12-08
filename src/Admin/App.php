@@ -1110,8 +1110,16 @@ final class App
     {
         session_write_close();
         @set_time_limit(90);
+        // src ว่าง = ผังจาก cache ทันที · src=ชนิด:ชื่อ = ดึงอุปกรณ์ตัวนั้นใหม่ (ล้มก็ใช้ข้อมูลเดิม) แล้วส่งผังที่รวมแล้วกลับ
+        $allowed = fn(string $t, string $n) => $this->netAllowed($t, $n);
         try {
-            $this->json(['ok' => true] + Topology::build($this->cfg, fn(string $t, string $n) => $this->netAllowed($t, $n)));
+            $src = (string)($_POST['src'] ?? '');
+            $res = [];
+            if ($src !== '') {
+                if (!in_array($src, array_column(Topology::sources($this->cfg, $allowed), 'id'), true)) throw new \InvalidArgumentException('ไม่มีสิทธิ์หรือไม่พบอุปกรณ์นี้');
+                $res['fetched'] = ['id' => $src] + Topology::refresh($this->cfg, $src);
+            }
+            $this->json(['ok' => true] + $res + Topology::fromCache($this->cfg, $allowed));
         } catch (\Throwable $e) {
             error_log('[admin] topology: ' . $e);
             $this->json(['ok' => false, 'message' => $e->getMessage()]);
