@@ -18,7 +18,25 @@ final class Sso
 {
     public const MODES = ['password' => 'ชื่อผู้ใช้ + รหัสผ่าน', 'sso' => 'SSO (RVC-ONE) อย่างเดียว', 'both' => 'ทั้งสองแบบ'];
 
+    /** ค่ามาตรฐานของ RVC-ONE — ใช้เมื่อ config.php ไม่มีค่า/ปล่อยว่าง (config.php เดิมไม่มี key ใหม่เหล่านี้) */
+    public const DEFAULTS = [
+        'OA_AUTHORIZE_URL' => 'http://workspace.rvc.ac.th/oa/index.php',
+        'OA_VERIFY_URL' => 'http://workspace.rvc.ac.th/oa/api/verify_token.php',
+    ];
+
     public function __construct(private Config $cfg) {}
+
+    /** ค่าตั้งของ SSO (ว่าง → ค่ามาตรฐาน) */
+    public static function value(Config $cfg, string $k): string
+    {
+        $v = trim((string)$cfg->get($k, ''));
+        return $v !== '' ? $v : (self::DEFAULTS[$k] ?? '');
+    }
+
+    private function v(string $k): string
+    {
+        return self::value($this->cfg, $k);
+    }
 
     public static function mode(Config $cfg): string
     {
@@ -30,7 +48,7 @@ final class Sso
     public function configured(): bool
     {
         foreach (['OA_AUTHORIZE_URL', 'OA_VERIFY_URL', 'OA_CLIENT_ID', 'OA_CLIENT_SECRET', 'OA_REDIRECT_URI'] as $k) {
-            if (trim((string)$this->cfg->get($k, '')) === '') return false;
+            if ($this->v($k) === '') return false;
         }
         return true;
     }
@@ -49,10 +67,10 @@ final class Sso
 
     public function authorizeUrl(string $state): string
     {
-        $u = (string)$this->cfg->get('OA_AUTHORIZE_URL');
+        $u = $this->v('OA_AUTHORIZE_URL');
         return $u . (str_contains($u, '?') ? '&' : '?') . http_build_query([
-            'client_id' => (string)$this->cfg->get('OA_CLIENT_ID'),
-            'redirect_uri' => (string)$this->cfg->get('OA_REDIRECT_URI'),
+            'client_id' => $this->v('OA_CLIENT_ID'),
+            'redirect_uri' => $this->v('OA_REDIRECT_URI'),
             'state' => $state,
         ], '', '&', PHP_QUERY_RFC3986);
     }
@@ -69,13 +87,13 @@ final class Sso
         $exp = (int)substr($tokenId, strpos($tokenId, '_') + 1);
         if ($exp < time() - 30) throw new \RuntimeException('โทเคนจาก RVC-ONE หมดอายุแล้ว — เข้าสู่ระบบใหม่อีกครั้ง');
 
-        $ch = curl_init((string)$this->cfg->get('OA_VERIFY_URL'));
+        $ch = curl_init($this->v('OA_VERIFY_URL'));
         curl_setopt_array($ch, [
             CURLOPT_POST => true,
             CURLOPT_POSTFIELDS => http_build_query(['token_id' => $tokenId, 'token_key' => $tokenKey]),
             CURLOPT_HTTPHEADER => ['Content-Type: application/x-www-form-urlencoded', 'Accept: application/json'],
             CURLOPT_HTTPAUTH => CURLAUTH_BASIC,
-            CURLOPT_USERPWD => (string)$this->cfg->get('OA_CLIENT_ID') . ':' . (string)$this->cfg->get('OA_CLIENT_SECRET'),
+            CURLOPT_USERPWD => $this->v('OA_CLIENT_ID') . ':' . $this->v('OA_CLIENT_SECRET'),
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_CONNECTTIMEOUT => 5,
             CURLOPT_TIMEOUT => 10,

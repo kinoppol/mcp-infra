@@ -126,8 +126,10 @@ $devSummary = function (array $u) use ($assigned) {
     </div>
     <label>redirect_uri <span class="muted small">(ต้องตรงกับที่ลงทะเบียนไว้ทุกตัวอักษร)</span><input name="OA_REDIRECT_URI" value="<?= h((string)$c->get('OA_REDIRECT_URI', '')) ?>" placeholder="https://…/public/auth/callback"></label>
     <div class="grid">
-      <label>Authorization endpoint<input name="OA_AUTHORIZE_URL" value="<?= h((string)$c->get('OA_AUTHORIZE_URL', '')) ?>"></label>
-      <label>Token verify endpoint<input name="OA_VERIFY_URL" value="<?= h((string)$c->get('OA_VERIFY_URL', '')) ?>"></label>
+      <?php foreach (['OA_AUTHORIZE_URL' => 'Authorization endpoint', 'OA_VERIFY_URL' => 'Token verify endpoint'] as $k => $lbl): $def = \Mcp\Admin\Sso::DEFAULTS[$k]; $val = \Mcp\Admin\Sso::value($c, $k); ?>
+      <label><?= $lbl ?><input name="<?= $k ?>" value="<?= h($val) ?>" placeholder="<?= h($def) ?>">
+        <?php if ($val !== $def): ?><span class="small warntext">ต่างจากค่ามาตรฐาน: <?= h($def) ?></span><?php endif; ?></label>
+      <?php endforeach; ?>
     </div>
     <p class="help">URL เริ่ม SSO ของแอป (กรอกที่หน้าแก้ไขแอปใน RVC-ONE ให้ไทล์ใน Workspace เข้าได้ในคลิกเดียว):<br><span class="ssourl"><?= h($L['startUrl']) ?></span>
       <br>client_secret เก็บใน config.php (ไม่อยู่ใน git) หรือตั้งเป็น env <code>OA_CLIENT_SECRET</code></p>
