@@ -9,7 +9,7 @@ use Mcp\Config;
  * SSO ผ่าน RVC-ONE
  *
  * 1. ?p=sso สร้าง state สุ่มเก็บใน session แล้วพาไป OA_AUTHORIZE_URL
- * 2. IdP POST token_id / token_key / state กลับมาที่ OA_REDIRECT_URI (public/auth/callback.php ส่งต่อให้ ?p=ssocallback)
+ * 2. IdP POST token_id / token_key / state กลับมาที่ OA_REDIRECT_URI (public/auth/sso-callback.php ส่งต่อให้ ?p=ssocallback)
  * 3. ตรวจโทเคนฝั่ง server กับ OA_VERIFY_URL ด้วย client_id/secret (HTTP Basic) — ไม่เชื่อ token_id เอง
  *
  * ห้าม log token_id / token_key / client_secret

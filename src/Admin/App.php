@@ -150,7 +150,7 @@ final class App
         exit;
     }
 
-    /** ปลายทางจาก public/auth/callback.php (ส่งต่อแบบ same-site เพื่อให้มี cookie session) */
+    /** ปลายทางจาก public/auth/sso-callback.php (ส่งต่อแบบ same-site เพื่อให้มี cookie session) */
     private function pageSsoCallback(): never
     {
         $sso = new Sso($this->cfg);

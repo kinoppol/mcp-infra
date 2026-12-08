@@ -1,5 +1,5 @@
 <?php
-// ปลายทาง redirect_uri ของ SSO RVC-ONE (/auth/callback → ไฟล์นี้ ผ่าน .htaccess)
+// ปลายทาง redirect_uri ของ SSO RVC-ONE (/auth/callback → ไฟล์นี้ ผ่าน .htaccess · ห้ามตั้งชื่อ callback.php เพราะ MultiViews)
 // IdP POST กลับมาแบบ cross-site — cookie session (SameSite=Strict) จึงไม่ถูกส่งมา
 // หน้านี้ไม่เปิด session: แค่ส่งฟิลด์ต่อไปยังหน้าจัดการจากเว็บเราเอง (same-site) เพื่อให้ตรวจ state กับ session ได้
 header('X-Frame-Options: DENY');
@@ -15,7 +15,7 @@ $https = (($_SERVER['HTTPS'] ?? '') !== '' && $_SERVER['HTTPS'] !== 'off') || st
 $host = (string)($_SERVER['HTTP_HOST'] ?? '');
 $bare = preg_replace('/:\d+$/', '', $host);
 if (!$https && $bare !== '' && $bare !== 'localhost' && !filter_var(trim($bare, '[]'), FILTER_VALIDATE_IP) && preg_match('/^[A-Za-z0-9.-]+$/', $bare)) {
-    $dir = rtrim(str_replace('\\', '/', dirname(dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/auth/callback.php')))), '/');
+    $dir = rtrim(str_replace('\\', '/', dirname(dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/auth/sso-callback.php')))), '/');
     $target = 'https://' . $bare . $dir . '/admin/index.php?p=ssocallback';
 }
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {

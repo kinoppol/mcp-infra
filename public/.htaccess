@@ -11,7 +11,8 @@
   RewriteCond %{HTTP:Authorization} .
   RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
   # SSO RVC-ONE: redirect_uri /auth/callback (ไม่มีนามสกุล — ต้องตรงกับที่ลงทะเบียน)
-  RewriteRule ^auth/callback/?$ auth/callback.php [L]
+  # ชื่อไฟล์ต้องไม่ใช่ callback.* — ถ้า Apache เปิด MultiViews จะจับ /auth/callback ไปก่อนแล้วตอบ 404 กับ PHP-FPM
+  RewriteRule ^auth/callback/?$ auth/sso-callback.php [L]
   # หน้าจัดการ /admin ใช้ front controller ของตัวเอง
   RewriteRule ^admin(/|$) - [L]
   RewriteCond %{REQUEST_FILENAME} !-f
