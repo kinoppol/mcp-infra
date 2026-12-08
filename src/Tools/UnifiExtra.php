@@ -19,6 +19,99 @@ trait UnifiExtra
         return (array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . $sub)['data'] ?? []);
     }
 
+    /**
+     * สถิติย้อนหลังจาก stat/report/{interval}.{type} ของ controller
+     * ข้อมูลที่ย้อนได้ขึ้นกับ Data Retention ของ controller (ค่าเริ่มต้นราว 5minutes ≈ 1 วัน, hourly ≈ 7 วัน, daily ≈ 1 ปี)
+     */
+    private function statsHistory(array $a): array
+    {
+        $c = $this->pick($a); [$ref, $s] = $this->siteRef($c, $a);
+        $interval = (string)($a['interval'] ?? '') ?: 'hourly';
+        $type = (string)($a['type'] ?? '') ?: 'site';
+        $span = ['5minutes' => 300, 'hourly' => 3600, 'daily' => 86400][$interval] ?? throw new \InvalidArgumentException('interval ต้องเป็น 5minutes, hourly หรือ daily');
+        $maxRange = ['5minutes' => 2 * 86400, 'hourly' => 31 * 86400, 'daily' => 400 * 86400][$interval];
+        if (!in_array($type, ['site', 'ap', 'user'], true)) throw new \InvalidArgumentException('type ต้องเป็น site, ap หรือ user');
+
+        $parse = function (string $k) use ($a): ?int {
+            $v = trim((string)($a[$k] ?? ''));
+            if ($v === '') return null;
+            $t = strtotime($v);
+            if ($t === false) throw new \InvalidArgumentException("$k อ่านไม่ออก: \"$v\" (ใช้รูปแบบ 2026-12-08 07:00)");
+            return $t;
+        };
+        $end = $parse('end') ?? time();
+        $start = $parse('start') ?? $end - ['5minutes' => 3 * 3600, 'hourly' => 86400, 'daily' => 7 * 86400][$interval];
+        if ($start >= $end) throw new \InvalidArgumentException('start ต้องมาก่อน end');
+        if ($end - $start > $maxRange) throw new \InvalidArgumentException("ช่วงเวลายาวเกินไปสำหรับ $interval (สูงสุด " . intdiv($maxRange, 86400) . ' วัน) — ใช้ interval ที่หยาบขึ้น');
+
+        $body = ['start' => $start * 1000, 'end' => $end * 1000];
+        $names = [];
+        foreach ($this->ls($c, $ref, '/stat/device') as $d) $names[strtolower((string)($d['mac'] ?? ''))] = (string)(($d['name'] ?? '') ?: $d['mac']);
+        if ($type === 'site') {
+            $body['attrs'] = ['time', 'bytes', 'wlan_bytes', 'wan-tx_bytes', 'wan-rx_bytes', 'num_sta', 'wlan-num_sta', 'lan-num_sta'];
+        } elseif ($type === 'ap') {
+            $body['attrs'] = ['time', 'bytes', 'tx_bytes', 'rx_bytes', 'num_sta'];
+            $q = mb_strtolower(trim((string)($a['ap'] ?? '')));
+            if ($q !== '') {
+                $macs = array_keys(array_filter($names, fn($n, $m) => str_contains(mb_strtolower($n), $q) || str_replace(':', '', $m) === preg_replace('/[^0-9a-f]/', '', $q), ARRAY_FILTER_USE_BOTH));
+                if (!$macs) throw new \InvalidArgumentException("ไม่พบ AP \"{$a['ap']}\"");
+                $body['macs'] = $macs;
+            }
+        } else {
+            if (empty($a['mac'])) throw new \InvalidArgumentException('type=user ต้องระบุ mac ของ client (คั่นด้วย , ได้)');
+            $body['attrs'] = ['time', 'tx_bytes', 'rx_bytes', 'signal'];
+            $body['macs'] = array_map(fn($m) => self::staMac(trim($m)), explode(',', (string)$a['mac']));
+        }
+
+        $data = (array)($this->legacy($c, 'POST', '/api/s/' . rawurlencode($ref) . "/stat/report/$interval.$type", $body)['data'] ?? []);
+        $mb = fn($b) => round((float)$b / 1048576, 1);
+        $fmt = $interval === 'daily' ? 'Y-m-d' : 'Y-m-d H:i';
+        $rows = [];
+        foreach ($data as $r) {
+            $t = (int)($r['time'] ?? 0); $t = $t > 1e11 ? intdiv($t, 1000) : $t;
+            if ($t < $start - $span || $t > $end) continue;
+            $row = ['time' => date($fmt, $t)];
+            if ($type === 'site') {
+                $row += ['clients' => isset($r['num_sta']) ? (int)$r['num_sta'] : null, 'wifi_clients' => isset($r['wlan-num_sta']) ? (int)$r['wlan-num_sta'] : null,
+                    'wired_clients' => isset($r['lan-num_sta']) ? (int)$r['lan-num_sta'] : null, 'wifi_mb' => isset($r['wlan_bytes']) ? $mb($r['wlan_bytes']) : null,
+                    'wan_down_mb' => isset($r['wan-rx_bytes']) ? $mb($r['wan-rx_bytes']) : null, 'wan_up_mb' => isset($r['wan-tx_bytes']) ? $mb($r['wan-tx_bytes']) : null];
+            } elseif ($type === 'ap') {
+                $m = strtolower((string)($r['ap'] ?? ''));
+                if (isset($body['macs']) && !in_array($m, $body['macs'], true)) continue;
+                $row +=['ap' => $names[$m] ?? $m, 'clients' => isset($r['num_sta']) ? (int)$r['num_sta'] : null, 'traffic_mb' => $mb($r['bytes'] ?? (($r['tx_bytes'] ?? 0) + ($r['rx_bytes'] ?? 0)))];
+            } else {
+                $row += ['client' => (string)($r['user'] ?? ''), 'download_mb' => $mb($r['rx_bytes'] ?? 0), 'upload_mb' => $mb($r['tx_bytes'] ?? 0),
+                    'signal_dbm' => isset($r['signal']) ? round((float)$r['signal']) : null];
+            }
+            $rows[] = array_filter($row, fn($v) => $v !== null);
+        }
+        usort($rows, fn($x, $y) => [$x['time'], $x['ap'] ?? $x['client'] ?? ''] <=> [$y['time'], $y['ap'] ?? $y['client'] ?? '']);
+
+        $res = ['console' => $c, 'site' => $s, 'interval' => $interval, 'type' => $type, 'from' => date('Y-m-d H:i', $start), 'to' => date('Y-m-d H:i', $end), 'points' => count($rows)];
+        if (!$rows) return $res + ['note' => 'ไม่มีข้อมูลในช่วงนี้ — อาจเลยระยะ Data Retention ของ controller (ลอง interval ที่หยาบขึ้น เช่น hourly/daily หรือเพิ่ม retention ใน Settings › System)'];
+
+        // สรุป: ต่อ AP (type=ap) หรือภาพรวม
+        if ($type === 'ap') {
+            $sum = [];
+            foreach ($rows as $r) {
+                $k = $r['ap'];
+                $sum[$k] ??= ['ap' => $k, 'peak_clients' => 0, 'peak_at' => null, 'traffic_mb' => 0.0];
+                if (($r['clients'] ?? 0) > $sum[$k]['peak_clients']) { $sum[$k]['peak_clients'] = $r['clients']; $sum[$k]['peak_at'] = $r['time']; }
+                $sum[$k]['traffic_mb'] = round($sum[$k]['traffic_mb'] + ($r['traffic_mb'] ?? 0), 1);
+            }
+            usort($sum, fn($x, $y) => $y['peak_clients'] <=> $x['peak_clients'] ?: $y['traffic_mb'] <=> $x['traffic_mb']);
+            $res['summary_by_ap'] = array_values($sum);
+        } elseif ($type === 'site') {
+            $peak = array_reduce($rows, fn($p, $r) => ($r['clients'] ?? -1) > ($p['clients'] ?? -1) ? $r : $p);
+            $res['summary'] = ['peak_clients' => $peak['clients'] ?? null, 'peak_at' => $peak['time'] ?? null,
+                'wifi_total_mb' => round(array_sum(array_column($rows, 'wifi_mb')), 1), 'wan_down_total_mb' => round(array_sum(array_column($rows, 'wan_down_mb')), 1)];
+        }
+        $limit = max(1, min(2000, (int)($a['limit'] ?? 500)));
+        $res['rows'] = array_slice($rows, 0, $limit);
+        if (count($rows) > $limit) $res['truncated'] = count($rows) - $limit . ' แถว (เพิ่ม limit หรือกรอง ap)';
+        return $res;
+    }
+
     /** ตัด field ที่เป็นความลับ (x_passphrase, x_psk, …) */
     private static function noSecret(array $r): array
     {
@@ -174,6 +267,17 @@ trait UnifiExtra
                  usort($rows, fn($x, $y) => $y['clients'] <=> $x['clients']);
                  return ['console' => $c, 'site' => $s, 'aps' => $rows];
              }],
+            ['name' => 'unifi_stats_history', 'write' => false,
+             'description' => 'สถิติการใช้งานย้อนหลังของ UniFi แยกตามช่วงเวลา (ทุก 5 นาที/รายชั่วโมง/รายวัน): จำนวน client และปริมาณ traffic ของทั้ง site, ราย AP หรือราย client — ใช้ตอบ "ช่วง 07–09 น. ใช้งานเป็นอย่างไร", ช่วงพีค, AP ไหนแน่นช่วงไหน · ย้อนได้ตาม Data Retention ของ controller (ปกติ 5minutes ≈ 1 วัน, hourly ≈ 7 วัน, daily ≈ 1 ปี)',
+             'params' => $one + $site + [
+                 'interval' => ['string', '5minutes | hourly | daily (ค่าเริ่มต้น hourly)', false],
+                 'type' => ['string', 'site = ภาพรวม | ap = ราย AP | user = ราย client (ค่าเริ่มต้น site)', false],
+                 'start' => ['string', 'เวลาเริ่ม เวลาท้องถิ่น เช่น "2026-12-08 07:00" หรือ "today 07:00", "yesterday 07:00"', false],
+                 'end' => ['string', 'เวลาสิ้นสุด (ไม่ระบุ = ตอนนี้)', false],
+                 'ap' => ['string', 'type=ap: ชื่อ AP บางส่วนหรือ MAC (ไม่ระบุ = ทุก AP)', false],
+                 'mac' => ['string', 'type=user: MAC ของ client (คั่นด้วย , ได้)', false],
+                 'limit' => ['integer', 'จำนวนแถวสูงสุด (ค่าเริ่มต้น 500)', false]],
+             'fn' => fn($a) => $this->statsHistory($a)],
             ['name' => 'unifi_wifi_clients', 'write' => false, 'description' => 'client WiFi พร้อมคุณภาพสัญญาณ: AP, SSID, คลื่น/ช่อง, RSSI/signal, tx/rx rate, satisfaction — เรียงจากสัญญาณแย่สุด (หาเครื่องที่สัญญาณอ่อน/ต่อ AP ไกล)',
              'params' => $one + $site + ['ap' => ['string', 'กรองตามชื่อ AP (บางส่วน)', false], 'ssid' => ['string', 'กรองตาม SSID', false], 'limit' => ['integer', 'จำนวนสูงสุด (ค่าเริ่มต้น 100)', false]],
              'fn' => function ($a) {
