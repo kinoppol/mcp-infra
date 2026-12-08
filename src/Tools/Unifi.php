@@ -527,10 +527,20 @@ final class Unifi
      */
     public function topology(string $c): array
     {
+        return array_map(fn($s) => $this->topologySite($c, $s['ref'], $s['name']), $this->topologySites($c));
+    }
+
+    /** รายชื่อ site ของ console (ref + ชื่อ) — ใช้แบ่งการดึงผังทีละ site */
+    public function topologySites(string $c): array
+    {
+        return array_map(fn($s) => ['ref' => (string)($s['internalReference'] ?? 'default'), 'name' => (string)($s['name'] ?? $s['internalReference'] ?? 'default')], $this->sites($c, []));
+    }
+
+    /** ผังของ site เดียว */
+    public function topologySite(string $c, string $ref, string $name): array
+    {
         $kind = fn(string $t) => match ($t) { 'uap' => 'ap', 'usw' => 'switch', 'ugw', 'udm', 'uxg' => 'gateway', default => 'other' };
-        $out = [];
-        foreach ($this->sites($c, []) as $s) {
-            $ref = (string)($s['internalReference'] ?? 'default');
+        {
             $devs = [];
             // client WiFi ต่อ AP (ชื่อ, SSID, คลื่น, สัญญาณ) — แสดงใน tooltip ของ AP บนผัง
             $sta = [];
@@ -560,9 +570,8 @@ final class Unifi
                     ],
                 ];
             }
-            $out[] = ['name' => (string)($s['name'] ?? $ref), 'ref' => $ref, 'devices' => $devs];
+            return ['name' => $name, 'ref' => $ref, 'devices' => $devs];
         }
-        return $out;
     }
 
     public function tools(): array

@@ -466,7 +466,9 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
       let r = await post('topodata', {});
       if (!r.ok) throw new Error(r.message || 'ผิดพลาด');
       show(r, false);
-      const list = r.sources;
+      // site ที่กำลังเปิดดูอยู่ดึงก่อน แล้วตามด้วยตัวที่ยังไม่มีข้อมูลเลย
+      const sel = sessionStorage.getItem('topoSite');
+      const list = [...r.sources].sort((a, b) => ((b.site === sel) - (a.site === sel)) || ((!b.at) - (!a.at)));
       for (let i = 0; i < list.length; i++) {
         label = list[i].label; step = ` (${i + 1}/${list.length})`; t0 = Date.now(); tick();
         try { const x = await post('topodata', { src: list[i].id }); if (x.ok) { r = x; show(r, false); } }

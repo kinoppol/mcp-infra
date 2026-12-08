@@ -29,8 +29,30 @@ final class Topology
     public static function sources(Config $cfg, callable $allowed): array
     {
         $out = [];
-        foreach (['unifi' => [Unifi::hosts($cfg), 'UniFi'], 'mikrotik' => [Mikrotik::hosts($cfg), 'MikroTik'], 'pfsense' => [Pfsense::hosts($cfg), 'pfSense']] as $t => [$hosts, $label]) {
-            foreach (array_keys($hosts) as $n) if ($allowed($t, (string)$n)) $out[] = ['id' => "$t:$n", 'label' => "$label $n"];
+        // UniFi: แยกทีละ site (console ที่มีหลาย site จะได้ทยอยแสดง) — รายชื่อ site เก็บใน cache 10 นาที
+        $uni = Unifi::hosts($cfg);
+        if ($uni) {
+            $cache = self::load($cfg);
+            foreach (array_keys($uni) as $con) {
+                if (!$allowed('unifi', (string)$con)) continue;
+                $list = $cache["sites:unifi:$con"] ?? null;
+                if (!$list || time() - (int)($list['at'] ?? 0) > 600) {
+                    try {
+                        $sites = (new Unifi($cfg))->topologySites((string)$con);
+                        self::store($cfg, "sites:unifi:$con", fn($e) => ['at' => time(), 'sites' => $sites]);
+                        $list = ['sites' => $sites];
+                    } catch (\Throwable) {
+                        // ใช้รายชื่อเดิม (ถ้าไม่มีเลยดึงทั้ง console ในครั้งเดียว) — จดเวลาไว้ ไม่ให้ทุกคำขอลองใหม่จนช้า
+                        $old = $list['sites'] ?? [];
+                        self::store($cfg, "sites:unifi:$con", fn($e) => ['at' => time() - 480, 'sites' => $old]);
+                    }
+                }
+                if (!empty($list['sites'])) foreach ($list['sites'] as $si) $out[] = ['id' => "unifi:$con:{$si['ref']}", 'label' => "UniFi $con · {$si['name']}", 'site' => "unifi:$con:{$si['ref']}", 'name' => $si['name']];
+                else $out[] = ['id' => "unifi:$con", 'label' => "UniFi $con"];
+            }
+        }
+        foreach (['mikrotik' => [Mikrotik::hosts($cfg), 'MikroTik'], 'pfsense' => [Pfsense::hosts($cfg), 'pfSense']] as $t => [$hosts, $label]) {
+            foreach (array_keys($hosts) as $n) if ($allowed($t, (string)$n)) $out[] = ['id' => "$t:$n", 'label' => "$label $n", 'site' => ($t === 'mikrotik' ? 'mt:' : 'pf:') . $n];
         }
         return $out;
     }
@@ -43,7 +65,7 @@ final class Topology
     {
         [$t, $n] = explode(':', $id, 2) + ['', ''];
         try {
-            $part = match ($t) { 'unifi' => self::fetchUnifi($cfg, $n), 'mikrotik' => self::fetchMikrotik($cfg, $n), 'pfsense' => self::fetchPfsense($cfg, $n),
+            $part = match ($t) { 'unifi' => str_contains($n, ':') ? self::fetchUnifi($cfg, ...explode(':', $n, 2)) : self::fetchUnifi($cfg, $n), 'mikrotik' => self::fetchMikrotik($cfg, $n), 'pfsense' => self::fetchPfsense($cfg, $n),
                 default => throw new \InvalidArgumentException("ไม่รู้จักอุปกรณ์ $id") };
             self::store($cfg, $id, fn($e) => ['part' => $part, 'at' => time(), 'fails' => 0, 'error' => '']);
             return ['ok' => true, 'error' => ''];
@@ -104,10 +126,16 @@ final class Topology
     }
 
     // ------------------------------------------------------------ ดึงทีละชนิด
-    private static function fetchUnifi(Config $cfg, string $con): array
+    private static function fetchUnifi(Config $cfg, string $con, ?string $ref = null): array
     {
         $sites = [];
-        foreach ((new Unifi($cfg))->topology($con) as $s) {
+        $u = new Unifi($cfg);
+        if ($ref !== null) {
+            $name = $ref;
+            foreach (self::load($cfg)["sites:unifi:$con"]['sites'] ?? [] as $si) if ($si['ref'] === $ref) $name = $si['name'];
+            $list = [$u->topologySite($con, $ref, $name)];
+        } else $list = $u->topology($con);
+        foreach ($list as $s) {
             $key = 'unifi:' . $con . ':' . $s['ref'];
             $nodes = [];
             foreach ($s['devices'] as $d) {
