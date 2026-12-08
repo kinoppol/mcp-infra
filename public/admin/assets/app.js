@@ -133,7 +133,10 @@ if (sel) {
   const set = on => {
     document.body.classList.toggle('show-help', on);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
-    btn.textContent = on ? '× ซ่อนคำอธิบาย' : '? คำอธิบาย';
+    // เปลี่ยนเฉพาะข้อความ (คงไอคอนไว้) — จอเล็กซ่อนข้อความเหลือแต่ไอคอน
+    const t = btn.querySelector('span');
+    if (t) t.textContent = on ? 'ซ่อนคำอธิบาย' : 'คำอธิบาย';
+    btn.setAttribute('aria-label', on ? 'ซ่อนคำอธิบาย' : 'แสดงคำอธิบาย');
   };
   let on = false;
   try { on = localStorage.getItem('mcp-help') === '1'; } catch (_) {}

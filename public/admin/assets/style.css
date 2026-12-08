@@ -691,3 +691,29 @@ details.alerts.has-warn .alertbadge{background:var(--warn)}
 /* อุปกรณ์ที่ดึงรอบล่าสุดไม่ได้ (แสดงข้อมูลเดิม) */
 .topo-node.stale .nb{stroke-dasharray:4 3;stroke:var(--warn)}
 .topo-node.stale .nt,.topo-node.stale .ns2{opacity:.7}
+
+/* ---------- มือถือ/แท็บเล็ต ---------- */
+@media (max-width:900px){
+  .topactions{gap:6px}
+  .helptoggle{width:36px;padding:0;justify-content:center}
+  /* ผังเครือข่าย: แท็บ site เต็มแถว · สถานะแถวถัดไป · ปุ่มชิดขวา */
+  .topo-bar{flex-wrap:wrap;row-gap:6px}
+  .topo-tabslot{flex:1 0 100%;order:-1}
+  .topo-status{flex:1 1 140px;min-width:0;white-space:normal;line-height:1.35;margin-bottom:6px}
+  .topo-kpis{flex:1 1 100%;gap:2px 14px}
+  .topo-kpis>span{white-space:nowrap}
+  .topo-head .topo-tools{flex:1 1 100%}
+  .topo-site{padding:10px 12px 12px}
+}
+@media (max-width:640px){
+  h1{font-size:1.35rem}
+  .themeswitch button{width:26px}
+  .topline{gap:8px}
+  .stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .stat{padding:12px 14px}
+  .stat span{font-size:1.55rem}
+  .card{padding:14px}
+  table.kv th{width:110px}
+  .btns .btn{flex:0 1 auto}
+  .topo-head .topo-tools [data-zoom=fit]{margin-left:auto}
+}
