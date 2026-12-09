@@ -361,7 +361,9 @@ final class App
         $token = Access::newToken();
         $this->store()->createToken((int)$this->me['id'], $name, $token, $days ?: null);
         $this->store()->log($this->me['username'], 'token_create', $name . ' · ' . ($days ? "$days วัน" : 'ไม่หมดอายุ'));
-        $_SESSION['new_token'] = ['name' => $name, 'token' => $token];
+        $sid = (int)($_POST['server'] ?? 0);
+        $_SESSION['new_token'] = ['name' => $name, 'token' => $token, 'server' => $sid];
+        if ($sid) $this->redirect('server', ['id' => $sid, 't' => 1]);   // สร้างจากหน้าเชื่อมต่อ MCP Server → กลับไปหน้านั้นพร้อมคำสั่งที่เติม token แล้ว
         $this->redirect('account', ['t' => 1]);
     }
 
@@ -711,8 +713,12 @@ final class App
         return $s;
     }
 
-    /** ที่ว่างในคำสั่งเชื่อมต่อ ให้ผู้ใช้แทนด้วย token ส่วนตัว (หน้า บัญชีผู้ใช้) */
-    private const TOKEN_PLACEHOLDER = '<TOKEN-ส่วนตัว>';
+    /**
+     * ที่ว่างในคำสั่งเชื่อมต่อ (ก่อนผู้ใช้สร้าง token) — ต้องเป็น ASCII เท่านั้น:
+     * HTTP header รับตัวอักษรไทยไม่ได้ ถ้าคัดลอกไปทั้งอย่างนั้น mcp-remote จะล้มด้วย "Cannot convert argument to a ByteString"
+     * แบบนี้อย่างน้อยเซิร์ฟเวอร์จะตอบ 401 ที่อ่านเข้าใจได้
+     */
+    public const TOKEN_PLACEHOLDER = 'PASTE-YOUR-mcpu-TOKEN-HERE';
 
     private function pageServers(): void
     {
@@ -722,7 +728,14 @@ final class App
     private function pageServer(): void
     {
         $s = $this->myServer((int)($_GET['id'] ?? 0));
-        $this->render('server', ['title' => $s['name'], 's' => $s,
+        // token ที่เพิ่งสร้างจากปุ่มบนหน้านี้ → เติมลงในคำสั่งเลย (แสดงครั้งเดียว เหมือนหน้า บัญชีผู้ใช้)
+        $newToken = null;
+        if (!empty($s['own_token']) && ($_SESSION['new_token']['server'] ?? 0) === $s['id']) {
+            $newToken = $_SESSION['new_token'];
+            unset($_SESSION['new_token']);
+            foreach ($s['headers'] as $k => $v) $s['headers'][$k] = str_replace(self::TOKEN_PLACEHOLDER, $newToken['token'], (string)$v);
+        }
+        $this->render('server', ['title' => $s['name'], 's' => $s, 'newToken' => $newToken,
             'cc' => ClientConfig::claudeCode($s), 'desk' => ClientConfig::desktop($s), 'mj' => ClientConfig::mcpJson([$s]),
             'canRun' => Commands::runAllowed($this->cfg) && $this->isAdmin()]);
     }
