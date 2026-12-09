@@ -27,13 +27,33 @@ $devPicker = function (string $scope, array $mine) use ($devices, $devTotal) {
   </fieldset>
     <?php return (string)ob_get_clean();
 };
-$devSummary = function (array $u) use ($assigned) {
-    if ($u['role'] === 'admin' || ($u['device_scope'] ?? 'all') !== 'assigned') return '<span class="muted">ทุกเครื่อง</span>';
+$MCP = \Mcp\Admin\Store::MCP_DTYPE;
+/** ฟอร์มเลือก MCP Server ที่ผู้ปฏิบัติงานเชื่อมต่อได้ (แยกจากขอบเขตอุปกรณ์ — ค่าตั้งต้นคือไม่ได้สักตัว) */
+$mcpPicker = function (array $mine) use ($mcpServers, $MCP, $app) {
+    ob_start(); ?>
+  <fieldset class="devpick">
+    <legend>MCP Server ที่เชื่อมต่อได้ <span class="muted small">(เฉพาะผู้ปฏิบัติงาน · admin ได้ทุกตัว)</span></legend>
+    <?php if (!$mcpServers): ?><p class="muted small">ยังไม่มี MCP Server — เพิ่มได้ที่หน้า <a href="<?= h($app->url('servers')) ?>">MCP Server</a></p><?php else: ?>
+    <div class="devlist"><div class="devgroup">
+    <?php foreach ($mcpServers as $n => $on): ?>
+      <label class="check"><input type="checkbox" name="dev[]" value="<?= h($MCP . ':' . $n) ?>"<?= in_array((string)$n, $mine, true) ? ' checked' : '' ?>> <?= h((string)$n) ?><?= $on ? '' : ' <span class="muted small">(ปิดอยู่)</span>' ?></label>
+    <?php endforeach; ?>
+    </div></div>
+    <p class="help">ผู้ปฏิบัติงานจะเห็นเซิร์ฟเวอร์ที่เลือกในเมนู MCP Server พร้อมคำสั่งเชื่อม Claude — <b>รวม header/env (เช่น API key) ของเซิร์ฟเวอร์นั้น</b>
+      ยกเว้น token ของระบบนี้ ซึ่งถูกแทนด้วย token ส่วนตัวของผู้ใช้ (สิทธิ์ตามบทบาทและอุปกรณ์ที่ดูแล)</p>
+    <?php endif; ?>
+  </fieldset>
+    <?php return (string)ob_get_clean();
+};
+$devSummary = function (array $u) use ($assigned, $MCP) {
     $a = $assigned[(int)$u['id']] ?? [];
-    if (!$a) return '<span class="warntext">ยังไม่ได้มอบหมาย</span>';
+    $mcp = $u['role'] === 'operator' && !empty($a[$MCP]) ? '<br><span class="small">MCP Server: ' . h(implode(', ', $a[$MCP])) . '</span>' : '';
+    unset($a[$MCP]);
+    if ($u['role'] === 'admin' || ($u['device_scope'] ?? 'all') !== 'assigned') return '<span class="muted">ทุกเครื่อง</span>' . $mcp;
+    if (!$a) return '<span class="warntext">ยังไม่ได้มอบหมาย</span>' . $mcp;
     $parts = [];
     foreach ($a as $t => $names) $parts[] = h(\Mcp\Server::DEVICE_TYPES[$t][0] ?? $t) . ': ' . h(implode(', ', $names));
-    return '<span class="small">' . implode('<br>', $parts) . '</span>';
+    return '<span class="small">' . implode('<br>', $parts) . '</span>' . $mcp;
 };
 ?>
 <h1>ผู้ใช้งาน</h1>
@@ -44,7 +64,7 @@ $devSummary = function (array $u) use ($assigned) {
   <b>บทบาท</b>
   <ul class="small" style="margin:.4rem 0 0 1.1rem">
     <li><b>ผู้ดูแลระบบ (admin)</b> — ทุกอย่าง: ตั้งค่าอุปกรณ์/ผู้ให้บริการ AI, เปิด/ปิด tool, จัดการผู้ใช้</li>
-    <li><b>ผู้ปฏิบัติงาน (operator)</b> — ใช้ tool ทั้งหมด (tool แก้ไขระบบยังต้องอนุมัติทุกครั้ง), ดูรายการอุปกรณ์และกดทดสอบได้ แต่แก้การตั้งค่าไม่ได้</li>
+    <li><b>ผู้ปฏิบัติงาน (operator)</b> — ใช้ tool ทั้งหมด (tool แก้ไขระบบยังต้องอนุมัติทุกครั้ง), ดูรายการอุปกรณ์และกดทดสอบได้ แต่แก้การตั้งค่าไม่ได้ · เชื่อม Claude กับ MCP Server ที่ได้รับมอบหมาย</li>
     <li><b>ดูอย่างเดียว (viewer)</b> — เห็นเฉพาะ tool อ่านอย่างเดียว ทั้งใน Claude และผู้ช่วย AI</li>
     <li><b>ผู้เยี่ยมชม (guest)</b> — ดูได้เฉพาะสถานะอุปกรณ์ (แดชบอร์ด) และผังเครือข่าย · ผู้ใช้ที่เข้าผ่าน RVC-ONE ครั้งแรกได้บทบาทนี้ — เปลี่ยนบทบาทเพื่อมอบหมายให้ใช้ส่วนอื่น</li>
   </ul>
@@ -85,6 +105,7 @@ $devSummary = function (array $u) use ($assigned) {
   <label>ตั้งรหัสผ่านใหม่ <span class="muted small">(เว้นว่าง = ไม่เปลี่ยน · ตั้งแล้ว Claude เว็บ/มือถือที่เชื่อมไว้ต้องล็อกอินใหม่)</span>
     <input type="password" name="password" minlength="8" autocomplete="new-password"></label>
   <?= $devPicker((string)($edit['device_scope'] ?? 'all'), $assigned[(int)$edit['id']] ?? []) ?>
+  <?= $mcpPicker($assigned[(int)$edit['id']][$MCP] ?? []) ?>
   <?php if ($edit['totp_secret']): ?><label class="check"><input type="checkbox" name="reset2fa" value="1"> ปิด 2FA ของบัญชีนี้ <span class="muted small">(กรณีเจ้าของทำมือถือหายและไม่มีรหัสสำรอง)</span></label><?php endif; ?>
   <?php if (!$self): ?><label class="check"><input type="checkbox" name="disabled" value="1"<?= $edit['disabled'] ? ' checked' : '' ?>> ปิดใช้งานบัญชี <span class="muted small">(ล็อกอินไม่ได้, token และการเชื่อม Claude ใช้ไม่ได้ทันที — เปิดคืนได้)</span></label><?php endif; ?>
   <div class="btns"><button class="btn">บันทึก</button><a class="btn sec" href="<?= h($app->url('users')) ?>">ยกเลิก</a></div>
@@ -99,6 +120,7 @@ $devSummary = function (array $u) use ($assigned) {
   <label>ชื่อที่แสดง<input name="display_name" maxlength="120" placeholder="ชื่อ-นามสกุล / หน่วยงาน"></label>
   <label>บทบาท<select name="role"><?= $roleOpts('viewer') ?></select></label>
   <?= $devPicker('assigned', []) ?>
+  <?= $mcpPicker([]) ?>
   <label>รหัสผ่านเริ่มต้น (อย่างน้อย 8 ตัว)<input type="password" name="password" required minlength="8" autocomplete="new-password"></label>
   <p class="help">แจ้งรหัสเริ่มต้นให้เจ้าของบัญชีทางช่องทางที่ปลอดภัย แล้วให้เปลี่ยนรหัสและเปิด 2FA ที่หน้า บัญชีผู้ใช้ หลังล็อกอินครั้งแรก</p>
   <div class="btns"><button class="btn">เพิ่มผู้ใช้</button><button type="button" class="btn sec" data-addform-close>ยกเลิก</button></div>

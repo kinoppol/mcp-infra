@@ -172,7 +172,35 @@ final class Store
     public function deviceScope(array $u): ?array
     {
         if (($u['role'] ?? 'admin') === 'admin' || ($u['device_scope'] ?? 'all') !== 'assigned') return null;
-        return $this->assigned((int)$u['id']);
+        $a = $this->assigned((int)$u['id']);
+        unset($a[self::MCP_DTYPE]);   // MCP Server แยกจากขอบเขตอุปกรณ์ (ดู mcpAllowed)
+        return $a;
+    }
+
+    /** dtype ใน mgr_user_devices สำหรับ MCP Server ที่ผู้ใช้เชื่อมต่อได้ (ชื่อตาม mgr_servers.name) */
+    public const MCP_DTYPE = 'mcp';
+
+    /**
+     * MCP Server ที่ผู้ใช้เชื่อมต่อได้: null = ทุกตัว (admin) · list ชื่อ = เฉพาะที่ admin มอบหมาย (ผู้ปฏิบัติงาน)
+     * ไม่ขึ้นกับ device_scope — ค่าตั้งต้นคือไม่มีสิทธิ์ เพราะ config ของ MCP Server อาจมี secret (header/env) ที่ต้องเปิดเผยเพื่อเชื่อมต่อ
+     */
+    public function mcpAllowed(array $u): ?array
+    {
+        if (($u['role'] ?? '') === 'admin') return null;
+        if (($u['role'] ?? '') !== 'operator') return [];
+        return $this->assigned((int)$u['id'])[self::MCP_DTYPE] ?? [];
+    }
+
+    /** เปลี่ยนชื่อ/ลบเครื่องที่ถูกมอบหมายไว้ ($new = null → ลบการมอบหมาย) */
+    public function renameAssigned(string $dtype, string $old, ?string $new): void
+    {
+        $this->ensureUsers();
+        if ($new === null) {
+            $this->db->prepare('DELETE FROM mgr_user_devices WHERE dtype = ? AND name = ?')->execute([$dtype, $old]);
+            return;
+        }
+        $this->db->prepare('UPDATE IGNORE mgr_user_devices SET name = ? WHERE dtype = ? AND name = ?')->execute([$new, $dtype, $old]);
+        $this->db->prepare('DELETE FROM mgr_user_devices WHERE dtype = ? AND name = ?')->execute([$dtype, $old]);   // แถวที่ชนกับชื่อใหม่ (UPDATE IGNORE ข้ามไว้)
     }
 
     /** ยกเลิก OAuth token (Claude เว็บ/มือถือ) ของผู้ใช้ · $tokens=true ลบ token ส่วนตัวด้วย */

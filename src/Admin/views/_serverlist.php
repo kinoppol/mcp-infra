@@ -1,6 +1,10 @@
 <?php /* partial: ตารางเซิร์ฟเวอร์ — ต้องมี $list */ ?>
 <?php if (!$list): ?>
+  <?php if ($app->isAdmin()): ?>
   <div class="card">ยังไม่มี MCP Server — <a href="<?= h($app->url('presets')) ?>">เลือกจากเทมเพลต</a> หรือ <a href="<?= h($app->url('serverform')) ?>">เพิ่มเอง</a></div>
+  <?php else: ?>
+  <div class="card">ยังไม่ได้รับมอบหมาย MCP Server — ติดต่อผู้ดูแลระบบ · ระหว่างนี้เชื่อม Claude กับระบบนี้ได้ด้วย <a href="<?= h($app->url('account')) ?>#tokens">token ส่วนตัว</a></div>
+  <?php endif; ?>
 <?php else: ?>
 <div class="tablewrap"><table>
   <thead><tr><th>ชื่อ</th><th>ชนิด</th><th>ปลายทาง</th><th>สถานะ</th><th></th></tr></thead>
@@ -16,8 +20,9 @@
         <div class="muted small msg"><?= h($s['last_message']) ?></div>
       </td>
       <td class="actions">
-        <button type="button" class="btn sm sec" data-test="<?= (int)$s['id'] ?>">ทดสอบ</button>
-        <a class="btn sm sec" href="<?= h($app->url('serverform', ['id' => $s['id']])) ?>">แก้ไข</a>
+        <?php if ($app->isAdmin() || $s['transport'] === 'http'): ?><button type="button" class="btn sm sec" data-test="<?= (int)$s['id'] ?>">ทดสอบ</button><?php endif; ?>
+        <?php if ($app->isAdmin()): ?><a class="btn sm sec" href="<?= h($app->url('serverform', ['id' => $s['id']])) ?>">แก้ไข</a>
+        <?php else: ?><a class="btn sm sec" href="<?= h($app->url('server', ['id' => $s['id']])) ?>">เชื่อมต่อ</a><?php endif; ?>
       </td>
     </tr>
   <?php endforeach; ?>

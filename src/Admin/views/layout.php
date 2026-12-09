@@ -13,7 +13,8 @@ $nav = [
     'users'     => ['ระบบ',        ['users' => 'ผู้ใช้งาน', 'requirements' => 'ตรวจ Package', 'database' => 'ฐานข้อมูล', 'update' => 'อัปเดตระบบ', 'account' => 'บัญชีของฉัน']],
 ];
 if ($isLoggedIn && !$app->isAdmin()) {   // ซ่อนหน้าที่เฉพาะ admin
-    $adminOnly = array_flip(['servers', 'presets', 'users', 'requirements', 'database', 'update', 'proxmox']);
+    $adminOnly = array_flip(['presets', 'users', 'requirements', 'database', 'update', 'proxmox']);
+    if (($app->me()['role'] ?? '') !== 'operator') $adminOnly['servers'] = 0;   // ผู้ปฏิบัติงานเห็น MCP Server ที่ได้รับมอบหมาย
     foreach ($nav as $k => [$lbl, $items]) {
         $items = array_diff_key($items, $adminOnly);
         unset($nav[$k]);

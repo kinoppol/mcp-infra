@@ -24,7 +24,7 @@ final class App
     private const PUBLIC = ['login', 'setup', 'sso', 'ssocallback'];
     /** หน้าที่เฉพาะ admin: ตั้งค่าระบบ, ดู/แก้ secret, รันคำสั่งบนเซิร์ฟเวอร์, จัดการผู้ใช้ */
     private const ADMIN_ONLY = [
-        'requirements', 'run', 'servers', 'server', 'serverform', 'serversave', 'serverdelete', 'servertoggle', 'servertest', 'exportjson', 'presets',
+        'requirements', 'run', 'serverform', 'serversave', 'serverdelete', 'servertoggle', 'presets',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'netsave', 'netdelete', 'netcloudkey', 'netexport', 'netimport', 'toolssave',
         'users', 'usersave', 'userdelete', 'loginsave', 'update', 'updatecheck', 'updaterun', 'database', 'dbmigrate', 'dbaccept', 'dbbackup',
     ];
@@ -380,7 +380,8 @@ final class App
         $edit = isset($_GET['edit']) ? $this->store()->userById((int)$_GET['edit']) : null;
         $this->render('users', ['title' => 'ผู้ใช้งาน', 'users' => $this->store()->users(), 'edit' => $edit, 'add' => isset($_GET['add']), 'meId' => (int)$this->me['id'],
             'login' => ['mode' => Sso::mode($this->cfg), 'cfg' => $this->cfg, 'configured' => (new Sso($this->cfg))->configured(), 'startUrl' => preg_replace('#/admin/index\.php\?.*$#', '/auth/login.php', $this->absUrl('sso'))],
-            'devices' => \Mcp\Server::devices($this->cfg), 'assigned' => $this->store()->allAssigned()]);
+            'devices' => \Mcp\Server::devices($this->cfg), 'assigned' => $this->store()->allAssigned(),
+            'mcpServers' => array_column($this->store()->servers(), 'enabled', 'name')]);
     }
 
     private function pageUserSave(): void
@@ -432,6 +433,7 @@ final class App
     {
         $scope = ($_POST['device_scope'] ?? 'all') === 'assigned' ? 'assigned' : 'all';
         $known = \Mcp\Server::devices($this->cfg);
+        $known[Store::MCP_DTYPE] = array_column($this->store()->servers(), 'name');
         $pick = [];
         foreach ((array)($_POST['dev'] ?? []) as $v) {
             [$t, $n] = array_pad(explode(':', (string)$v, 2), 2, '');
@@ -440,9 +442,15 @@ final class App
         $before = $this->store()->assigned($id);
         $this->store()->updateUser($id, ['device_scope' => $scope]);
         $this->store()->setAssigned($id, $pick);
+        $mcp = $pick[Store::MCP_DTYPE] ?? [];
+        $mcpBefore = $before[Store::MCP_DTYPE] ?? [];
+        unset($pick[Store::MCP_DTYPE], $before[Store::MCP_DTYPE]);
+        sort($mcp); sort($mcpBefore);
+        $out = [];
+        if ($mcp !== $mcpBefore) $out[] = $mcp ? 'MCP Server: ' . implode(', ', $mcp) : 'ยกเลิกสิทธิ์ MCP Server';
         $count = array_sum(array_map('count', $pick));
-        if ($scope === ($old['device_scope'] ?? 'all') && ($scope === 'all' || $pick == $before)) return '';
-        return $scope === 'all' ? 'ดูแลทุกเครื่อง' : "มอบหมาย $count เครื่อง";
+        if ($scope !== ($old['device_scope'] ?? 'all') || ($scope === 'assigned' && $pick != $before)) $out[] = $scope === 'all' ? 'ดูแลทุกเครื่อง' : "มอบหมาย $count เครื่อง";
+        return implode(', ', $out);
     }
 
     private function pageUserDelete(): void
@@ -521,7 +529,7 @@ final class App
     // ============================================================ dashboard etc.
     private function pageDashboard(): void
     {
-        $servers = $this->store()->servers();
+        $servers = $this->myServers();
         $req = $this->requirements()->all();
         $charts = null;
         if ($this->isAdmin()) {
@@ -662,17 +670,61 @@ final class App
     }
 
     // ================================================================== servers
+    /**
+     * MCP Server ที่ผู้ใช้ปัจจุบันเชื่อมต่อได้ — admin: ทุกตัว · ผู้ปฏิบัติงาน: เฉพาะตัวที่ admin มอบหมายและเปิดใช้งานอยู่
+     * (ผู้ปฏิบัติงานได้ค่าที่ซ่อน token ของระบบนี้แล้ว — ดู forOperator)
+     * @return list<array<string,mixed>>
+     */
+    private function myServers(): array
+    {
+        $all = $this->store()->servers();
+        $allow = $this->store()->mcpAllowed($this->me);
+        if ($allow === null) return $all;
+        return array_values(array_map([$this, 'forOperator'], array_filter($all, fn($s) => $s['enabled'] && in_array($s['name'], $allow, true))));
+    }
+
+    /** MCP Server ตาม id ถ้าผู้ใช้ปัจจุบันเข้าถึงได้ (ไม่งั้น 404 — ไม่บอกว่ามีอยู่) */
+    private function myServer(int $id): array
+    {
+        foreach ($this->myServers() as $s) if ($s['id'] === $id) return $s;
+        $this->fail(404, 'ไม่พบเซิร์ฟเวอร์ หรือคุณยังไม่ได้รับมอบหมายให้เชื่อมต่อเซิร์ฟเวอร์นี้');
+    }
+
+    /**
+     * ผู้ปฏิบัติงานต้องไม่ได้ token ของ MCP Server ตัวนี้ (MCP_TOKEN = สิทธิ์ admin, หรือ token ส่วนตัวของคนอื่น)
+     * → แทน Authorization ด้วยที่ว่างให้ใส่ token ส่วนตัวของตัวเอง ซึ่งจำกัดตามบทบาทและเครื่องที่ได้รับมอบหมายอยู่แล้ว
+     */
+    private function forOperator(array $s): array
+    {
+        if ($s['transport'] !== 'http') return $s;
+        $static = (string)$this->cfg->get('MCP_TOKEN', '');
+        $norm = fn(string $u) => rtrim(strtolower($u), '/');
+        $self = $norm($s['url']) === $norm($this->publicUrl());
+        foreach ($s['headers'] as $k => $v) {
+            $leak = ($static !== '' && str_contains((string)$v, $static)) || str_contains((string)$v, Access::TOKEN_PREFIX);
+            if ($leak || ($self && strcasecmp((string)$k, 'Authorization') === 0)) {
+                $s['headers'][$k] = 'Bearer ' . self::TOKEN_PLACEHOLDER;
+                $s['own_token'] = true;
+            }
+        }
+        if ($self && !isset($s['own_token'])) { $s['headers']['Authorization'] = 'Bearer ' . self::TOKEN_PLACEHOLDER; $s['own_token'] = true; }
+        return $s;
+    }
+
+    /** ที่ว่างในคำสั่งเชื่อมต่อ ให้ผู้ใช้แทนด้วย token ส่วนตัว (หน้า บัญชีผู้ใช้) */
+    private const TOKEN_PLACEHOLDER = '<TOKEN-ส่วนตัว>';
+
     private function pageServers(): void
     {
-        $this->render('servers', ['title' => 'MCP Servers', 'servers' => $this->store()->servers()]);
+        $this->render('servers', ['title' => 'MCP Servers', 'servers' => $this->myServers()]);
     }
 
     private function pageServer(): void
     {
-        $s = $this->store()->server((int)($_GET['id'] ?? 0)) ?? $this->fail(404, 'ไม่พบเซิร์ฟเวอร์');
+        $s = $this->myServer((int)($_GET['id'] ?? 0));
         $this->render('server', ['title' => $s['name'], 's' => $s,
             'cc' => ClientConfig::claudeCode($s), 'desk' => ClientConfig::desktop($s), 'mj' => ClientConfig::mcpJson([$s]),
-            'canRun' => Commands::runAllowed($this->cfg)]);
+            'canRun' => Commands::runAllowed($this->cfg) && $this->isAdmin()]);
     }
 
     private function pageServerForm(): void
@@ -720,7 +772,9 @@ final class App
             $this->render('serverform', ['title' => $id ? 'แก้ไข' : 'เพิ่ม MCP Server', 's' => $d, 'presets' => []], 422);
             return;
         }
+        $old = $id ? $this->store()->server($id) : null;
         $sid = $this->store()->saveServer($d, $id);
+        if ($old && $old['name'] !== $name) $this->store()->renameAssigned(Store::MCP_DTYPE, $old['name'], $name);   // คงการมอบหมายไว้เมื่อเปลี่ยนชื่อ
         $this->store()->log((string)$_SESSION['user'], $id ? 'server_update' : 'server_create', $name);
         $this->flash('ok', 'บันทึกแล้ว');
         $this->redirect('server', ['id' => $sid]);
@@ -730,6 +784,7 @@ final class App
     {
         $s = $this->store()->server((int)($_POST['id'] ?? 0)) ?? $this->fail(404, 'ไม่พบเซิร์ฟเวอร์');
         $this->store()->deleteServer($s['id']);
+        $this->store()->renameAssigned(Store::MCP_DTYPE, $s['name'], null);
         $this->store()->log((string)$_SESSION['user'], 'server_delete', $s['name']);
         $this->flash('ok', 'ลบ ' . $s['name'] . ' แล้ว');
         $this->redirect('servers');
@@ -744,7 +799,11 @@ final class App
 
     private function pageServerTest(): never
     {
-        $s = $this->store()->server((int)($_POST['id'] ?? 0)) ?? $this->fail(404, 'ไม่พบเซิร์ฟเวอร์');
+        $mine = $this->myServer((int)($_POST['id'] ?? 0));
+        $s = $this->store()->server($mine['id']);   // ทดสอบด้วยค่าจริง (ผลที่ส่งกลับมีแค่สถานะและชื่อ tools)
+        if ($s['transport'] === 'stdio' && !$this->isAdmin()) {
+            $this->json(['ok' => false, 'message' => 'การทดสอบ stdio จะสั่งรันโปรแกรมบนเซิร์ฟเวอร์ จึงให้เฉพาะผู้ดูแลระบบ — ทดสอบบนเครื่องของคุณหลังเพิ่มเข้า Claude แทน', 'server' => '', 'tools' => [], 'ms' => 0]);
+        }
         if ($s['transport'] === 'stdio' && !Commands::runAllowed($this->cfg)) {
             $this->json(['ok' => false, 'message' => 'การทดสอบ stdio จะสั่งรันโปรแกรมบนเซิร์ฟเวอร์ จึงเปิดเฉพาะเมื่อเรียกจาก localhost (หรือตั้ง ALLOW_RUN=true)', 'server' => '', 'tools' => [], 'ms' => 0]);
         }
@@ -756,7 +815,7 @@ final class App
 
     private function pageExportJson(): void
     {
-        $servers = array_values(array_filter($this->store()->servers(), fn($s) => $s['enabled']));
+        $servers = array_values(array_filter($this->myServers(), fn($s) => $s['enabled']));
         header('Content-Type: application/json; charset=utf-8');
         header('Content-Disposition: attachment; filename=".mcp.json"');
         echo ClientConfig::mcpJson($servers);

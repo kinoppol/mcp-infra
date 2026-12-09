@@ -46,6 +46,7 @@ $online = count(array_filter($servers, fn($s) => $s['last_status'] === 'online')
     <li><a href="<?= h($app->url('ai')) ?>">ผู้ช่วย AI</a> — ถามสถานะระบบเป็นภาษาไทยได้ทันทีในหน้าเว็บ</li>
     <li><a href="<?= h($app->url('account')) ?>#tokens">สร้าง token ส่วนตัว</a> — ใช้กับ Claude Code / Claude Desktop</li>
     <li><a href="<?= h($app->url('mobile')) ?>">เชื่อม Claude เว็บ / มือถือ</a> — ล็อกอินด้วยบัญชีนี้ผ่าน OAuth</li>
+    <?php if ($servers): ?><li><a href="<?= h($app->url('servers')) ?>">MCP Server ที่ได้รับมอบหมาย</a> (<?= count($servers) ?>) — คำสั่งเชื่อม Claude Desktop / Claude Code</li><?php endif; ?>
     <?php if (!$app->viaSso()): ?><li><a href="<?= h($app->url('account')) ?>">เปิด 2FA และเปลี่ยนรหัสผ่าน</a> — ควรทำตั้งแต่ล็อกอินครั้งแรก</li><?php endif; ?>
   </ul>
 </div>
