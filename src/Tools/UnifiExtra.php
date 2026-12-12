@@ -319,8 +319,8 @@ trait UnifiExtra
                      foreach ((array)($d['vap_table'] ?? []) as $v) $own[strtolower((string)($v['bssid'] ?? ''))] = true;
                  }
                  $rows = (array)($this->legacy($c, 'POST', '/api/s/' . rawurlencode($ref) . '/stat/rogueap', ['within' => max(1, min(720, (int)($a['hours'] ?? 24)))])['data'] ?? []);
-                 $band = self::BAND[$a['band'] ?? ''] ?? '';
-                 $rows = array_values(array_filter(array_map(fn($r) => ['ssid' => $r['essid'] ?? '', 'bssid' => $r['bssid'] ?? '', 'band' => $r['radio'] ?? '', 'channel' => $r['channel'] ?? null,
+                 $band = (string)($a['band'] ?? '');
+                 $rows = array_values(array_filter(array_map(fn($r) => ['ssid' => $r['essid'] ?? '', 'bssid' => $r['bssid'] ?? '', 'band' => self::bandOf($r['radio'] ?? '', $r['channel'] ?? 0), 'channel' => $r['channel'] ?? null,
                      'signal_dbm' => $r['signal'] ?? null, 'heard_by' => $apn[strtolower((string)($r['ap_mac'] ?? ''))] ?? ($r['ap_mac'] ?? ''), 'is_ubnt' => $r['is_ubnt'] ?? null,
                      'is_rogue' => $r['is_rogue'] ?? null], $rows), fn($r) => ($band === '' || $r['band'] === $band) && !isset($own[strtolower((string)$r['bssid'])])));
                  usort($rows, fn($x, $y) => ($y['signal_dbm'] ?? -200) <=> ($x['signal_dbm'] ?? -200));
@@ -331,16 +331,6 @@ trait UnifiExtra
                  foreach ($rows as $r) $byCh[(string)$r['channel']] = ($byCh[(string)$r['channel']] ?? 0) + 1;
                  ksort($byCh, SORT_NATURAL);
                  return ['console' => $c, 'site' => $s, 'unique_bssids' => count($rows), 'per_channel' => $byCh, 'neighbors' => array_slice($rows, 0, max(1, min(1000, (int)($a['limit'] ?? 100))))];
-             }],
-            ['name' => 'unifi_rf_scan_results', 'write' => false, 'description' => 'ผล RF/spectrum scan ล่าสุดของ AP (ความหนาแน่นของแต่ละช่อง) — สั่งสแกนใหม่ด้วย unifi_rf_scan',
-             'params' => $one + $site + $dev,
-             'fn' => function ($a) {
-                 $c = $this->pick($a); [$ref, $d] = $this->legacyDevice($c, $a);
-                 $r = $this->ls($c, $ref, '/stat/spectrum-scan/' . strtolower((string)$d['mac']));
-                 $x = (array)($r[0] ?? []);
-                 return ['console' => $c, 'ap' => $d['name'] ?? $d['mac'], 'scanning' => $x['spectrum_scanning'] ?? null,
-                     'channels' => array_map(fn($t) => array_filter(['band' => $t['radio'] ?? '', 'channel' => $t['channel'] ?? null, 'width' => $t['width'] ?? null,
-                         'utilization' => $t['utilization'] ?? null, 'interference' => $t['interference'] ?? null, 'interference_type' => $t['interference_type'] ?? null], fn($v) => $v !== null && $v !== ''), (array)($x['spectrum_table'] ?? []))];
              }],
             ['name' => 'unifi_firewall_rules', 'write' => false, 'description' => 'firewall rule และ port forward ที่ตั้งใน UniFi (ใช้ได้เมื่อ gateway เป็น UniFi)',
              'params' => $one + $site,
@@ -377,15 +367,6 @@ trait UnifiExtra
                  if ($name === '') throw new \InvalidArgumentException('ต้องระบุชื่อ');
                  $this->legacy($c, 'PUT', '/api/s/' . rawurlencode($ref) . '/rest/device/' . rawurlencode((string)$d['_id']), ['name' => $name]);
                  return ['console' => $c, 'device' => $d['mac'], 'from' => $d['name'] ?? '', 'to' => $name];
-             }],
-            ['name' => 'unifi_rf_scan', 'write' => true, 'description' => 'สั่ง AP ทำ RF/spectrum scan (ใช้ 2–5 นาที ระหว่างนั้น client บน AP นั้นหลุด) แล้วดูผลด้วย unifi_rf_scan_results — ทำนอกเวลาใช้งาน',
-             'params' => $one + $site + $dev,
-             'preview' => function ($a) { $c = $this->pick($a); [, $d] = $this->legacyDevice($c, $a); return ['ap' => $d['name'] ?? $d['mac'], 'clients_will_drop' => (int)($d['num_sta'] ?? 0)]; },
-             'fn' => function ($a) {
-                 $c = $this->pick($a); [$ref, $d] = $this->legacyDevice($c, $a);
-                 if (($d['type'] ?? '') !== 'uap') throw new \InvalidArgumentException('สแกนได้เฉพาะ AP');
-                 $this->legacy($c, 'POST', '/api/s/' . rawurlencode($ref) . '/cmd/devmgr', ['cmd' => 'spectrum-scan', 'mac' => $d['mac']]);
-                 return ['console' => $c, 'ap' => $d['name'] ?? $d['mac'], 'started' => true, 'next' => 'รอ 3–5 นาทีแล้วเรียก unifi_rf_scan_results'];
              }],
         ];
     }

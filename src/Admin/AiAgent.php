@@ -61,6 +61,7 @@ final class AiAgent
             . "- tool ที่แก้ไขระบบ ระบบหน้าเว็บจะขออนุมัติจากผู้ใช้ให้เองก่อนรัน ไม่ต้องส่งพารามิเตอร์ confirm และไม่ต้องถามยืนยันซ้ำในข้อความ\n"
             . "- ก่อนอัปเดตหรือแก้ไข container/VM ที่สำคัญ ให้เสนอ snapshot ก่อน\n"
             . "- ปรับค่า WiFi/วิทยุ (unifi_radio_set, unifi_wlan_set, unifi_meshing_set, unifi_igmp_snooping_set — band steering อยู่ใน unifi_radio_set, client isolation/multicast enhancement อยู่ใน unifi_wlan_set): อ่านค่าปัจจุบันก่อน (unifi_radio_settings/unifi_wlans) เสนอทีละการเปลี่ยนแปลง แนะนำให้ลองกับ AP ตัวเดียวและทำนอกเวลาใช้งาน เพราะ client จะหลุดชั่วครู่\n"
+            . "- RF scan/ช่องสัญญาณ: สรุปและแนะนำช่องด้วย unifi_rf_environment (ไม่กระทบผู้ใช้) ก่อน · สแกนใหม่หลาย AP ใช้ unifi_rf_scan_batch เฉพาะเมื่อผู้ใช้ขอ\n"
             . "- ถ้า tool ล้มเหลว ให้อธิบายสาเหตุและวิธีแก้ อย่าลองซ้ำแบบเดิมหลายครั้ง\n"
             . "- หลังสั่งรีสตาร์ท/อัปเดต/power-cycle อุปกรณ์ ให้เรียก tool *_wait_device รอจนกลับมาออนไลน์ก่อนสรุปหรือไปตัวถัดไป อย่าเช็กสถานะทันทีแล้วสรุปว่าค้าง — ถ้า wait หมดเวลา ค่อยรายงานและเสนอทางเลือก\n"
             . "- ถ้าผู้ใช้ขอรีสตาร์ทอุปกรณ์หลายตัว และยังไม่ได้บอกวิธี ให้เสนอ 2 แบบให้เลือกก่อน: (ก) อัตโนมัติเป็นชุด — ใช้ unifi_restart_batch สั่งทีละ 2–3 ตัว รอจนกลับมาแล้วทำตัวต่อไปเอง ผู้ใช้ไปทำอย่างอื่นได้ (ข) ทีละตัวโดยผู้ใช้ตอบเองทุกตัว · ถ้าผู้ใช้เลือก (ก) ห้ามถามระหว่างทาง ให้รายงานผลรวมตอนจบ\n"
@@ -272,6 +273,11 @@ final class AiAgent
                 $skip = array_filter($p['devices'], fn($d) => $d['result'] !== 'จะรีสตาร์ท');
                 return '→ จะรีสตาร์ท ' . count($go) . ' ตัว (ทีละ ' . $p['batch_size'] . '): ' . implode(', ', $go)
                     . ($skip ? ' · ข้าม: ' . implode(', ', array_map(fn($d) => $d['name'] . ' (' . $d['result'] . ')', $skip)) : '');
+            }
+            if ($c['name'] === 'unifi_rf_scan_batch') {
+                $p = array_column((new \Mcp\Tools\Unifi($this->cfg))->tools(), 'preview', 'name')['unifi_rf_scan_batch']($a);
+                return '→ จะสแกน ' . $p['will_scan'] . ' AP (ทีละ ' . $p['batch_size'] . ', ราว ' . $p['estimate_minutes'] . ' นาที) client หลุดรวม ' . $p['clients_will_drop'] . ' เครื่อง: ' . implode(', ', $p['aps'])
+                    . ($p['skipped'] ? ' · ข้าม: ' . implode(', ', array_map(fn($d) => $d['ap'] . ' ' . $d['result'], $p['skipped'])) : '');
             }
             if (str_starts_with($c['name'], 'unifi_') && (isset($a['device_id']) || isset($a['mac']))) {
                 $map = $this->nameCache['unifi'] ??= (function () {

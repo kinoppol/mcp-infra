@@ -13,7 +13,7 @@ use Mcp\{Config, HttpClient};
  */
 final class Unifi
 {
-    use UnifiExtra;
+    use UnifiExtra, UnifiRf;
 
     private const CLOUD = 'https://api.ui.com';
     private array $hosts;
@@ -873,6 +873,6 @@ final class Unifi
                  return ['consoles' => $hosts, 'devices' => $devices,
                      'offline' => array_values(array_filter($devices, fn($d) => strtolower((string)$d['status']) !== 'online'))];
              }],
-        ], $this->extraTools($one));
+        ], $this->extraTools($one), $this->rfTools());
     }
 }
