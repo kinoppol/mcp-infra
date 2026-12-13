@@ -12,7 +12,7 @@ use Mcp\{Config, HttpClient};
  */
 final class Omada
 {
-    use OmadaExtra, OmadaRf;
+    use OmadaExtra, OmadaRf, OmadaRadio;
 
     private array $hosts;
     /** @var array<string, string> */
@@ -249,7 +249,7 @@ final class Omada
             ['name' => 'omada_client_reconnect', 'write' => true, 'description' => 'เตะเครื่องให้ต่อ WiFi ใหม่ (หลุดไม่กี่วินาที)',
              'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'mac' => ['string', 'MAC ของเครื่อง', true]],
              'fn' => fn($a) => $this->clientAction($a, 'reconnect')],
-        ], $this->extraTools($one));
+        ], $this->extraTools($one), $this->radioTools($one));
     }
 
     private function clientAction(array $a, string $act): array

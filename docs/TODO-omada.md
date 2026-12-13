@@ -1,6 +1,8 @@
 # TODO — จัดการ WiFi Controller: TP-Link Omada (ในเครื่อง / Cloud)
 
 สถานะ: **มีโค้ดแล้ว (2026-12-06) — ยังไม่ได้ทดสอบกับ controller จริง** · ผังติดตั้ง AP ใช้ `aps/{mac}/radios` + `aps/{mac}/radio-config` (`src/Tools/OmadaRf.php`) · tool: omada_* 11 ตัว, หน้า admin › อุปกรณ์เครือข่าย
+
+**อัปเดต 2026-12-13:** tool อ่านใช้กับ OC200 จริงได้แล้ว · เพิ่ม `omada_radio_settings` / `omada_radio_set` (`src/Tools/OmadaRadio.php`) ใช้ `aps/{mac}/radio-config` (GET/PATCH) และ `aps/{mac}/available-channel` — ทดสอบกับ controller จำลองเท่านั้น · `channel` ที่อ่านได้เป็นลำดับ ไม่ใช่เลขช่อง ให้ยึด `freq`
 · ทดสอบกับ fake server แล้ว (token หมดอายุ → ขอใหม่, ซ่อน psk, หลาย controller) · ขั้นถัดไป: ยืนยัน path กับ Online API Document ของ controller จริง
 
 สถานะเดิม: **ยังไม่เริ่ม** · ทำได้ — Omada มี Open API อย่างเป็นทางการ (Northbound API)
