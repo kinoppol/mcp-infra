@@ -73,7 +73,7 @@ const Fp3d = (box, cb) => {
   function floor(f, main, r) {
     const p = f.plan, Z = f.z0 + lift(f.f), W = p.width_m, H = p.height_m, P = (x, y, z = Z) => proj(x, y, z), a = P(0, 0), b = P(W, 0), c = P(0, H), d = P(W, H);
     ctx.fillStyle = `rgba(255,255,255,${main ? .82 : .55})`; poly([a, b, d, c]); ctx.fill();
-    const img = p.image_type && image(p);
+    const img = p.image_type && !p.bare && image(p);
     if (img) {
       ctx.save(); ctx.globalAlpha = main ? 1 : .4; ctx.globalCompositeOperation = 'multiply';      // ขาวของแปลนโปร่ง เห็นเฉพาะเส้น
       const iw = img.naturalWidth, ih = img.naturalHeight;
@@ -111,7 +111,7 @@ const Fp3d = (box, cb) => {
     if (!p.building) for (const m of p.layout.rooms) if (m.k === 'building') {      // ผังบริเวณ: ปิดหลังคาให้เห็นเป็นก้อนอาคาร
       poly(m.p.map(q => P(q[0] * W, q[1] * H, Z + f.h))); ctx.fillStyle = 'rgba(99,102,241,.14)'; ctx.fill();
     }
-    if (main) for (const m of p.layout.rooms) if (m.n) {
+    if (main) for (const m of p.layout.rooms) if (m.n && (!p.bare || !p.building)) {
       const q = m.p.map(v => P(v[0] * W, v[1] * H)), xs = q.map(v => v[0]), ys = q.map(v => v[1]), size = Math.min(12, (Math.max(...xs) - Math.min(...xs)) / Math.max(3, m.n.length * .6));
       if (size >= 7.5) text(m.n, xs.reduce((x, y) => x + y, 0) / q.length, ys.reduce((x, y) => x + y, 0) / q.length + size / 3, size, '#475569');
     }

@@ -1,6 +1,7 @@
 <p class="help">วาง AP ลงบนแปลนอาคารเพื่อดูระยะห่างจริงระหว่าง AP · <b>ขั้นตอน:</b> เพิ่มแปลน (รูป หรือพื้นที่เปล่าตามขนาดจริง) → ตั้งสเกลโดยคลิกสองจุดที่รู้ระยะ → แก้ไขห้องเพื่อใส่ชื่อห้องและผนัง → เลือก AP จากรายการแล้วคลิกตำแหน่งบนแปลน
   · มี AP ของ Omada ในอาคารเดียวกัน กดเชื่อม Omada เพื่อวางบนผังเดียวกัน
   · กด 3 มิติเพื่อดูทุกชั้นของอาคารซ้อนกันและลากย้าย AP ได้
+  · ชั้นที่ไม่มีแปลนแยก เช่น วางบนผังบริเวณ ให้เลือกชั้นที่ติดตั้งตอนวาง หรือคลิก AP แล้วเปลี่ยนชั้นที่แผงด้านขวา
   · มีแปลนหลายชั้นหรือไฟล์ชุดแปลน (.json) ใช้ปุ่มนำเข้าไฟล์
   · แปลนที่ใช้ชื่ออาคารเดียวกันจะคิดการรบกวนข้ามชั้นให้ด้วย โดยถือว่ามุมซ้ายบนของทุกชั้นตรงกัน · รัศมีสัญญาณเป็นค่าประมาณจากกำลังส่ง ระยะทาง ผนัง และพื้น ของจริงต่างได้หลายเมตร ให้ใช้เป็นแนวทางร่วมกับผลวัดจริง
   · ถามผู้ช่วย AI ได้ เช่น "วิเคราะห์ระยะห่าง AP อาคาร 5"</p>
@@ -35,7 +36,7 @@
 
   <div data-fp-main hidden>
     <div class="fp-stats" data-fp-stats></div>
-    <div class="fp-hint" data-fp-hint hidden><span></span><button type="button" class="btn sm sec" data-fp-cancel>ยกเลิก</button></div>
+    <div class="fp-hint" data-fp-hint hidden><span></span><label>ชั้นที่ติดตั้ง <select data-fp-lv></select></label><button type="button" class="btn sm sec" data-fp-cancel>ยกเลิก</button></div>
     <div class="fp-work">
       <div class="fp-stage">
         <div class="fp-tools">
@@ -103,6 +104,9 @@
         <select data-fp-set="axis" aria-label="แนวตัด"><option value="x">ตัดตามแนวซ้าย–ขวาของแปลน</option><option value="y">ตัดตามแนวบน–ล่างของแปลน</option></select>
         <label class="small fp-cut">แนวตัดที่ <input type="range" min="0" max="1" step="0.5" data-fp-cut> <span data-fp-cutval></span></label>
         <label class="check small"><input type="checkbox" data-fp-opt="slab" checked> ลดทอนผ่านพื้น/เพดาน</label>
+        <span class="fp-zoom"><span class="small muted" data-fp-vex></span>
+          <button type="button" class="iconbtn" data-fp-sz="-1" aria-label="ย่อภาพตัด">−</button><span class="small muted" data-fp-szval>100%</span><button type="button" class="iconbtn" data-fp-sz="1" aria-label="ขยายภาพตัด">+</button>
+        </span>
       </div>
       <div class="fp-scroll"><svg data-fp-secsvg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ภาพตัดแนวตั้งของอาคารและรัศมีสัญญาณ"></svg></div>
       <div class="fp-cross" data-fp-cross></div>

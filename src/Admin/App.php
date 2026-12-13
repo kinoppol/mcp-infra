@@ -1523,7 +1523,7 @@ final class App
         $p = $this->myPlan($id);
         foreach ($aps as $a) {
             if (!is_array($a) || !is_numeric($a['x'] ?? null) || !is_numeric($a['y'] ?? null)) throw new \InvalidArgumentException('รายการ AP ในไฟล์ไม่ถูกต้อง');
-            $this->floorplans()->place($p, (string)($a['mac'] ?? ''), (float)$a['x'], (float)$a['y'], array_intersect_key($a, array_flip(['place', 'mount', 'height_m', 'azimuth'])));
+            $this->floorplans()->place($p, (string)($a['mac'] ?? ''), (float)$a['x'], (float)$a['y'], array_intersect_key($a, array_flip(['place', 'mount', 'height_m', 'azimuth', 'floor'])));
         }
     }
 
@@ -1563,7 +1563,7 @@ final class App
             $p = $this->myPlan((int)($_POST['id'] ?? 0));
             $mac = (string)($_POST['mac'] ?? '');
             if (!empty($_POST['remove'])) $this->floorplans()->unplace($p['console'], $mac);
-            else $this->floorplans()->place($p, $mac, (float)($_POST['x'] ?? 0), (float)($_POST['y'] ?? 0), array_intersect_key($_POST, array_flip(['place', 'mount', 'height_m', 'azimuth'])));
+            else $this->floorplans()->place($p, $mac, (float)($_POST['x'] ?? 0), (float)($_POST['y'] ?? 0), array_intersect_key($_POST, array_flip(['place', 'mount', 'height_m', 'azimuth', 'floor'])));
             return $this->planState($p['console'], $p['site_ref']);
         });
     }

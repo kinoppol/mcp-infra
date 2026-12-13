@@ -203,6 +203,7 @@ CREATE TABLE IF NOT EXISTS mgr_floorplan_aps (
   mount VARCHAR(10) NOT NULL DEFAULT 'ceiling',
   height_m DECIMAL(4,1) NULL,
   azimuth SMALLINT NULL,
+  floor SMALLINT NULL,
   PRIMARY KEY (console, mac),
   KEY idx_plan (plan_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

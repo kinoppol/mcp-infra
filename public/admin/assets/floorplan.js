@@ -10,6 +10,7 @@
   let data = null, planId = 0, sel = null, zoom = 1, seq = 0;
   let mode = null;        // null | {type:'place', mac} | {type:'scale', pts:[]}
   let drag = null, skipClick = false, nudge = null;
+  let lvl = null, lastLv = null, hold = [];      // ชั้นที่เลือกวางบนแปลนนี้ (null = ชั้นของแปลน) · ชั้นล่าสุดที่วาง · ชั้นที่ต้องคงไว้ระหว่างลาก 3 มิติ
   let v3 = null;          // ตัววาด 3 มิติเมื่อเปิดมุมมอง 3 มิติอยู่
   const stage = () => $(v3 ? '[data-fp-3d]' : '[data-fp-scroll]');
 
@@ -21,6 +22,9 @@
   const plan = () => data?.plans.find(p => p.id === planId);
   const ap = mac => data.aps[mac] || { name: mac, online: false, radios: {}, missing: true };
   const row = mac => data.analysis?.aps.find(r => r.mac === mac);
+  const fno = a => { const p = data.plans.find(p => p.id === a.plan_id); return p ? FpRf.floorNo(p, a) : null; };
+  /** แปลนของชั้นนี้ในอาคารเดียวกัน (ไม่มี = null) */
+  const planAt = (p, f) => p.floor === f ? p : (p.building && data.plans.find(q => q.building === p.building && q.floor === f)) || null;
   const H = p => W * p.img_h / p.img_w;
   const dist = (p, a, b) => p.width_m ? Math.hypot((a.x - b.x) * p.width_m, (a.y - b.y) * p.height_m) : null;
   const chans = a => [a.radios?.['2g']?.channel ?? '–', a.radios?.['5g']?.channel ?? '–'].join(' / ');
@@ -45,10 +49,11 @@
     catch (e) { r = { ok: false, message: e.message }; }
     if (my !== seq) return r;   // มีคำขอใหม่กว่าแล้ว — ใช้ผลของคำขอนั้นแทน
     if (!r.ok) { status.className = 'small errtext fp-status'; status.textContent = r.message || 'ผิดพลาด'; return r; }
-    data = r; rev++;
+    const was = planId; data = r; rev++;
     if (Array.isArray(data.aps)) data.aps = {};
     if (r.id) planId = r.id;
     if (!plan()) planId = data.plans[0]?.id || 0;
+    if (planId !== was) lvl = null;
     if (planId) store.set('plan.' + siteSel.value, planId);
     const t = r.at ? new Date(r.at * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '';
     if (r.apError) { status.className = 'small errtext fp-status'; status.textContent = 'ดึงข้อมูล AP ไม่ครบ: ' + r.apError + (t ? ` (ใช้ข้อมูล ${t})` : ''); }
@@ -62,7 +67,7 @@
     return call('plandata', fresh ? { fresh: 1 } : {}, 'กำลังโหลด…');
   }
   async function place(mac, x, y, how = {}, back = null) {      // back = สถานะก่อนลาก ใช้คืนเมื่อบันทึกไม่ได้
-    const old = back || data.placed, oldPlan = planId, was = old.find(p => p.mac === mac) || { place: '', mount: 'ceiling', height_m: null, azimuth: null };
+    const old = back || data.placed, oldPlan = planId, was = old.find(p => p.mac === mac) || { place: '', mount: 'ceiling', height_m: null, azimuth: null, floor: null };
     data.placed = old.filter(p => p.mac !== mac).concat({ ...was, ...how, mac, plan_id: planId, x, y });   // ขยับให้เห็นทันที แล้วรอผลวิเคราะห์
     draw();
     const r = await call('planplace', { id: planId, mac, x: x.toFixed(6), y: y.toFixed(6), ...Object.fromEntries(Object.entries(how).map(([k, v]) => [k, v ?? ''])) }, 'กำลังบันทึก…');
@@ -72,14 +77,32 @@
   // ---------- โหมด (วาง AP / ตั้งสเกล)
   function setMode(m) {
     if (m && ed) editRooms(false);
-    mode = m;
+    mode = m; if (!m) lvl = null;
     if (m?.type === 'scale') setView(false);      // ตั้งสเกลต้องจิ้มบนแปลนตรง ๆ
-    const box = $('[data-fp-hint]');
-    box.hidden = !m;
-    if (m) box.firstElementChild.textContent = m.type === 'place' ? `คลิกบน${v3 ? 'พื้นชั้น ' + plan().floor + ' ' : 'แปลน'}ตรงจุดที่ติดตั้ง ${ap(m.mac).name}`
-      : m.pts.length ? 'คลิกจุดที่สอง' : 'คลิกสองจุดที่รู้ระยะจริง เช่น หัว–ท้ายทางเดิน หรือความกว้างห้อง (ยิ่งไกลยิ่งแม่น)';
+    hint();
     svg.classList.toggle('picking', !!m);
     if (data) { list(); draw(); }
+  }
+  function hint() {
+    const m = mode, box = $('[data-fp-hint]'), put = m?.type === 'place', s = $('[data-fp-lv]');
+    box.hidden = !m; s.parentElement.hidden = !put;
+    if (!m) return;
+    box.firstElementChild.textContent = put ? `คลิกบน${v3 ? 'พื้นชั้น ' + curF() + ' ' : 'แปลน'}ตรงจุดที่ติดตั้ง ${ap(m.mac).name}`
+      : m.pts.length ? 'คลิกจุดที่สอง' : 'คลิกสองจุดที่รู้ระยะจริง เช่น หัว–ท้ายทางเดิน หรือความกว้างห้อง (ยิ่งไกลยิ่งแม่น)';
+    if (put) { s.replaceChildren(...floorOpts(plan()).map(([v, t]) => new Option(t, v))); s.value = curF(); }
+  }
+  /** ชั้นที่กำลังดูอยู่: ของ AP ที่เลือก > ชั้นที่เลือกวาง > ชั้นของแปลน */
+  const curF = () => { const a = sel && !mode && data.placed.find(p => p.mac === sel && p.plan_id === planId); return a ? fno(a) : lvl ?? plan().floor; };
+  /** ชั้นที่เลือกได้: 1–10 เป็นอย่างน้อย และเผื่อเหนือชั้นสูงสุดที่ใช้อยู่อีก 2 ชั้น */
+  function floorOpts(p) {
+    const own = data.plans.filter(q => q.id === p.id || (p.building && q.building === p.building)), ids = new Set(own.map(q => q.id));
+    const used = [...own.map(q => q.floor), ...data.placed.filter(a => ids.has(a.plan_id)).map(fno)], lo = Math.min(1, ...used), hi = Math.max(10, Math.max(...used) + 2);
+    return Array.from({ length: hi - lo + 1 }, (_, i) => [lo + i, `ชั้น ${lo + i}` + (own.length > 1 && !planAt(p, lo + i) ? ' (ไม่มีแปลน)' : '')]);
+  }
+  function pickFloor(f) {
+    const q = planAt(plan(), f); sel = null;
+    if (q && q.id !== planId) toPlan(q); else lvl = q ? null : f;
+    hint(); render();
   }
 
   // ---------- แสดงผล
@@ -114,7 +137,7 @@
     const items = all.filter(([m, a]) => !q || a.name.toLowerCase().includes(q) || m.includes(q)).map(([m, a]) => {
       const b = h('button', 'fp-item' + (mode?.mac === m ? ' on' : '')); b.type = 'button'; b.disabled = !canEdit;
       b.append(h('span', 'dot ' + (a.online ? 'ok' : 'mut')), h('span', 'nm', a.name), ...(a.system === 'omada' ? [h('span', 'tag', 'Omada')] : []), h('span', 'small muted', a.online ? chans(a) : 'ออฟไลน์'));
-      b.onclick = () => { sel = null; setMode(mode?.mac === m ? null : { type: 'place', mac: m }); side(); if (mode) stage().scrollIntoView({ block: 'nearest' }); };
+      b.onclick = () => { sel = null; if (mode?.mac === m) setMode(null); else { if (!mode && lastLv?.plan === planId) lvl = lastLv.f; setMode({ type: 'place', mac: m }); } side(); if (mode) stage().scrollIntoView({ block: 'nearest' }); };
       return b;
     });
     $('[data-fp-list]').replaceChildren(...(items.length ? items : [h('p', 'small muted', all.length ? 'ไม่พบ AP ที่ค้นหา' : Object.keys(data.aps).length ? 'วางครบทุกตัวแล้ว' : 'ไม่มีข้อมูล AP')]));
@@ -133,8 +156,7 @@
       const put = how => place(mac, me.x, me.y, how), f = h('div', 'fp-inst'), l = h('label', '', 'สูงจากพื้น (ม.)'), i = h('input');
       Object.assign(i, { type: 'number', min: 0, max: 60, step: .1, value: me.height_m ?? '', placeholder: FpRf.heightOf(p, me).toFixed(1) });
       i.onchange = () => put({ height_m: i.value === '' ? null : +i.value }); l.append(i);
-      const fl = floorsOf(p);
-      if (fl.length > 1) f.append(select('ชั้น', fl.map(q => [q.id, 'ชั้น ' + q.floor]), p.id, v => toFloor(mac, fl.find(q => q.id === +v))));
+      f.append(select('ชั้นที่ติดตั้ง', floorOpts(p), fno(me), v => toFloor(mac, +v)));
       f.append(select('ตำแหน่ง', [['', 'ตามห้องบนแปลน'], ...Object.entries(PLACE)], me.place, v => put({ place: v })), select('ติดแบบ', [['ceiling', 'ติดเพดาน'], ['wall', 'ติดผนัง']], me.mount, v => put({ mount: v })), l);
       if (me.mount === 'wall') f.append(select('หันหน้าไปทาง', [['', 'ออกจากผนังที่ใกล้สุด'], ...DIRS.map((d, n) => [n * 45, d + 'ของแปลน'])], me.azimuth ?? '', v => put({ azimuth: v === '' ? null : +v })));
       box.append(f);
@@ -143,8 +165,8 @@
     else if (near.length) {
       const t = h('ul', 'fp-near');
       for (const n of near) { const li = h('li'); li.append(h('span', 'nm', ap(n.mac).name), h('b', '', fmt(n.d))); t.append(li); }
-      box.append(h('p', 'small muted', 'AP ที่ใกล้ที่สุดในแปลน'), t);
-    } else box.append(h('p', 'small muted', 'ยังไม่มี AP อื่นในแปลนนี้'));
+      box.append(h('p', 'small muted', 'AP ที่ใกล้ที่สุดในชั้นเดียวกัน'), t);
+    } else box.append(h('p', 'small muted', 'ยังไม่มี AP อื่นในชั้นนี้'));
     for (const i of r?.issues || []) box.append(h('p', 'fp-issue ' + i.type, i.text));
     if (canEdit) {
       const b = h('button', 'btn sm sec', 'เอาออกจากผัง'); b.type = 'button';
@@ -152,7 +174,7 @@
       box.append(h('p', 'small muted', v3 ? 'ลากเพื่อย้ายบนชั้นเดิม ลากปุ่มลูกศรเหนือ AP เพื่อปรับความสูงหรือย้ายชั้น' : 'ลากเพื่อย้าย หรือใช้ปุ่มลูกศรขยับทีละนิด'), b);
     }
   }
-  const neighbors = me => data.placed.filter(o => o.plan_id === me.plan_id && o.mac !== me.mac).map(o => ({ ...o, d: dist(plan(), me, o) })).filter(o => o.d !== null).sort((a, b) => a.d - b.d);
+  const neighbors = me => data.placed.filter(o => o.plan_id === me.plan_id && o.mac !== me.mac && fno(o) === fno(me)).map(o => ({ ...o, d: dist(plan(), me, o) })).filter(o => o.d !== null).sort((a, b) => a.d - b.d);
 
   function table() {
     const rows = data.analysis.aps.filter(r => r.plan_id === planId), p = plan();
@@ -166,7 +188,7 @@
       b.type = 'button'; b.onclick = () => { sel = r.mac; setMode(null); side(); stage().scrollIntoView({ block: 'center' }); };
       c1.append(b); if (ap(r.mac).system === 'omada') c1.append(' ', h('span', 'tag', 'Omada')); if (!r.online) c1.append(' ', h('span', 'tag', 'ออฟไลน์'));
       if (r.issues.length) for (const i of r.issues) c4.append(h('p', 'fp-issue ' + i.type, i.text));
-      else c4.append(h('span', 'muted', r.nearest_m === null ? 'มี AP ตัวเดียวในแปลน' : 'ระยะเหมาะสม'));
+      else c4.append(h('span', 'muted', r.nearest_m === null ? 'มี AP ตัวเดียวในชั้นนี้' : 'ระยะเหมาะสม'));
       tr.append(c1, h('td', '', installText(p, data.placed.find(a => a.mac === r.mac) || { x: -1, y: -1 })), h('td', 'mono', chans(ap(r.mac))), h('td', '', r.nearest_m === null ? '–' : `${fmt(r.nearest_m)} (${r.nearest})`), c4);
       return tr;
     }));
@@ -180,7 +202,7 @@
   const chColor = ch => CH[set('band')][ch] || '#8a5a2b';
   const opts = () => Object.fromEntries($$('[data-fp-opt]').map(i => [i.dataset.fpOpt, i.checked]));
   let memo = new Map(), memoRev = -1, rev = 0;      // เก็บเส้นขอบที่คำนวณแล้ว ล้างเมื่อห้อง/ผนัง/แปลนเปลี่ยน
-  const scene = () => FpRf.scene(data.plans, plan());
+  const scene = () => FpRf.scene(data.plans, plan(), data.placed, lvl === null ? hold : [...hold, lvl]);
   function contour(sc, s, plane, o) {
     if (memoRev !== rev || memo.size > 600) { memo = new Map(); memoRev = rev; }
     const key = [planId, s.plan, s.x, s.y, s.z, s.face, s.i, o.max ? s.max : s.tx, s.gain, plane.z, plane.axis, plane.at, set('thr'), set('env'), o.wall, o.slab].join();
@@ -188,15 +210,15 @@
     return memo.get(key);
   }
   const sources = (sc, ids) => data.placed.filter(a => ids.has(a.plan_id)).map(a => FpRf.source(sc, data.plans.find(p => p.id === a.plan_id), a, ap(a.mac), set('band'))).filter(Boolean);
-  /** วาดรัศมีของทุกแหล่ง: วงเทา (Tx 100%) อยู่ล่างสุด แล้วจึงวงสีตามช่อง — f แปลงเมตรเป็นหน่วยของภาพ คืนป้ายช่องไว้วาดทีหลัง */
+  /** plane = ระนาบเดียว หรือฟังก์ชันเลือกระนาบของแต่ละแหล่ง · วาดรัศมีของทุกแหล่ง: วงเทา (Tx 100%) อยู่ล่างสุด แล้วจึงวงสีตามช่อง — f แปลงเมตรเป็นหน่วยของภาพ คืนป้ายช่องไว้วาดทีหลัง */
   function covers(g, sc, list, plane, o, f, k, hereFloor) {
-    const d = pts => 'M' + pts.map(p => f(p).map(n => n.toFixed(2)).join(' ')).join('L') + 'Z', tags = [];
+    const on = typeof plane === 'function' ? plane : () => plane, d = pts => 'M' + pts.map(p => f(p).map(n => n.toFixed(2)).join(' ')).join('L') + 'Z', tags = [];
     if (o.max) for (const s of list) if (s.max > s.tx) {
-      const c = contour(sc, s, plane, { ...o, max: true });
+      const c = contour(sc, s, on(s), { ...o, max: true });
       if (c) el('path', { d: d(c), class: 'fp-max' }, g);
     }
     for (const s of list) {
-      const c = contour(sc, s, plane, { ...o, max: false });
+      const c = contour(sc, s, on(s), { ...o, max: false });
       if (!c) continue;
       el('path', { d: d(c), class: 'fp-cover' + (s.f === hereFloor ? '' : ' far'), style: `--ch:${chColor(s.channel)}` }, g);
       const top = c.map(f).reduce((a, b) => b[1] < a[1] ? b : a);
@@ -240,7 +262,7 @@
   const area = p => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0));
   const roomAt = (p, x, y) => p.layout.rooms.filter(r => inside(r.p, x, y)).sort((a, b) => area(a.p) - area(b.p))[0] || null;
   const placeOf = (p, a) => a.place || { corridor: 'corridor', room: 'room' }[roomAt(p, a.x, a.y)?.k] || '';
-  const installText = (p, a) => [roomAt(p, a.x, a.y)?.n, PLACE[placeOf(p, a)], a.mount === 'wall' ? 'ติดผนัง' : 'ติดเพดาน'].filter(Boolean).join(' · ');
+  const installText = (p, a) => [a.floor != null && a.floor !== p.floor ? 'ชั้น ' + a.floor : '', roomAt(p, a.x, a.y)?.n, PLACE[placeOf(p, a)], a.mount === 'wall' ? 'ติดผนัง' : 'ติดเพดาน'].filter(Boolean).join(' · ');
 
   function drawRooms(g, p, k, HH, edit) {
     const P = q => [q[0] * W, q[1] * HH];
@@ -396,6 +418,7 @@
   }
 
   // ---------- ภาพตัดแนวตั้ง
+  let secZoom = 1;
   let cut = null;      // ตำแหน่งแนวตัด (เมตร) · null = กลางอาคาร · เลือก AP อยู่ = ตัดผ่าน AP ตัวนั้น
   function section() {
     const p = plan(), box = $('[data-fp-sec]'); box.hidden = !p.width_m;
@@ -410,18 +433,25 @@
     const v = me ? mu[1] : Math.min(D, Math.max(0, cut ?? (ev[0] + ev[1]) / 2)), r = $('[data-fp-cut]');
     r.max = D; r.value = v; $('[data-fp-cutval]').textContent = fmt(v) + (me ? ' (ผ่าน AP ที่เลือก)' : '');
     // ช่วงที่แสดง: ทั้งอาคาร หรือ ±24 ม. รอบ AP ที่เลือก
-    const u0 = me ? Math.max(eu[0] - 4, mu[0] - 24) : eu[0] - 4, u1 = me ? Math.min(eu[1] + 4, mu[0] + 24) : eu[1] + 4, w = Math.max(8, u1 - u0), zt = sc.top + 4, hh = zt + 1.2;
-    sv.setAttribute('viewBox', `0 0 ${w} ${hh}`); sv.style.maxWidth = hh / w > .6 ? 60 / (hh / w) + '%' : '';
-    const k = w / (sv.clientWidth || 900), Z = z => zt - z, g = document.createDocumentFragment(), F = q => [q[0] - u0, Z(q[1])];
-    const src = sources(sc, sc.ids), tags = o.cover ? covers(g, sc, src, { axis, at: v }, o, F, k, p.floor) : [];
+    const u0 = me ? Math.max(eu[0] - 4, mu[0] - 24) : eu[0] - 4, u1 = me ? Math.min(eu[1] + 4, mu[0] + 24) : eu[1] + 4, w = Math.max(8, u1 - u0), zt = sc.top + 4;
+    // อาคารเตี้ยแต่กว้างมากจะเหลือเป็นแถบบางอ่านไม่ออก จึงยืดเฉพาะแนวตั้งให้สูงอย่างน้อย MINH px (e = จำนวนเท่า)
+    const MINH = 340, box0 = sv.parentElement, full = Math.max(box0.clientWidth || 900, 700), flat = (zt + 1.2) / w, px = (flat > .6 ? full * .6 / flat : full) * secZoom;
+    const e = Math.max(1, MINH / (px * flat)), hh = (zt + 1.2) * e, mid = box0.scrollWidth > box0.clientWidth ? (box0.scrollLeft + box0.clientWidth / 2) / box0.scrollWidth : .5;
+    sv.setAttribute('viewBox', `0 0 ${w} ${hh}`);
+    if (Math.abs(parseFloat(sv.style.width) - px) > 1 || !sv.style.width) { sv.style.width = px + 'px'; box0.scrollLeft = mid * px - box0.clientWidth / 2; }
+    $('[data-fp-szval]').textContent = Math.round(secZoom * 100) + '%';
+    $('[data-fp-vex]').textContent = e > 1.15 ? `ภาพยืดแนวตั้ง ${e.toFixed(e < 3 ? 1 : 0)} เท่าให้อ่านง่าย` : '';
+    const k = w / px, Z = z => (zt - z) * e, g = document.createDocumentFragment(), F = q => [q[0] - u0, Z(q[1])];
+    const src = sources(sc, sc.ids), tags = o.cover ? covers(g, sc, src, { axis, at: v }, o, F, k, curF()) : [];
     el('rect', { x: 0, y: Z(0), width: w, height: hh, class: 'fp-ground' }, g);
     for (const f of sc.floors) {
       const s = sc.slabs.find(b => b.z === f.z0);
-      if (s) el('rect', { x: eu[0] - u0, y: Z(f.z0) - .12, width: eu[1] - eu[0], height: .24, class: 'fp-slab ' + s.m }, g);
-      if (f.plan?.width_m && o.rooms) for (const rm of f.plan.layout.rooms) {
-        if (rm.k === 'open') continue;
+      if (s) el('rect', { x: eu[0] - u0, y: Z(f.z0) - Math.max(.12 * e, 1.5 * k), width: eu[1] - eu[0], height: Math.max(.24 * e, 3 * k), class: 'fp-slab ' + s.m }, g);
+      const fp = f.plan || f.ref;
+      if (fp.width_m && o.rooms) for (const rm of fp.layout.rooms) {
+        if (rm.k === 'open' || (!f.plan && rm.k !== 'building')) continue;
         const hit = [];
-        rm.p.forEach((a, i) => { const b = rm.p[(i + 1) % rm.p.length], [a0, a1] = pos(a[0], a[1], f.plan), [b0, b1] = pos(b[0], b[1], f.plan); if ((a1 > v) !== (b1 > v)) hit.push(a0 + (b0 - a0) * (v - a1) / (b1 - a1)); });
+        rm.p.forEach((a, i) => { const b = rm.p[(i + 1) % rm.p.length], [a0, a1] = pos(a[0], a[1], fp), [b0, b1] = pos(b[0], b[1], fp); if ((a1 > v) !== (b1 > v)) hit.push(a0 + (b0 - a0) * (v - a1) / (b1 - a1)); });
         hit.sort((a, b) => a - b);
         for (let i = 0; i + 1 < hit.length; i += 2) {
           if (rm.m !== 'none') for (const n of [hit[i], hit[i + 1]]) el('line', { x1: n - u0, x2: n - u0, y1: Z(f.z0), y2: Z(f.z0 + f.h), class: 'fp-swall' }, g);
@@ -442,15 +472,15 @@
     const uv = s => F([X ? s.x : s.y, s.z]);
     for (const q of pairs) { const [a, b] = [uv(q.a), uv(q.b)]; el('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'fp-line ' + (q.s >= -67 ? 'bad' : 'warn'), 'stroke-width': 2 * k }, g); }
     for (const t of tags) label(g, t[0], Math.max(12 * k, t[1]), t[2], 10 * k, 'ch');
-    for (const f of sc.floors) label(g, 4 * k, Z(f.z0 + f.h / 2) + 4 * k, 'ชั้น ' + f.f + (f.plan ? '' : ' (ไม่มีแปลน)'), 11 * k, 'fl' + (f.f === p.floor ? ' on' : ''));
+    for (const f of sc.floors) label(g, 4 * k, Z(f.z0 + f.h / 2) + 4 * k, 'ชั้น ' + f.f + (f.plan || pls.length < 2 ? '' : ' (ไม่มีแปลน)'), 11 * k, 'fl' + (f.f === curF() ? ' on' : ''));
     for (const q of pls) for (const a of data.placed.filter(a => a.plan_id === q.id)) {
       const [u, d] = pos(a.x, a.y, q), near = Math.abs(d - v) <= 3 || a.mac === sel, i = ap(a.mac);
       if (u < u0 || u > u1) continue;
-      const m = el('g', { class: 'fp-ap ' + level(a.mac) + (near ? '' : ' dim') + (a.mac === sel ? ' on' : ''), transform: `translate(${u - u0} ${Z(FpRf.floorOf(sc, q).z0 + FpRf.heightOf(q, a))})`, 'data-smac': a.mac }, g);
+      const m = el('g', { class: 'fp-ap ' + level(a.mac) + (near ? '' : ' dim') + (a.mac === sel ? ' on' : ''), transform: `translate(${u - u0} ${Z(FpRf.floorOf(sc, q, a).z0 + FpRf.heightOf(q, a))})`, 'data-smac': a.mac }, g);
       el('circle', { r: 13 * k, class: 'hit' }, m);
       FpAp.side(m, FpAp.kind(i), k, a.mount === 'wall');
       if (near) label(m, 0, 17 * k, i.name.length > 18 ? i.name.slice(0, 17) + '…' : i.name, 10 * k, '');
-      el('title', {}, m).textContent = `${i.name} · ชั้น ${q.floor} · ช่อง ${chans(i)} · ${installText(q, a)}`;
+      el('title', {}, m).textContent = `${i.name} · ชั้น ${fno(a)} · ช่อง ${chans(i)} · ${installText(q, { ...a, floor: null })}`;
     }
     sv.replaceChildren(g);
     const cx = $('[data-fp-cross]'), wh = FpRf.BANDS[set('band')].label;
@@ -458,7 +488,7 @@
       const ul = h('ul');
       for (const q of pairs.slice(0, 12)) { const li = h('li'); li.append(h('b', '', `${Math.round(q.s)} dBm`), ` ${ap(q.a.mac).name} (ชั้น ${q.a.f}) กับ ${ap(q.b.mac).name} (ชั้น ${q.b.f}) · ช่อง ${q.a.channel}${q.a.channel !== q.b.channel ? ' / ' + q.b.channel : ''} · ห่าง ${fmt(q.d)}`); ul.append(li); }
       cx.replaceChildren(h('p', '', `${wh}: ${pairs.length} คู่ต่างชั้นใช้ช่องทับกันและน่าจะได้ยินกัน (ยิ่งใกล้ 0 ยิ่งรบกวนมาก)` + (pairs.length > 12 ? ' แสดง 12 คู่แรก' : '')), ul);
-    } else cx.replaceChildren(h('p', 'muted', sc.ids.size < 2 ? 'มีแปลนชั้นเดียวในอาคารนี้ เพิ่มแปลนชั้นอื่นโดยใช้ชื่ออาคารเดียวกันเพื่อดูการรบกวนข้ามชั้น' : `${wh}: ไม่พบ AP ต่างชั้นที่ช่องทับกันและแรงพอจะรบกวนกัน`));
+    } else cx.replaceChildren(h('p', 'muted', sc.floors.length < 2 ? 'ตอนนี้ AP ทุกตัวอยู่ชั้นเดียวกัน ถ้าบางตัวอยู่ชั้นอื่น ให้คลิก AP แล้วเลือกชั้นที่ติดตั้ง หรือเพิ่มแปลนชั้นอื่นโดยใช้ชื่ออาคารเดียวกัน' : `${wh}: ไม่พบ AP ต่างชั้นที่ช่องทับกันและแรงพอจะรบกวนกัน`));
     return { axis, v };
   }
 
@@ -480,11 +510,12 @@
       for (let x = step; x < p.width_m; x += step) el('line', { x1: x * u, x2: x * u, y1: 0, y2: HH, class: 'fp-grid' + (Math.round(x / step) % 5 ? '' : ' major') }, g);
       for (let y = step; y < p.height_m; y += step) el('line', { y1: y * u, y2: y * u, x1: 0, x2: W, class: 'fp-grid' + (Math.round(y / step) % 5 ? '' : ' major') }, g);
     }
-    const here = data.placed.filter(a => a.plan_id === p.id), by = Object.fromEntries(here.map(a => [a.mac, a]));
+    const here = data.placed.filter(a => a.plan_id === p.id), multi = here.some(a => fno(a) !== p.floor), by = Object.fromEntries(here.map(a => [a.mac, a]));
     let tags = [];
     if (opt.cover && u && !busy) {
       const sc = scene(), ids = opt.ghost ? sc.ids : new Set([p.id]);
-      tags = covers(g, sc, sources(sc, ids), { z: FpRf.floorOf(sc, p).z0 + FpRf.RX }, opt, q => [q[0] * u, q[1] * u], k, p.floor);
+      const z = f => ({ z: sc.floors.find(x => x.f === f).z0 + FpRf.RX });
+      tags = covers(g, sc, sources(sc, ids), s => z(s.plan === p.id ? s.f : p.floor), opt, q => [q[0] * u, q[1] * u], k, p.floor);
     }
     if (opt.rooms || ed) drawRooms(g, p, k, HH, !!ed);
     if (opt.ghost && p.building) for (const o of data.plans.filter(o => o.id !== p.id && o.building === p.building && o.width_m && u)) {
@@ -492,7 +523,7 @@
         const x = a.x * o.width_m * u, y = a.y * o.height_m * u;
         if (x > W || y > HH) continue;
         el('circle', { cx: x, cy: y, r: 8 * k, class: 'fp-ghost', 'stroke-width': 1.5 * k }, g);
-        label(g, x, y + 21 * k, `${ap(a.mac).name} (ชั้น ${o.floor})`, 10 * k, 'ghost');
+        label(g, x, y + 21 * k, `${ap(a.mac).name} (ชั้น ${fno(a)})`, 10 * k, 'ghost');
       }
     }
     for (const t of tags) label(g, t[0], Math.max(12 * k, t[1]), t[2], 10 * k, 'ch');
@@ -506,16 +537,16 @@
     }
     if (sel && by[sel]) for (const n of neighbors(by[sel]).slice(0, 4)) line(by[sel], n, 'sel', fmt(n.d));
     for (const a of here) {
-      const i = ap(a.mac), m = el('g', { class: 'fp-ap ' + level(a.mac) + (a.mac === sel ? ' on' : '') + (ed ? ' dim off' : ''), 'data-mac': a.mac, tabindex: 0, role: 'button', 'aria-label': `${i.name} ช่อง ${chans(i)}`, transform: `translate(${X(a)} ${Y(a)})` }, g);
+      const i = ap(a.mac), m = el('g', { class: 'fp-ap ' + level(a.mac) + (a.mac === sel ? ' on' : '') + (ed ? ' dim off' : ''), 'data-mac': a.mac, tabindex: 0, role: 'button', 'aria-label': `${i.name} ชั้น ${fno(a)} ช่อง ${chans(i)}`, transform: `translate(${X(a)} ${Y(a)})` }, g);
       el('circle', { r: 18 * k, class: 'hit' }, m);
       if (a.mount === 'wall') {   // ติดผนัง = ขีดหนาด้านหลัง + ลูกศรทิศที่หัน
-        const az = a.azimuth ?? (u ? FpRf.autoAzimuth(scene(), p.floor, a.x * p.width_m, a.y * p.height_m) : null);
+        const az = a.azimuth ?? (u ? FpRf.autoAzimuth(scene(), fno(a), a.x * p.width_m, a.y * p.height_m) : null);
         if (az !== null) el('path', { d: 'M-6 -16L0 -24L6 -16Z', transform: `rotate(${az}) scale(${k})`, class: 'dir' }, m);
         el('path', { d: 'M-11 16H11', transform: `rotate(${az ?? 0}) scale(${k})`, class: 'back' }, m);
       }
       FpAp.flat(m, FpAp.kind(i), k);
       label(m, 0, 27 * k, i.name.length > 24 ? i.name.slice(0, 23) + '…' : i.name, 11 * k, '');
-      label(m, 0, 40 * k, chans(i), 10 * k, 'ch');
+      label(m, 0, 40 * k, (multi ? `ชั้น ${fno(a)} · ` : '') + chans(i), 10 * k, 'ch');
     }
     if (mode?.type === 'scale') mode.pts.forEach((a, n) => {
       el('circle', { cx: X(a), cy: Y(a), r: 5 * k, class: 'fp-pt' }, g);
@@ -548,7 +579,6 @@
   }
 
   // ---------- มุมมอง 3 มิติ
-  const floorsOf = p => p.building && p.width_m ? scene().floors.map(f => f.plan).filter(q => q?.width_m) : [p];
   function setView(on) {
     const was = !!v3; v3 = on ? view3 : null;
     if (was === !!on) return;
@@ -561,14 +591,16 @@
     box.hidden = !p.width_m; note.hidden = !!p.width_m;
     $('[data-fp-zoomval]').textContent = Math.round(view3.zoomed * 100) + '%';
     if (!p.width_m) { view3.stop(); section(); return; }
-    const sc = scene(), o = opts(), how = mode?.type === 'place' && set('show3') === 'all' ? 'below' : set('show3'), show = f => how === 'all' || f === p.floor || (how === 'below' && f < p.floor);
-    const floors = sc.floors.map(f => ({ ...f, show: show(f.f) })), seen = floors.filter(f => f.show && f.plan?.width_m), ids = new Map(seen.map(f => [f.plan.id, f]));
-    const aps = data.placed.filter(a => ids.has(a.plan_id)).map(a => {
-      const f = ids.get(a.plan_id), i = ap(a.mac), x = a.x * f.plan.width_m, y = a.y * f.plan.height_m, height = FpRf.heightOf(f.plan, a);
+    const sc = scene(), o = opts(), cur = curF(), how = mode?.type === 'place' && set('show3') === 'all' ? 'below' : set('show3'), show = f => how === 'all' || f === cur || (how === 'below' && f < cur);
+    // ชั้นที่ไม่มีแปลนของตัวเอง แสดงเป็นพื้นโล่งกับกรอบอาคารของแปลนที่ AP วางอยู่
+    const bare = q => ({ ...q, bare: true, layout: { rooms: q.layout.rooms.filter(r => r.k === 'building'), walls: [] } });
+    const floors = sc.floors.map(f => ({ ...f, plan: f.plan || bare(f.ref), show: show(f.f) })), seen = floors.filter(f => f.show && f.plan.width_m), ids = new Map(seen.map(f => [f.f, f]));
+    const aps = data.placed.filter(a => sc.ids.has(a.plan_id) && ids.has(fno(a))).map(a => {
+      const f = ids.get(fno(a)), q = data.plans.find(p => p.id === a.plan_id), i = ap(a.mac), x = a.x * q.width_m, y = a.y * q.height_m, height = FpRf.heightOf(q, a);
       return { mac: a.mac, f: f.f, x, y, z: f.z0 + height, height, name: i.name, chans: chans(i), level: level(a.mac), kind: FpAp.kind(i), on: a.mac === sel, az: a.mount === 'wall' ? a.azimuth ?? FpRf.autoAzimuth(sc, f.f, x, y) ?? 0 : null };
     });
     const covers = [];
-    if (o.cover) for (const s of sources(sc, new Set(ids.keys()))) for (const f of seen) {
+    if (o.cover) for (const s of sources(sc, sc.ids)) for (const f of ids.has(s.f) ? seen : []) {
       const own = f.f === s.f;
       if (!own && s.mac !== sel) continue;      // รัศมีที่ทะลุไปชั้นอื่น แสดงเฉพาะของ AP ที่เลือก
       for (const max of [true, false]) {
@@ -582,18 +614,18 @@
     if (o.pairs && !view3.busy) for (const q of data.analysis.problem_pairs) if (has.has(q.a_mac) && has.has(q.b_mac) && q.a_mac !== sel && q.b_mac !== sel) lines.push({ a: q.a_mac, b: q.b_mac, cls: q.issues.near ? 'bad' : 'warn', text: q.issues.near ? fmt(q.distance_m) : '' });
     const me = sel && data.placed.find(a => a.mac === sel && a.plan_id === planId);
     if (me) for (const n of neighbors(me).slice(0, 4)) lines.push({ a: sel, b: n.mac, cls: 'sel', text: fmt(n.d) });
-    view3.draw({ floors, walls: sc.walls, cur: p.floor, aps, covers, lines, rooms: o.rooms, edit: canEdit, placing: mode?.type === 'place' });
+    view3.draw({ floors, walls: sc.walls, cur, aps, covers, lines, rooms: o.rooms, edit: canEdit, placing: mode?.type === 'place' });
     if (!view3.busy) section();
   }
-  const toPlan = q => { planId = q.id; store.set('plan.' + siteSel.value, planId); planSel.value = planId; };
+  const toPlan = q => { if (q.id !== planId) lvl = null; planId = q.id; store.set('plan.' + siteSel.value, planId); planSel.value = planId; };
   /** ตำแหน่งเมตรเดิมบนแปลนของอีกชั้น (แต่ละชั้นอาจกว้างไม่เท่ากัน) */
   const onPlan = (q, x, y) => ({ x: Math.min(1, Math.max(0, x / q.width_m)), y: Math.min(1, Math.max(0, y / q.height_m)) });
-  function toFloor(mac, q) {
-    const a = data.placed.find(p => p.mac === mac), p = data.plans.find(p => p.id === a.plan_id);
-    if (!q || q.id === p.id) return;
+  function toFloor(mac, f) {
+    const a = data.placed.find(p => p.mac === mac), p = data.plans.find(p => p.id === a.plan_id), own = planAt(p, f);
+    if (f === fno(a)) return;
     clearTimeout(nudge);
-    const n = onPlan(q, a.x * p.width_m, a.y * p.height_m);
-    toPlan(q); sel = mac; place(mac, n.x, n.y);
+    const q = own?.width_m && p.width_m ? own : p, n = q === p ? a : onPlan(q, a.x * p.width_m, a.y * p.height_m);      // ชั้นที่ไม่มีแปลน: อยู่บนแปลนเดิมแต่จำเลขชั้นไว้
+    toPlan(q); sel = mac; place(mac, n.x, n.y, { floor: q.floor === f ? null : f });
   }
   let before = null;      // ตำแหน่งทั้งหมดก่อนเริ่มลากใน 3 มิติ
   const view3 = Fp3d($('[data-fp-3d]'), {
@@ -603,23 +635,24 @@
       sel = a ? mac : null;
       if (a && a.plan_id !== planId) { toPlan({ id: a.plan_id }); render(); } else { draw(); side(); }
     },
-    floor(f) { const q = scene().floors.find(x => x.f === f)?.plan; if (q && q.id !== planId) { toPlan(q); sel = null; setMode(mode); render(); } },
-    put(x, y) { const mac = mode.mac; sel = mac; setMode(null); place(mac, x, y); },
+    floor(f) { if (f !== curF()) pickFloor(f); },
+    put: putAt,
     move(mac, to) {
-      const a = data.placed.find(p => p.mac === mac), q = scene().floors.find(f => f.f === to.f)?.plan;
-      if (!a || !q) return;
-      if (!before) { clearTimeout(nudge); before = { placed: data.placed.map(p => ({ ...p })), planId }; }
-      Object.assign(a, onPlan(q, to.x, to.y), { plan_id: q.id });
+      const a = data.placed.find(p => p.mac === mac), fl = scene().floors.find(f => f.f === to.f);
+      if (!a || !fl) return;
+      const q = fl.plan?.width_m ? fl.plan : data.plans.find(p => p.id === a.plan_id);
+      if (!before) { clearTimeout(nudge); before = { placed: data.placed.map(p => ({ ...p })), planId }; hold = scene().floors.map(f => f.f); }
+      Object.assign(a, onPlan(q, to.x, to.y), { plan_id: q.id, floor: q.floor === to.f ? null : to.f });
       if (to.height === null) a.height_m = before.placed.find(p => p.mac === mac).height_m;
       else if (to.height !== undefined) { const std = FpRf.heightOf(q, { ...a, height_m: null }); a.height_m = Math.abs(to.height - std) < .25 ? null : to.height; }      // ใกล้ความสูงปกติ = ใช้ค่าปกติ
       sel = mac; if (q.id !== planId) toPlan(q);
       draw(); side();
     },
     drop(mac, cancel) {
-      const b = before, a = data.placed.find(p => p.mac === mac); before = null;
+      const b = before, a = data.placed.find(p => p.mac === mac); before = null; hold = [];
       if (!b || !a) return;
       if (cancel) { data.placed = b.placed; toPlan({ id: b.planId }); render(); return; }
-      place(mac, a.x, a.y, { height_m: a.height_m }, b.placed);
+      place(mac, a.x, a.y, { height_m: a.height_m, floor: a.floor }, b.placed);
     },
     nudge(mac, dx, dy) {
       const a = data.placed.find(p => p.mac === mac), q = data.plans.find(p => p.id === a.plan_id);
@@ -627,8 +660,10 @@
       sel = mac; Object.assign(a, onPlan(q, a.x * q.width_m + dx * .5, a.y * q.height_m + dy * .5));      // ครั้งละ 0.5 เมตร
       draw(); side(); clearTimeout(nudge); nudge = setTimeout(() => place(mac, a.x, a.y), 600);
     },
-    step(mac, n) { const a = data.placed.find(p => p.mac === mac), fl = floorsOf(plan()), i = fl.findIndex(q => q.id === a.plan_id); if (i >= 0) toFloor(mac, fl[i + n]); },
+    step(mac, n) { const f = fno(data.placed.find(p => p.mac === mac)) + n; if (scene().floors.some(x => x.f === f)) toFloor(mac, f); },
   });
+
+  function putAt(x, y) { const mac = mode.mac, floor = lvl; lastLv = { plan: planId, f: floor }; sel = mac; setMode(null); place(mac, x, y, { floor }); }
 
   // ---------- เมาส์/นิ้ว/คีย์บอร์ดบนผัง
   const at = e => { const r = svg.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
@@ -672,7 +707,7 @@
       if (!p?.width_m) return;
       const sc = scene(), o = { wall: opts().wall, env: set('env') }, z = FpRf.floorOf(sc, p).z0 + FpRf.RX;
       const best = sources(sc, new Set([p.id])).map(s => [FpRf.rssi(sc, s, c.x * p.width_m, c.y * p.height_m, z, o), s]).sort((a, b) => b[0] - a[0])[0];
-      out.textContent = best ? `จุดที่ชี้: ประมาณ ${Math.round(best[0])} dBm จาก ${ap(best[1].mac).name}` : '';
+      out.textContent = best ? `จุดที่ชี้: ประมาณ ${Math.round(best[0])} dBm จาก ${ap(best[1].mac).name}` + (sc.floors.length > 1 ? ` (ที่ชั้น ${p.floor})` : '') : '';
     });
   }
   svg.addEventListener('pointerleave', () => { cancelAnimationFrame(probeT); $('[data-fp-probe]').textContent = ''; });
@@ -680,13 +715,13 @@
     const mac = e.target.closest('[data-smac]')?.dataset.smac, a = mac && data.placed.find(p => p.mac === mac);
     if (!a) { if (sel) { sel = null; draw(); side(); } return; }
     sel = mac;
-    if (a.plan_id !== planId) { planId = a.plan_id; store.set('plan.' + siteSel.value, planId); render(); } else { draw(); side(); }
+    if (a.plan_id !== planId) { toPlan({ id: a.plan_id }); render(); } else { draw(); side(); }
   });
   svg.addEventListener('click', e => {
     if (ed) return;
     if (skipClick) { skipClick = false; return; }
     const c = at(e);
-    if (mode?.type === 'place') { const mac = mode.mac; sel = mac; setMode(null); place(mac, c.x, c.y); return; }
+    if (mode?.type === 'place') { putAt(c.x, c.y); return; }
     if (mode?.type === 'scale') {
       mode.pts.push(c); setMode(mode);
       if (mode.pts.length === 2) { $('[data-fp-serr]').hidden = true; $('[data-fp-sform]').reset(); $('[data-fp-sdlg]').showModal(); }
@@ -720,6 +755,8 @@
   planSel.addEventListener('change', () => { if (saveId) flush(); if (ed) { ed.sel = null; ed.hist = []; } cut = null; planId = +planSel.value; store.set('plan.' + siteSel.value, planId); sel = null; zoom = 1; setMode(null); render(); });
   $('[data-fp-refresh]').addEventListener('click', () => call('plandata', { fresh: 1 }, 'กำลังดึงข้อมูลจาก controller…'));
   $('[data-fp-cancel]').addEventListener('click', () => setMode(null));
+  $('[data-fp-lv]').addEventListener('change', e => pickFloor(+e.target.value));
+  for (const b of $$('[data-fp-sz]')) b.addEventListener('click', () => { secZoom = Math.min(8, Math.max(1, secZoom * (b.dataset.fpSz > 0 ? 1.5 : 1 / 1.5))); section(); });
   $('[data-fp-search]').addEventListener('input', () => data && list());
   for (const i of $$('[data-fp-opt]')) { const v = store.get('opt.' + i.dataset.fpOpt); if (v !== null) i.checked = v === '1'; i.addEventListener('change', () => { store.set('opt.' + i.dataset.fpOpt, i.checked ? '1' : '0'); if (data && plan()) { draw(); stats(); } }); }
   for (const i of $$('[data-fp-set]')) {

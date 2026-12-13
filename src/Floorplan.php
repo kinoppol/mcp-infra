@@ -63,13 +63,13 @@ final class Floorplan
         return $r;
     }
 
-    /** @return list<array{mac:string,plan_id:int,x:float,y:float,place:string,mount:string,height_m:?float,azimuth:?int}> */
+    /** @return list<array{mac:string,plan_id:int,x:float,y:float,place:string,mount:string,height_m:?float,azimuth:?int,floor:?int}> floor = null คือชั้นเดียวกับแปลน */
     public function placements(string $console, string $ref): array
     {
-        $s = $this->db->prepare('SELECT a.mac, a.plan_id, a.x, a.y, a.place, a.mount, a.height_m, a.azimuth FROM mgr_floorplan_aps a JOIN mgr_floorplans p ON p.id = a.plan_id WHERE p.console = ? AND p.site_ref = ?');
+        $s = $this->db->prepare('SELECT a.mac, a.plan_id, a.x, a.y, a.place, a.mount, a.height_m, a.azimuth, a.floor FROM mgr_floorplan_aps a JOIN mgr_floorplans p ON p.id = a.plan_id WHERE p.console = ? AND p.site_ref = ?');
         $s->execute([$console, $ref]);
         return array_map(fn($r) => ['mac' => $r['mac'], 'plan_id' => (int)$r['plan_id'], 'x' => (float)$r['x'], 'y' => (float)$r['y'], 'place' => $r['place'], 'mount' => $r['mount'],
-            'height_m' => $r['height_m'] === null ? null : (float)$r['height_m'], 'azimuth' => $r['azimuth'] === null ? null : (int)$r['azimuth']], $s->fetchAll());
+            'height_m' => $r['height_m'] === null ? null : (float)$r['height_m'], 'azimuth' => $r['azimuth'] === null ? null : (int)$r['azimuth'], 'floor' => $r['floor'] === null ? null : (int)$r['floor']], $s->fetchAll());
     }
 
     /**
@@ -218,7 +218,7 @@ final class Floorplan
 
     /**
      * วาง/ย้าย AP (AP หนึ่งตัวอยู่ได้แปลนเดียว)
-     * @param array $how place, mount, height_m, azimuth ('' = ค่าอัตโนมัติ) — ไม่ส่ง key ไหนมา = คงเดิม
+     * @param array $how place, mount, height_m, azimuth, floor ('' = ค่าอัตโนมัติ / ชั้นเดียวกับแปลน) — ไม่ส่ง key ไหนมา = คงเดิม
      */
     public function place(array $plan, string $mac, float $x, float $y, array $how = []): void
     {
@@ -231,6 +231,11 @@ final class Floorplan
             $v = trim((string)$how[$k]);
             if ($v !== '' && (!is_numeric($v) || (float)$v < $min || (float)$v > $max)) throw new \InvalidArgumentException("$label ต้องเป็นตัวเลข {$min}–{$max}");
             $set[$k] = $v === '' ? null : (float)$v;
+        }
+        if (array_key_exists('floor', $how)) {
+            $v = trim((string)$how['floor']);
+            if ($v !== '' && (filter_var($v, FILTER_VALIDATE_INT) === false || abs((int)$v - $plan['floor']) > 60)) throw new \InvalidArgumentException('ชั้นที่ติดตั้งไม่ถูกต้อง');
+            $set['floor'] = $v === '' || (int)$v === $plan['floor'] ? null : (int)$v;
         }
         $cols = array_keys($set);
         $this->db->prepare('INSERT INTO mgr_floorplan_aps (console, mac, ' . implode(', ', $cols) . ') VALUES (?,?' . str_repeat(',?', count($cols)) . ')
@@ -271,7 +276,8 @@ final class Floorplan
         $r = self::roomAt($plan, $p['x'], $p['y']);
         $place = self::PLACE[$p['place'] ?? ''] ?? '';
         if ($place === '' && $r) $place = $r['k'] === 'corridor' ? self::PLACE['corridor'] : ($r['k'] === 'room' ? self::PLACE['room'] : '');
-        return implode(' · ', array_filter([$r['n'] ?? '', $place, (self::MOUNT[$p['mount'] ?? ''] ?? self::MOUNT['ceiling']) . ' สูง ' . round(self::heightOf($plan, $p), 1) . ' ม.']));
+        $f = $p['floor'] ?? $plan['floor'];
+        return implode(' · ', array_filter([$f !== $plan['floor'] ? "ชั้น $f" : '', $r['n'] ?? '', $place, (self::MOUNT[$p['mount'] ?? ''] ?? self::MOUNT['ceiling']) . ' สูง ' . round(self::heightOf($plan, $p), 1) . ' ม.']));
     }
 
     /** ความสูงของ AP จากพื้นชั้นนั้น — ไม่ระบุ: เพดาน = ต่ำกว่าพื้นชั้นบน 0.4 ม., ผนัง = 2.5 ม. (ตรงกับ floorplan-rf.js) */
@@ -301,13 +307,14 @@ final class Floorplan
         foreach ($placed as $p) {
             $pl = $byId[$p['plan_id']] ?? null;
             if (!$pl || $pl['width_m'] === null) continue;
-            $pos[$p['mac']] = ['plan' => $pl, 'x' => $p['x'] * $pl['width_m'], 'y' => $p['y'] * $pl['height_m'], 'z' => $pl['floor'] * $pl['floor_height'] + self::heightOf($pl, $p), 'install' => self::installText($pl, $p)];
+            $f = $p['floor'] ?? $pl['floor'];
+            $pos[$p['mac']] = ['plan' => $pl, 'floor' => $f, 'x' => $p['x'] * $pl['width_m'], 'y' => $p['y'] * $pl['height_m'], 'z' => $f * $pl['floor_height'] + self::heightOf($pl, $p), 'install' => self::installText($pl, $p)];
         }
         $name = fn(string $m) => (string)($aps[$m]['name'] ?? $m);
         $rows = [];
         $pairs = [];
         foreach ($pos as $m => $p) {
-            $rows[$m] = ['ap' => $name($m), 'mac' => $m, 'plan_id' => $p['plan']['id'], 'plan' => $p['plan']['name'], 'install' => $p['install'], 'online' => $aps[$m]['online'] ?? null,
+            $rows[$m] = ['ap' => $name($m), 'mac' => $m, 'plan_id' => $p['plan']['id'], 'plan' => $p['plan']['name'], 'floor' => $p['floor'], 'install' => $p['install'], 'online' => $aps[$m]['online'] ?? null,
                 'channels' => array_map(fn($r) => $r['channel'], $aps[$m]['radios'] ?? []), 'nearest' => null, 'nearest_m' => null, 'issues' => []];
         }
 
@@ -315,13 +322,13 @@ final class Floorplan
         for ($i = 0, $n = count($macs); $i < $n; $i++) for ($j = $i + 1; $j < $n; $j++) {
             [$a, $b] = [$macs[$i], $macs[$j]];
             [$p, $q] = [$pos[$a], $pos[$b]];
-            $samePlan = $p['plan']['id'] === $q['plan']['id'];
-            if (!$samePlan) {
+            $same = $p['floor'] === $q['floor'];   // ชั้นเดียวกันจริง (AP บนแปลนเดียวกันอาจอยู่คนละชั้น)
+            if ($p['plan']['id'] !== $q['plan']['id']) {
                 if ($p['plan']['building'] === '' || $p['plan']['building'] !== $q['plan']['building']) continue;
                 if ($p['plan']['floor'] === $q['plan']['floor']) continue;   // คนละแปลนในชั้นเดียวกัน (เช่น ปีกซ้าย/ขวา) ไม่รู้ตำแหน่งสัมพัทธ์
             }
             $d = round(sqrt(($p['x'] - $q['x']) ** 2 + ($p['y'] - $q['y']) ** 2 + ($p['z'] - $q['z']) ** 2), 1);
-            if ($samePlan) foreach ([[$a, $b], [$b, $a]] as [$s, $t]) if ($rows[$s]['nearest_m'] === null || $d < $rows[$s]['nearest_m']) {
+            if ($same) foreach ([[$a, $b], [$b, $a]] as [$s, $t]) if ($rows[$s]['nearest_m'] === null || $d < $rows[$s]['nearest_m']) {
                 $rows[$s]['nearest_m'] = $d;
                 $rows[$s]['nearest'] = $name($t);
             }
@@ -332,20 +339,20 @@ final class Floorplan
                 if ($v) $sig[$band] = max($v);
             }
             $issue = [];
-            if ($samePlan && $d < $near) $issue['near'] = "ใกล้กันเกินไป ($d ม.)";
+            if ($same && $d < $near) $issue['near'] = "ใกล้กันเกินไป ($d ม.)";
             foreach (self::CO as $band => $lim) {
                 [$ra, $rb] = [$aps[$a]['radios'][$band] ?? null, $aps[$b]['radios'][$band] ?? null];
                 if (!$ra || !$rb || empty($aps[$a]['online']) || empty($aps[$b]['online'])) continue;
-                if ($d > ($samePlan ? $lim : $lim / 2)) continue;
+                if ($d > ($same ? $lim : $lim / 2)) continue;
                 $hit = $band === '2g' ? abs($ra['channel'] - $rb['channel']) < 4 : (bool)array_intersect($ra['block'], $rb['block']);
-                if ($hit) $issue["co_$band"] = ($band === '2g' ? '2.4' : '5') . " GHz ช่องทับกัน ({$ra['channel']} กับ {$rb['channel']}) ห่าง $d ม." . ($samePlan ? '' : ' คนละชั้น');
+                if ($hit) $issue["co_$band"] = ($band === '2g' ? '2.4' : '5') . " GHz ช่องทับกัน ({$ra['channel']} กับ {$rb['channel']}) ห่าง $d ม." . ($same ? '' : ' คนละชั้น');
             }
             // แรงกว่าที่เป็นไปได้ในที่โล่ง (ส่ง 20 dBm + เสาอากาศสองฝั่ง 6 dB + เผื่อ 5 dB) = สเกลหรือตำแหน่งบนผังผิด
             foreach ($sig as $band => $v) {
                 if ($v > 31 - ($band === '2g' ? 40 : 47) - 20 * log10(max(1, $d))) $issue['check'] = "ได้ยินกันแรงถึง $v dBm ซึ่งแรงเกินระยะ $d ม. — ตรวจสเกลหรือตำแหน่งบนผัง";
             }
             if (!$issue) continue;
-            $pairs[] = ['a' => $name($a), 'b' => $name($b), 'a_mac' => $a, 'b_mac' => $b, 'distance_m' => $d, 'same_floor' => $samePlan, 'signal_dbm' => $sig ?: null, 'issues' => $issue];
+            $pairs[] = ['a' => $name($a), 'b' => $name($b), 'a_mac' => $a, 'b_mac' => $b, 'distance_m' => $d, 'same_floor' => $same, 'signal_dbm' => $sig ?: null, 'issues' => $issue];
             foreach ([[$a, $b], [$b, $a]] as [$s, $t]) foreach ($issue as $k => $txt) $rows[$s]['issues'][] = ['type' => $k, 'text' => $name($t) . ': ' . $txt];
         }
 

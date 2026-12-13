@@ -15,31 +15,36 @@ const FpRf = (() => {
   const heightOf = (p, a) => a.height_m ?? (a.mount === 'wall' ? Math.min(2.5, p.floor_height - .4) : p.floor_height - .4);
   const omni = model => /mesh(?! pro)|msh/i.test(model || '');   // เสารอบตัว ไม่มีด้านหลัง
 
-  /** เรขาคณิตของทั้งอาคารที่แปลนนี้อยู่: ชั้น, ผนัง (เมตร), พื้นระหว่างชั้น */
-  function scene(plans, plan) {
+  const floorNo = (p, a) => a?.floor ?? p.floor;      // ชั้นที่ AP ติดตั้งจริง (ไม่ระบุ = ชั้นของแปลน)
+
+  /** เรขาคณิตของทั้งอาคารที่แปลนนี้อยู่: ชั้น, ผนัง (เมตร), พื้นระหว่างชั้น
+   *  ชั้นที่ไม่มีแปลน (มาจากชั้นของ AP หรือ extra) ใช้กรอบอาคารของ ref แทน */
+  function scene(plans, plan, placed = [], extra = []) {
     const by = new Map([[plan.floor, plan]]);
     if (plan.building) for (const p of plans) if (p.building === plan.building && p.width_m && !by.has(p.floor)) by.set(p.floor, p);
-    const nums = [...by.keys()].sort((a, b) => a - b), floors = [], slabs = [], walls = [];
-    let z = 0, h = by.get(nums[0]).floor_height;
+    const on = new Map([...by.values()].map(p => [p.id, p])), refs = new Map(extra.map(f => [f, plan]));
+    for (const a of placed) if (on.has(a.plan_id)) refs.set(floorNo(on.get(a.plan_id), a), on.get(a.plan_id));
+    const nums = [...new Set([...by.keys(), ...refs.keys()])].sort((a, b) => a - b), floors = [], slabs = [], walls = [];
+    let z = 0, h = (by.get(nums[0]) || refs.get(nums[0])).floor_height;
     for (let f = nums[0]; f <= nums.at(-1); f++) {
-      const p = by.get(f) || null;
-      if (p) h = p.floor_height;
-      floors.push({ f, z0: z, h, plan: p });
-      if (f > nums[0]) slabs.push({ z, m: p ? p.slab : 'concrete' });
-      if (p?.width_m) {
+      const own = by.get(f) || null, p = own || refs.get(f) || plan;
+      if (own) h = own.floor_height;
+      floors.push({ f, z0: z, h, plan: own, ref: own ? null : p });
+      if (f > nums[0]) slabs.push({ z, m: own ? own.slab : 'concrete' });
+      if (p.width_m) {
         const add = (a, b, m) => {
           if (!WALL[m] || m === 'none') return;
           const x1 = a[0] * p.width_m, y1 = a[1] * p.height_m, x2 = b[0] * p.width_m, y2 = b[1] * p.height_m, l = Math.hypot(x2 - x1, y2 - y1);
           if (l > .05) walls.push({ x1, y1, dx: x2 - x1, dy: y2 - y1, nx: (y2 - y1) / l, ny: -(x2 - x1) / l, z0: z, z1: z + h, db: WALL[m], m, f });
         };
-        for (const r of p.layout.rooms) r.p.forEach((a, i) => add(a, r.p[(i + 1) % r.p.length], r.m));
-        for (const w of p.layout.walls) add(w.p[0], w.p[1], w.m);
+        for (const r of p.layout.rooms) if (own || r.k === 'building') r.p.forEach((a, i) => add(a, r.p[(i + 1) % r.p.length], r.m));
+        if (own) for (const w of p.layout.walls) add(w.p[0], w.p[1], w.m);
       }
       z += h;
     }
     return { floors, slabs, walls, top: z, ids: new Set(floors.filter(f => f.plan).map(f => f.plan.id)) };
   }
-  const floorOf = (sc, p) => sc.floors.find(f => f.f === p.floor);
+  const floorOf = (sc, p, a) => sc.floors.find(f => f.f === floorNo(p, a));
 
   /** ทิศตั้งฉากออกจากผนังที่ใกล้ที่สุด (องศา 0 = ขึ้นบนแปลน ตามเข็ม) — ใช้เมื่อติดผนังแต่ไม่ได้ระบุทิศ */
   function autoAzimuth(sc, f, x, y) {
@@ -55,11 +60,11 @@ const FpRf = (() => {
 
   /** แหล่งสัญญาณของ AP หนึ่งตัวในคลื่นที่เลือก (null = ไม่มีคลื่นนี้/ออฟไลน์) */
   function source(sc, p, a, ap, band) {
-    const r = ap?.radios?.[band], fl = floorOf(sc, p);
+    const r = ap?.radios?.[band], fl = floorOf(sc, p, a);
     if (!r || !ap.online || !fl || !r.tx) return null;
-    const s = { mac: a.mac, plan: p.id, f: p.floor, x: a.x * p.width_m, y: a.y * p.height_m, z: fl.z0 + heightOf(p, a), channel: r.channel, block: r.block, tx: r.tx, max: r.tx_max, est: r.tx_est, gain: r.gain, i: BANDS[band].i, pl1: BANDS[band].pl1, face: null };
+    const s = { mac: a.mac, plan: p.id, f: fl.f, x: a.x * p.width_m, y: a.y * p.height_m, z: fl.z0 + heightOf(p, a), channel: r.channel, block: r.block, tx: r.tx, max: r.tx_max, est: r.tx_est, gain: r.gain, i: BANDS[band].i, pl1: BANDS[band].pl1, face: null };
     if (a.mount === 'wall') {
-      const az = a.azimuth ?? autoAzimuth(sc, p.floor, s.x, s.y);
+      const az = a.azimuth ?? autoAzimuth(sc, fl.f, s.x, s.y);
       if (az !== null) {
         const t = az * Math.PI / 180, fx = Math.sin(t), fy = -Math.cos(t);
         if (!omni(ap.model)) s.face = [fx, fy, 0];
@@ -120,6 +125,6 @@ const FpRf = (() => {
   /** ช่องของสอง AP ทับกันไหม */
   const clash = (a, b) => a.i === 0 ? Math.abs(a.channel - b.channel) < 4 : a.block.some(c => b.block.includes(c));
 
-  return { BANDS, near, WALL, SLAB, RX, scene, floorOf, source, rssi, contour, reach, clash, heightOf, autoAzimuth };
+  return { BANDS, near, WALL, SLAB, RX, scene, floorNo, floorOf, source, rssi, contour, reach, clash, heightOf, autoAzimuth };
 })();
 if (typeof module !== 'undefined') module.exports = FpRf;
