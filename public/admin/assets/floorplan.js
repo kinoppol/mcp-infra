@@ -260,7 +260,7 @@
   const set = k => $(`[data-fp-set="${k}"]`).value;
   const chColor = ch => CH[set('band')][ch] || '#8a5a2b';
   const opts = () => Object.fromEntries($$('[data-fp-opt]').map(i => [i.dataset.fpOpt, i.checked]));
-  let memo = new Map(), memoRev = -1, rev = 0;      // เก็บเส้นขอบที่คำนวณแล้ว ล้างเมื่อห้อง/ผนัง/แปลนเปลี่ยน
+  let gid = 0, memo = new Map(), memoRev = -1, rev = 0;      // เก็บเส้นขอบที่คำนวณแล้ว ล้างเมื่อห้อง/ผนัง/แปลนเปลี่ยน
   const scene = () => FpRf.scene(data.plans, plan(), shown(), lvl === null ? hold : [...hold, lvl]);
   function contour(sc, s, plane, o) {
     if (memoRev !== rev || memo.size > 600) { memo = new Map(); memoRev = rev; }
@@ -279,12 +279,45 @@
     for (const s of list) {
       const c = contour(sc, s, on(s), { ...o, max: false });
       if (!c) continue;
-      el('path', { d: d(c), class: 'fp-cover' + (s.f === hereFloor ? '' : ' far'), style: `--ch:${chColor(s.channel)}` }, g);
+      const id = `fpg${++gid}`, color = chColor(s.channel), far = s.f !== hereFloor;
+      if (!far) {   // ไล่สีจางออกจากตัว AP
+        const gr = el('radialGradient', { id }, g);
+        for (const [at, op] of [[0, .3], [.65, .13], [1, .05]]) el('stop', { offset: at, 'stop-color': color, 'stop-opacity': op }, gr);
+      }
+      el('path', { d: d(c), class: 'fp-cover' + (far ? ' far' : ''), style: `--ch:${color}` + (far ? '' : `;fill:url(#${id})`) }, g);
       const top = c.map(f).reduce((a, b) => b[1] < a[1] ? b : a);
-      tags.push([top[0], top[1] + 4 * k, 'ช่อง ' + s.channel]);
+      tags.push([top[0], top[1] + 4 * k, String(s.channel), color]);
     }
     return tags;
   }
+  /** เลขช่องบนขอบรัศมี — ข้ามป้ายที่จะทับป้ายอื่นหรือทับตัว AP */
+  function chTags(g, tags, k, busy) {
+    const used = busy.map(([x, y]) => [x, y, 15 * k, 15 * k]);
+    for (const [x, y0, t, color] of tags) {
+      const y = Math.max(10 * k, y0 - 4 * k), w = (t.length * 3.3 + 6) * k, h = 8 * k;
+      if (used.some(u => Math.abs(u[0] - x) < u[2] + w && Math.abs(u[1] - y) < u[3] + h)) continue;
+      used.push([x, y, w, h]);
+      const m = el('g', { class: 'fp-chtag', style: `--ch:${color}` }, g);
+      el('rect', { x: x - w, y: y - h, width: 2 * w, height: 2 * h, rx: h }, m);
+      el('text', { x, y: y + 3.7 * k, 'font-size': 10.5 * k }, m).textContent = t;
+    }
+  }
+  /** ป้ายชื่อ AP ที่ชี้หรือเลือก อยู่บนสุดของภาพ (node = สัญลักษณ์ AP) */
+  function tip(sv, node, name, sub, cls) {
+    sv.querySelector('.fp-tip.' + cls)?.remove();
+    const at = node && /translate\((\S+) (\S+)\)/.exec(node.getAttribute('transform'));
+    if (!at) return;
+    const vb = sv.viewBox.baseVal, k = vb.width / (sv.clientWidth || vb.width), g = el('g', { class: 'fp-tip ' + cls }, sv), r = el('rect', { rx: 8 }, g);
+    const t = [[name, 12.5, 'n'], [sub, 11, 's']].map(([s, z, c], i) => { const e = el('text', { y: i * 16 + 18, x: 10, 'font-size': z, class: c }, g); e.textContent = s; return e; });
+    const w = Math.max(...t.map(e => e.getComputedTextLength())) + 20, h = 43;
+    r.setAttribute('width', w); r.setAttribute('height', h);
+    const up = +at[2] - (24 + h) * k, x = Math.min(vb.width - (w + 4) * k, Math.max(4 * k, +at[1] - w * k / 2));
+    g.setAttribute('transform', `translate(${x} ${up > 4 * k ? up : +at[2] + 26 * k}) scale(${k})`);
+  }
+  const tipOf = (sv, mac, cls) => {
+    const n = mac && sv.querySelector(`[data-mac="${CSS.escape(mac)}"],[data-smac="${CSS.escape(mac)}"]`), a = n && shown().find(a => a.mac === mac), i = ap(mac);
+    tip(sv, a ? n : null, i?.name || mac, a ? `ชั้น ${fno(a)} · ช่อง ${chans(i)}` : '', cls);
+  };
   function channels() {
     const here = new Set([planId, ...scene().ids]), m = new Map(), item = (color, text) => { const s = h('span'), i = h('i'); i.style.background = color; s.append(i, text); return s; };
     for (const a of shown()) if (here.has(a.plan_id)) { const i = ap(a.mac), c = i.online && i.radios?.[set('band')]?.channel; if (c) m.set(c, (m.get(c) || 0) + 1); }
@@ -590,7 +623,7 @@
     pairs.sort((a, b) => b.s - a.s);
     const uv = s => F([X ? s.x : s.y, s.z]);
     for (const q of pairs) { const [a, b] = [uv(q.a), uv(q.b)]; el('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'fp-line ' + (q.s >= -67 ? 'bad' : 'warn'), 'stroke-width': 2 * k }, g); }
-    for (const t of tags) label(g, t[0], Math.max(12 * k, t[1]), t[2], 10 * k, 'ch');
+    chTags(g, tags, k, []);
     for (const f of sc.floors) label(g, 4 * k, Z(f.z0 + f.h / 2) + 4 * k, 'ชั้น ' + f.f + (f.plan || pls.length < 2 ? '' : ' (ไม่มีแปลน)'), 11 * k, 'fl' + (f.f === curF() ? ' on' : ''));
     for (const q of pls) for (const a of shown().filter(a => a.plan_id === q.id)) {
       const [u, d] = pos(a.x, a.y, q), near = Math.abs(d - v) <= 3 || a.mac === sel, i = ap(a.mac);
@@ -598,7 +631,7 @@
       const m = el('g', { class: 'fp-ap ' + level(a.mac) + (near ? '' : ' dim') + (a.mac === sel ? ' on' : ''), transform: `translate(${u - u0} ${Z(FpRf.floorOf(sc, q, a).z0 + FpRf.heightOf(q, a))})`, 'data-smac': a.mac }, g);
       el('circle', { r: 13 * k, class: 'hit' }, m);
       FpAp.side(m, FpAp.kind(i), k, a.mount === 'wall');
-      if (near) label(m, 0, 17 * k, i.name.length > 18 ? i.name.slice(0, 17) + '…' : i.name, 10 * k, '');
+      if (near && o.names) label(m, 0, 17 * k, i.name.length > 18 ? i.name.slice(0, 17) + '…' : i.name, 10 * k, '');
       el('title', {}, m).textContent = `${i.name} · ชั้น ${fno(a)} · ช่อง ${chans(i)} · ${a.from ? a.from.name : installText(q, { ...a, floor: null })}`;
     }
     sv.replaceChildren(g);
@@ -614,7 +647,7 @@
   function mini(c) {
     const m = $('[data-fp-mini]'), p = plan(), g = document.createDocumentFragment(), HH = H(p);
     m.setAttribute('viewBox', `0 0 ${W} ${HH}`);
-    if (p.image_type) el('image', { href: `index.php?p=planimage&id=${p.id}&v=${p.ver}`, width: W, height: HH, preserveAspectRatio: 'none' }, g);
+    if (p.image_type) el('image', { href: `index.php?p=planimage&id=${p.id}&v=${p.ver}`, width: W, height: HH, preserveAspectRatio: 'none', class: 'fp-img' }, g);
     for (const r of p.layout.rooms) el('polygon', { points: r.p.map(q => [q[0] * W, q[1] * HH].join()).join(' '), class: `fp-room ${r.k} m-${r.m}` }, g);
     for (const a of shown()) if (a.plan_id === p.id) el('circle', { cx: a.x * W, cy: a.y * HH, r: a.mac === sel ? 20 : 12, class: 'fp-pt' }, g);
     if (c) { const at = c.v * W / p.width_m; el('line', c.axis === 'x' ? { x1: 0, x2: W, y1: at, y2: at, class: 'fp-cutline' } : { y1: 0, y2: HH, x1: at, x2: at, class: 'fp-cutline' }, g); }
@@ -636,7 +669,7 @@
     const focus = document.activeElement?.closest?.('[data-mac]')?.dataset.mac;
     const X = a => a.x * W, Y = a => a.y * HH;
     const g = document.createDocumentFragment();
-    if (p.image_type) el('image', { href: `index.php?p=planimage&id=${p.id}&v=${p.ver}`, width: W, height: HH, preserveAspectRatio: 'none' }, g);
+    if (p.image_type) el('image', { href: `index.php?p=planimage&id=${p.id}&v=${p.ver}`, width: W, height: HH, preserveAspectRatio: 'none', class: 'fp-img' }, g);
     else {
       const step = [1, 5, 10, 50, 100, 500].find(s => p.width_m / s <= 40) || 1000;
       for (let x = step; x < p.width_m; x += step) el('line', { x1: x * u, x2: x * u, y1: 0, y2: HH, class: 'fp-grid' + (Math.round(x / step) % 5 ? '' : ' major') }, g);
@@ -656,10 +689,10 @@
         const x = a.x * o.width_m * u, y = a.y * o.height_m * u;
         if (x > W || y > HH) continue;
         el('circle', { cx: x, cy: y, r: 8 * k, class: 'fp-ghost', 'stroke-width': 1.5 * k }, g);
-        label(g, x, y + 21 * k, `${ap(a.mac).name} (ชั้น ${fno(a)})`, 10 * k, 'ghost');
+        label(g, x, y + 21 * k, (opt.names ? ap(a.mac).name + ' · ' : '') + `ชั้น ${fno(a)}`, 10 * k, 'ghost');
       }
     }
-    for (const t of tags) label(g, t[0], Math.max(12 * k, t[1]), t[2], 10 * k, 'ch');
+    chTags(g, tags, k, here.map(a => [X(a), Y(a)]));
     const line = (a, b, cls, txt) => {
       el('line', { x1: X(a), y1: Y(a), x2: X(b), y2: Y(b), class: 'fp-line ' + cls, 'stroke-width': 2 * k }, g);
       if (txt) label(g, (X(a) + X(b)) / 2, (Y(a) + Y(b)) / 2 + 4 * k, txt, 11 * k, 'dist');
@@ -678,6 +711,7 @@
         el('path', { d: 'M-11 16H11', transform: `rotate(${az ?? 0}) scale(${k})`, class: 'back' }, m);
       }
       FpAp.flat(m, FpAp.kind(i), k);
+      if (!opt.names) continue;
       label(m, 0, 27 * k, i.name.length > 24 ? i.name.slice(0, 23) + '…' : i.name, 11 * k, '');
       label(m, 0, 40 * k, (multi ? `ชั้น ${fno(a)} · ` : '') + chans(i), 10 * k, 'ch');
     }
@@ -702,6 +736,7 @@
     }
     svg.classList.toggle('drawing', !!ed && (ed.tool === 'room' || ed.tool === 'wall'));
     svg.replaceChildren(g);
+    if (!opt.names && !ed) tipOf(svg, sel, 'sel');
     if (focus) svg.querySelector(`[data-mac="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }
   function label(parent, x, y, text, size, cls) {
@@ -762,7 +797,7 @@
     if (o.pairs && !view3.busy) for (const q of data.analysis.problem_pairs) if (has.has(q.a_mac) && has.has(q.b_mac) && q.a_mac !== sel && q.b_mac !== sel) lines.push({ a: q.a_mac, b: q.b_mac, cls: q.issues.near ? 'bad' : 'warn', text: q.issues.near ? fmt(q.distance_m) : '' });
     const me = sel && onHere(sel);
     if (me) for (const n of neighbors(me).slice(0, 4)) lines.push({ a: sel, b: n.mac, cls: 'sel', text: fmt(n.d) });
-    view3.draw({ floors, walls: sc.walls, cur, aps, covers, lines, rooms: o.rooms, edit: canEdit, placing: mode?.type === 'place' });
+    view3.draw({ floors, walls: sc.walls, cur, aps, covers, lines, rooms: o.rooms, names: o.names, edit: canEdit, placing: mode?.type === 'place' });
   }
   const toPlan = q => { if (q.id !== planId) lvl = null; planId = q.id; store.set('plan.' + siteSel.value, planId); planSel.value = planId; };
   /** ตำแหน่งเมตรเดิมบนแปลนของอีกชั้น (แต่ละชั้นอาจกว้างไม่เท่ากัน) */
@@ -812,6 +847,13 @@
   });
 
   function putAt(x, y) { const mac = mode.mac, floor = lvl; lastLv = { plan: planId, f: floor }; sel = mac; setMode(null); place(mac, x, y, { floor }); }
+
+  // ชี้หรือ Tab ไปที่ AP = เห็นชื่อ แม้ไม่ได้เปิดตัวเลือกแสดงชื่อ
+  for (const sv of [svg, $('[data-fp-secsvg]'), $('[data-fp-3d] svg')]) {
+    const on = e => { const m = e.target.closest('[data-mac],[data-smac]'), mac = m && (m.dataset.mac || m.dataset.smac); if (!drag && !ed && !e.buttons) tipOf(sv, opts().names || mac === sel ? null : mac, 'hov'); };
+    sv.addEventListener('pointerover', on); sv.addEventListener('focusin', on);
+    for (const t of ['pointerleave', 'focusout', 'pointerdown']) sv.addEventListener(t, () => sv.querySelector('.fp-tip.hov')?.remove());
+  }
 
   // ---------- เมาส์/นิ้ว/คีย์บอร์ดบนผัง
   const at = e => { const r = svg.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };

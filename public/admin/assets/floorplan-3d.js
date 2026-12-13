@@ -129,7 +129,6 @@ const Fp3d = (box, cb) => {
     for (const { a, p } of order) {
       const near = a.f === S.cur || a.on, k = near ? 1 : .68;
       const m = el('g', { class: `fp-ap ${a.level}` + (a.on ? ' on' : '') + (near ? '' : ' far'), 'data-mac': a.mac, tabindex: 0, role: 'button', 'aria-label': `${a.name} ชั้น ${a.f} ช่อง ${a.chans}`, transform: `translate(${p[0]} ${p[1]})` }, g);
-      el('title', {}, m, `${a.name} · ชั้น ${a.f} · ช่อง ${a.chans} · สูง ${a.height.toFixed(1)} ม.`);
       el('circle', { r: 18 * k, class: 'hit' }, m);
       if (a.az !== null) {
         const t = a.az * Math.PI / 180, q = proj(a.x + Math.sin(t) * 2, a.y - Math.cos(t) * 2, a.z + lift(a.f)), dx = q[0] - p[0], dy = q[1] - p[1];
@@ -138,7 +137,7 @@ const Fp3d = (box, cb) => {
       const look = { up: Math.cos(cam.pitch), flat: Math.sin(cam.pitch) }, t = a.az * Math.PI / 180;
       const dir = (x, y) => { const [u, v] = turn(x, y, cam); return [u, v * look.flat]; };
       FpAp.solid(m, a.kind, k, a.az === null ? look : { ...look, u: dir(Math.cos(t), Math.sin(t)), n: dir(Math.sin(t), -Math.cos(t)) });
-      if (near) el('text', { y: 25, 'font-size': 11, 'stroke-width': 3, class: 'fp-label' }, m, a.name.length > 24 ? a.name.slice(0, 23) + '…' : a.name);
+      if (a.on || (near && S.names)) el('text', { y: 25, 'font-size': 11, 'stroke-width': 3, class: 'fp-label' }, m, a.name.length > 24 ? a.name.slice(0, 23) + '…' : a.name);
       if (a.on && S.edit && !a.lock && Math.cos(cam.pitch) > .2) {      // ที่จับลากขึ้น–ลง
         const v = el('g', { class: 'fp-vert', 'data-vert': a.mac, transform: 'translate(0 -42)' }, m);
         el('title', {}, v, 'ลากขึ้น–ลงเพื่อปรับความสูงหรือย้ายชั้น');

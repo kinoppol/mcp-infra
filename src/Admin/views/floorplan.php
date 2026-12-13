@@ -56,6 +56,7 @@
           <select data-fp-set="thr" aria-label="ขอบรัศมีที่ระดับสัญญาณ">
             <option value="-60">แรงมาก (−60 dBm)</option><option value="-67" selected>ใช้งานลื่น (−67 dBm)</option><option value="-75">พอต่อได้ (−75 dBm)</option><option value="-82">ยังรบกวนกันได้ (−82 dBm)</option>
           </select>
+          <label class="check small" title="ไม่เปิดก็ดูชื่อได้โดยชี้หรือกดที่ AP"><input type="checkbox" data-fp-opt="names"> ชื่อ AP</label>
           <label class="check small"><input type="checkbox" data-fp-opt="cover" checked> รัศมีสัญญาณ</label>
           <label class="check small"><input type="checkbox" data-fp-opt="max" checked> วงเทา Tx 100%</label>
           <label class="check small"><input type="checkbox" data-fp-opt="wall"> ลดทอนผ่านผนัง</label>
