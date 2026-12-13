@@ -2,6 +2,7 @@
   · มี AP ของ Omada ในอาคารเดียวกัน กดเชื่อม Omada เพื่อวางบนผังเดียวกัน
   · เปิดแท็บ อาคาร 3 มิติ เพื่อดูทุกชั้นของอาคารซ้อนกันและลากย้าย AP ได้
   · ชั้นที่ไม่มีแปลนแยก เช่น วางบนผังบริเวณ ให้เลือกชั้นที่ติดตั้งตอนวาง หรือคลิก AP แล้วเปลี่ยนชั้นที่แผงด้านขวา
+  · ผังบริเวณ (แปลนที่เว้นช่องอาคารว่าง) แสดง AP จากแปลนของทุกอาคารได้ กดวางอาคารบนผังแล้วจัดตำแหน่งครั้งเดียว
   · มีแปลนหลายชั้นหรือไฟล์ชุดแปลน (.json) ใช้ปุ่มนำเข้าไฟล์
   · แปลนที่ใช้ชื่ออาคารเดียวกันจะคิดการรบกวนข้ามชั้นให้ด้วย โดยถือว่ามุมซ้ายบนของทุกชั้นตรงกัน · รัศมีสัญญาณเป็นค่าประมาณจากกำลังส่ง ระยะทาง ผนัง และพื้น ของจริงต่างได้หลายเมตร ให้ใช้เป็นแนวทางร่วมกับผลวัดจริง
   · ถามผู้ช่วย AI ได้ เช่น "วิเคราะห์ระยะห่าง AP อาคาร 5"</p>
@@ -20,6 +21,7 @@
     <button type="button" class="btn sm sec" data-fp-edit>แก้ไขแปลน</button>
     <button type="button" class="btn sm sec" data-fp-scale>ตั้งสเกล</button>
     <button type="button" class="btn sm sec" data-fp-rooms aria-pressed="false">แก้ไขห้อง</button>
+    <button type="button" class="btn sm sec" data-fp-links title="บอกว่าแต่ละอาคารอยู่ตรงไหนบนผังบริเวณ เพื่อให้เห็น AP ของทุกอาคารพร้อมกัน" hidden>วางอาคารบนผัง</button>
     <button type="button" class="btn sm sec" data-fp-import>นำเข้าไฟล์</button>
     <button type="button" class="btn sm sec" data-fp-omada title="วาง AP ของ Omada บนผังเดียวกับ UniFi">เชื่อม Omada</button>
     <?php endif; ?>
@@ -59,6 +61,7 @@
           <label class="check small"><input type="checkbox" data-fp-opt="wall"> ลดทอนผ่านผนัง</label>
           <label class="check small"><input type="checkbox" data-fp-opt="rooms" checked> ห้องและผนัง</label>
           <label class="check small" data-fp-only="plan 3d"><input type="checkbox" data-fp-opt="pairs" checked> เส้นคู่ที่มีปัญหา</label>
+          <label class="small fp-cut" data-fp-only="plan"><span hidden data-fp-fshow>ชั้นที่แสดง <select></select></span></label>
           <label class="check small" data-fp-only="plan"><input type="checkbox" data-fp-opt="ghost"> AP ชั้นอื่น</label>
           <span class="fp-zoom" data-fp-only="plan 3d">
             <button type="button" class="iconbtn" data-fp-zoom="-1" aria-label="ย่อ">−</button>
@@ -188,6 +191,7 @@
   <?php endif; ?>
 </div>
 <script src="assets/floorplan-rf.js?v=<?= @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/floorplan-rf.js') ?>" defer></script>
+<script src="assets/floorplan-site.js?v=<?= @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/floorplan-site.js') ?>" defer></script>
 <script src="assets/floorplan-ap.js?v=<?= @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/floorplan-ap.js') ?>" defer></script>
 <script src="assets/floorplan-3d.js?v=<?= @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/floorplan-3d.js') ?>" defer></script>
 <script src="assets/floorplan.js?v=<?= @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/floorplan.js') ?>" defer></script>

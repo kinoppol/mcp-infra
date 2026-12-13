@@ -139,7 +139,7 @@ const Fp3d = (box, cb) => {
       const dir = (x, y) => { const [u, v] = turn(x, y, cam); return [u, v * look.flat]; };
       FpAp.solid(m, a.kind, k, a.az === null ? look : { ...look, u: dir(Math.cos(t), Math.sin(t)), n: dir(Math.sin(t), -Math.cos(t)) });
       if (near) el('text', { y: 25, 'font-size': 11, 'stroke-width': 3, class: 'fp-label' }, m, a.name.length > 24 ? a.name.slice(0, 23) + '…' : a.name);
-      if (a.on && S.edit && Math.cos(cam.pitch) > .2) {      // ที่จับลากขึ้น–ลง
+      if (a.on && S.edit && !a.lock && Math.cos(cam.pitch) > .2) {      // ที่จับลากขึ้น–ลง
         const v = el('g', { class: 'fp-vert', 'data-vert': a.mac, transform: 'translate(0 -42)' }, m);
         el('title', {}, v, 'ลากขึ้น–ลงเพื่อปรับความสูงหรือย้ายชั้น');
         el('rect', { x: -14, y: -19, width: 28, height: 38, rx: 14, 'stroke-width': 1.5 }, v); el('path', { d: 'M-5 -6L0 -12L5 -6M0 -12V12M-5 6L0 12L5 6' }, v);
@@ -187,7 +187,7 @@ const Fp3d = (box, cb) => {
     }
     if (!S.edit) return;
     const a = S.aps.find(q => q.mac === act.mac);
-    if (!a) return;
+    if (!a || a.lock) return;      // AP จากแปลนอาคาร แก้ที่แปลนของอาคารนั้น
     const sx = c[0] + act.dx, sy = c[1] + act.dy;
     if (!act.vert) { const [x, y] = unproj(sx, sy, a.z + lift(a.f)); cb.move(a.mac, { f: a.f, x, y }); return; }
     // แนวตั้ง: x,y คงเดิม หาชั้นที่ความสูงตรงกับเมาส์ที่สุด
@@ -200,7 +200,7 @@ const Fp3d = (box, cb) => {
     const d = act;
     if (d.type === 'pinch') { if (!touch.size) act = null; return; }
     act = null;
-    if (d.type === 'ap') { if (d.moved && S.edit) cb.drop(d.mac, cancel); else if (!cancel) cb.select(d.mac); return; }
+    if (d.type === 'ap') { if (d.moved && S.edit && !S.aps.find(q => q.mac === d.mac)?.lock) cb.drop(d.mac, cancel); else if (!cancel) cb.select(d.mac); return; }
     if (d.moved || cancel || d.pan) return;
     if (d.floor !== undefined) { cb.floor(+d.floor); return; }
     const f = S.floors.find(q => q.f === S.cur);

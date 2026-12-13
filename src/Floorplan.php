@@ -10,7 +10,7 @@ use Mcp\Admin\Store;
  * ใช้ร่วมกันทั้งหน้า admin › ผังติดตั้ง AP และ tool unifi_ap_spacing · ผังเป็นของ site ใน UniFi และเชื่อม site ของ Omada มาวางร่วมได้
  *
  * ระยะคิดจากสเกลของแปลน · แปลนที่อยู่อาคารเดียวกัน (ชื่อ building ตรงกัน) ถือว่าวางซ้อนกันโดยมุมซ้ายบนตรงกัน
- * จึงคิดระยะข้ามชั้นได้ · ต่างอาคารไม่รู้ตำแหน่งสัมพัทธ์ จึงไม่คิดระยะ
+ * จึงคิดระยะข้ามชั้นได้ · ต่างอาคารคิดระยะได้เมื่ออาคารนั้นถูกวางลงบนผังบริเวณ (แปลนที่ไม่ระบุอาคาร) แล้ว — layout.links
  */
 final class Floorplan
 {
@@ -59,7 +59,7 @@ final class Floorplan
         $r['width_m'] = $r['width_m'] === null ? null : (float)$r['width_m'];
         $r['height_m'] = $r['width_m'] === null ? null : round($r['width_m'] * $r['img_h'] / max(1, $r['img_w']), 2);
         $l = json_decode((string)($r['layout'] ?? ''), true);
-        $r['layout'] = ['rooms' => $l['rooms'] ?? [], 'walls' => $l['walls'] ?? []];
+        $r['layout'] = ['rooms' => $l['rooms'] ?? [], 'walls' => $l['walls'] ?? [], 'links' => $l['links'] ?? []];
         return $r;
     }
 
@@ -132,7 +132,7 @@ final class Floorplan
         $this->db->prepare('UPDATE mgr_floorplans SET layout=?, updated_by=?, updated_at=updated_at WHERE id=?')->execute([self::cleanLayout($json), $user, $id]);
     }
 
-    /** ตรวจและจัดรูปแบบ layout: {rooms:[{n,k,m,p:[[x,y]…]}], walls:[{m,p:[[x,y],[x,y]]}]} พิกัดเป็นสัดส่วนของแปลน */
+    /** ตรวจและจัดรูปแบบ layout: {rooms:[{n,k,m,p:[[x,y]…]}], walls:[{m,p:[[x,y],[x,y]]}], links:[{b,x,y,r}]} พิกัดเป็นสัดส่วนของแปลน · links = อาคารที่วางบนผังบริเวณ (ดู siteFrames) */
     private static function cleanLayout(string $json): string
     {
         $in = json_decode($json, true);
@@ -145,12 +145,19 @@ final class Floorplan
             }, array_values($p));
         };
         $mat = fn($m) => in_array($m, self::WALL, true) ? $m : 'brick';
-        $out = ['rooms' => [], 'walls' => []];
+        $out = ['rooms' => [], 'walls' => [], 'links' => []];
         foreach ((array)($in['rooms'] ?? []) as $r) {
             $k = $r['k'] ?? '';
             $out['rooms'][] = ['n' => mb_substr(trim((string)($r['n'] ?? '')), 0, 80), 'k' => is_string($k) && isset(self::ROOM[$k]) ? $k : 'room', 'm' => $mat($r['m'] ?? ''), 'p' => $pts($r['p'] ?? null, 3, 40)];
         }
         foreach ((array)($in['walls'] ?? []) as $w) $out['walls'][] = ['m' => $mat($w['m'] ?? ''), 'p' => $pts($w['p'] ?? null, 2, 2)];
+        foreach ((array)($in['links'] ?? []) as $k) {
+            $b = is_string($k['b'] ?? null) ? mb_substr(trim($k['b']), 0, 120) : '';
+            foreach (['x', 'y', 'r'] as $n) if (!is_numeric($k[$n] ?? null) || abs((float)$k[$n]) > 1000) throw new \InvalidArgumentException('ตำแหน่งอาคารบนผังไม่ถูกต้อง');
+            if ($b !== '') $out['links'][$b] = ['b' => $b, 'x' => round((float)$k['x'], 6), 'y' => round((float)$k['y'], 6), 'r' => round((float)$k['r'], 2)];
+        }
+        $out['links'] = array_values($out['links']);
+        if (count($out['links']) > 200) throw new \InvalidArgumentException('หนึ่งผังวางอาคารได้ไม่เกิน 200 อาคาร');
         if (count($out['rooms']) > 400 || count($out['walls']) > 800) throw new \InvalidArgumentException('หนึ่งแปลนมีได้ไม่เกิน 400 ห้อง และ 800 ผนัง');
         return json_encode($out, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
     }
@@ -287,6 +294,19 @@ final class Floorplan
     }
 
     /**
+     * ผังบริเวณที่แต่ละอาคารวางอยู่: ชื่ออาคาร → ['site' => แปลน, x, y (เมตร), r (องศา)] — สูตรเดียวกับ floorplan-site.js
+     * อาคารที่วางไว้หลายผังใช้ผังแรก
+     */
+    private static function siteFrames(array $plans): array
+    {
+        $out = [];
+        foreach ($plans as $s) if ($s['building'] === '' && $s['width_m'] !== null) foreach ($s['layout']['links'] ?? [] as $l) {
+            $out[$l['b']] ??= ['site' => $s, 'x' => $l['x'] * $s['width_m'], 'y' => $l['y'] * $s['height_m'], 'r' => deg2rad($l['r'])];
+        }
+        return $out;
+    }
+
+    /**
      * วิเคราะห์ระยะห่างของ AP ที่วางแล้ว
      * @param array $plans จาก plans()
      * @param array $placed จาก placements()
@@ -301,6 +321,7 @@ final class Floorplan
         $radius = (float)($opt['radius'] ?? 0) ?: self::RADIUS;
         if ($near >= $far) throw new \InvalidArgumentException('ระยะ "ใกล้เกินไป" ต้องน้อยกว่าระยะ "ห่างเกินไป"');
         $byId = array_column($plans, null, 'id');
+        $frames = self::siteFrames($plans);
         $pos = [];
         $noScale = [];
         foreach ($plans as $pl) if ($pl['width_m'] === null) $noScale[] = $pl['name'];
@@ -309,6 +330,12 @@ final class Floorplan
             if (!$pl || $pl['width_m'] === null) continue;
             $f = $p['floor'] ?? $pl['floor'];
             $pos[$p['mac']] = ['plan' => $pl, 'floor' => $f, 'x' => $p['x'] * $pl['width_m'], 'y' => $p['y'] * $pl['height_m'], 'z' => $f * $pl['floor_height'] + self::heightOf($pl, $p), 'install' => self::installText($pl, $p)];
+            $q = &$pos[$p['mac']];      // ตำแหน่งบนผังบริเวณ ใช้วัดระยะข้ามอาคาร
+            $fr = $pl['building'] === '' ? null : ($frames[$pl['building']] ?? null);
+            $q['site'] = $fr ? $fr['site']['id'] : ($pl['building'] === '' ? $pl['id'] : null);
+            $q['sx'] = $fr ? $fr['x'] + $q['x'] * cos($fr['r']) - $q['y'] * sin($fr['r']) : $q['x'];
+            $q['sy'] = $fr ? $fr['y'] + $q['x'] * sin($fr['r']) + $q['y'] * cos($fr['r']) : $q['y'];
+            unset($q);
         }
         $name = fn(string $m) => (string)($aps[$m]['name'] ?? $m);
         $rows = [];
@@ -324,10 +351,11 @@ final class Floorplan
             [$p, $q] = [$pos[$a], $pos[$b]];
             $same = $p['floor'] === $q['floor'];   // ชั้นเดียวกันจริง (AP บนแปลนเดียวกันอาจอยู่คนละชั้น)
             if ($p['plan']['id'] !== $q['plan']['id']) {
-                if ($p['plan']['building'] === '' || $p['plan']['building'] !== $q['plan']['building']) continue;
-                if ($p['plan']['floor'] === $q['plan']['floor']) continue;   // คนละแปลนในชั้นเดียวกัน (เช่น ปีกซ้าย/ขวา) ไม่รู้ตำแหน่งสัมพัทธ์
+                if ($p['plan']['building'] === $q['plan']['building']) {
+                    if ($p['plan']['building'] === '' || $p['plan']['floor'] === $q['plan']['floor']) continue;   // คนละแปลนในชั้นเดียวกัน (เช่น ปีกซ้าย/ขวา) ไม่รู้ตำแหน่งสัมพัทธ์
+                } elseif ($p['site'] === null || $p['site'] !== $q['site']) continue;   // คนละอาคารที่ไม่ได้อยู่บนผังบริเวณเดียวกัน
             }
-            $d = round(sqrt(($p['x'] - $q['x']) ** 2 + ($p['y'] - $q['y']) ** 2 + ($p['z'] - $q['z']) ** 2), 1);
+            $d = round(sqrt(($p['sx'] - $q['sx']) ** 2 + ($p['sy'] - $q['sy']) ** 2 + ($p['z'] - $q['z']) ** 2), 1);
             if ($same) foreach ([[$a, $b], [$b, $a]] as [$s, $t]) if ($rows[$s]['nearest_m'] === null || $d < $rows[$s]['nearest_m']) {
                 $rows[$s]['nearest_m'] = $d;
                 $rows[$s]['nearest'] = $name($t);
@@ -358,17 +386,19 @@ final class Floorplan
 
         $sum = [];
         foreach ($plans as $pl) {
-            $in = array_filter($pos, fn($p) => $p['plan']['id'] === $pl['id']);
+            $in = array_filter($pos, fn($p) => $p['plan']['id'] === $pl['id'] || $p['site'] === $pl['id']);      // ผังบริเวณนับ AP จากแปลนอาคารด้วย
+            if ($pl['building'] === '') $in = array_map(fn($p) => ['x' => $p['sx'], 'y' => $p['sy']] + $p, $in);
             $ds = [];
             foreach (array_keys($in) as $m) {
                 $v = $rows[$m]['nearest_m'];
                 if ($v === null) continue;
                 $ds[] = $v;
-                if ($v > $far) $rows[$m]['issues'][] = ['type' => 'far', 'text' => "AP ใกล้สุดห่าง $v ม. — ระหว่างทางอาจมีจุดอับสัญญาณ"];
+                if ($v > $far && $rows[$m]['plan_id'] === $pl['id']) $rows[$m]['issues'][] = ['type' => 'far', 'text' => "AP ใกล้สุดห่าง $v ม. — ระหว่างทางอาจมีจุดอับสัญญาณ"];
             }
             $sum[] = ['plan_id' => $pl['id'], 'plan' => $pl['name'], 'building' => $pl['building'], 'floor' => $pl['floor'],
                 'size_m' => $pl['width_m'] === null ? null : "{$pl['width_m']} × {$pl['height_m']}",
                 'aps' => count(array_filter($placed, fn($p) => $p['plan_id'] === $pl['id'])),
+                'aps_linked' => count(array_filter($in, fn($p) => $p['plan']['id'] !== $pl['id'])),
                 'nearest_avg_m' => $ds ? round(array_sum($ds) / count($ds), 1) : null, 'nearest_min_m' => $ds ? min($ds) : null, 'nearest_max_m' => $ds ? max($ds) : null,
                 'coverage_pct' => $in ? self::coverage($pl, $in, $radius) : null];
         }
