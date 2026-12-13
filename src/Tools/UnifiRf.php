@@ -255,6 +255,57 @@ trait UnifiRf
             'next' => 'เรียก unifi_rf_environment เพื่อดูสรุปและช่องที่แนะนำ (ใช้ได้แม้ AP ไม่ส่งผลสแกน)'];
     }
 
+    /**
+     * AP ของ site สำหรับผังติดตั้ง: ช่อง/ความกว้างจริง, จำนวน client และสัญญาณที่ AP ของเราได้ยินกันเอง
+     * @return array{aps:array<string,array>,heard:array<string,array>}
+     */
+    public function apLayoutInfo(string $c, string $ref): array
+    {
+        $aps = []; $own = []; $heard = [];
+        foreach ($this->ls($c, $ref, '/stat/device') as $d) {
+            if (($d['type'] ?? '') !== 'uap') continue;
+            $m = strtolower((string)$d['mac']); $w = []; $radios = [];
+            foreach ((array)($d['vap_table'] ?? []) as $v) $own[strtolower((string)($v['bssid'] ?? ''))] = $m;
+            foreach ((array)($d['radio_table'] ?? []) as $r) $w[self::bandOf($r['radio'] ?? '', 0)] = max(20, (int)($r['ht'] ?? 20));
+            foreach ((array)($d['radio_table_stats'] ?? []) as $r) {
+                $ch = (int)($r['channel'] ?? 0); $b = self::bandOf($r['radio'] ?? '', $ch);
+                if (!$ch || !in_array($b, ['2g', '5g'], true)) continue;
+                $radios[$b] = ['channel' => $ch, 'width' => $w[$b] ?? 20, 'block' => $b === '5g' ? self::chBlock($ch, $w[$b] ?? 20) : [$ch]];
+            }
+            $aps[$m] = ['name' => (string)(($d['name'] ?? '') ?: $m), 'model' => self::modelName($d), 'online' => (int)($d['state'] ?? 0) === 1, 'clients' => (int)($d['num_sta'] ?? 0), 'radios' => $radios];
+        }
+        try {   // ไม่มีก็วิเคราะห์ระยะได้ แค่ไม่มีสัญญาณจริงมาเทียบ
+            foreach ((array)($this->legacy($c, 'POST', '/api/s/' . rawurlencode($ref) . '/stat/rogueap', ['within' => 24])['data'] ?? []) as $r) {
+                $to = $own[strtolower((string)($r['bssid'] ?? ''))] ?? null; $by = strtolower((string)($r['ap_mac'] ?? ''));
+                if (!$to || $to === $by || !isset($r['signal'])) continue;
+                $b = self::bandOf($r['radio'] ?? '', $r['channel'] ?? 0);
+                $heard[$by][$to][$b] = max((int)$r['signal'], $heard[$by][$to][$b] ?? -200);
+            }
+        } catch (\Throwable) {}
+        return ['aps' => $aps, 'heard' => $heard];
+    }
+
+    /** ระยะห่าง AP จากผังที่วางไว้ในหน้า admin */
+    private function apSpacing(array $a): array
+    {
+        $c = $this->pick($a); [$ref, $site] = $this->siteRef($c, $a);
+        $fp = \Mcp\Floorplan::open($this->c);
+        $plans = $fp->plans($c, $ref); $placed = $fp->placements($c, $ref);
+        if (!$plans) throw new \InvalidArgumentException("site $site ยังไม่มีผังติดตั้ง — เพิ่มแปลนและวาง AP ที่หน้า admin › เครือข่าย › ผังติดตั้ง AP ก่อน");
+        $q = mb_strtolower(trim((string)($a['plan'] ?? '')));
+        if ($q !== '') {
+            $plans = array_values(array_filter($plans, fn($p) => str_contains(mb_strtolower($p['building'] . ' ' . $p['name']), $q)));
+            if (!$plans) throw new \InvalidArgumentException("ไม่พบแปลน \"{$a['plan']}\"");
+        }
+        $info = $this->apLayoutInfo($c, $ref);
+        $on = array_flip(array_column($placed, 'mac'));
+        $r = \Mcp\Floorplan::analyze($plans, $placed, $info['aps'], $info['heard'], ['near' => $a['near_m'] ?? 0, 'far' => $a['far_m'] ?? 0, 'radius' => $a['radius_m'] ?? 0]);
+        foreach ($r['aps'] as $i => $x) { unset($x['plan_id']); $x['issues'] = array_column($x['issues'], 'text'); $r['aps'][$i] = $x; }
+        foreach ($r['problem_pairs'] as $i => $x) { unset($x['a_mac'], $x['b_mac']); $x['issues'] = array_values($x['issues']); $r['problem_pairs'][$i] = $x; }
+        return ['console' => $c, 'site' => $site] + $r + ['not_placed' => array_column(array_diff_key($info['aps'], $on), 'name'),
+            'note' => 'ระยะคิดจากสเกลของแปลน ไม่คิดผนังหรือวัสดุ · เกณฑ์ใกล้/ไกลเป็นค่าประมาณทั่วไป · coverage_pct คิดจากพื้นที่ทั้งแปลน (รวมนอกห้อง) · ดูการรบกวนจริงด้วย unifi_rf_environment'];
+    }
+
     private function rfTools(): array
     {
         $one = ['console' => ['string', 'ชื่อ UniFi console: ' . implode(', ', array_keys($this->hosts)) . ' (มีตัวเดียวไม่ต้องระบุ)', false], 'site' => ['string', 'ชื่อ site', true]];
@@ -267,6 +318,11 @@ trait UnifiRf
              'description' => 'สรุปสภาพคลื่นทั้ง site และช่องที่แนะนำต่อ AP (2.4/5 GHz): ช่องปัจจุบัน, utilization, AP ข้างเคียงที่รบกวน, คะแนนความแออัดต่อช่อง — ใช้ผล RF scan ถ้ามี ไม่มีก็ประเมินจาก AP ข้างเคียงที่ได้ยิน · ไม่สั่งสแกน ไม่กระทบผู้ใช้ · ใช้ตอบ "ช่องไหนรบกวนมากสุด", "ควรตั้งช่องอะไร", "สรุปผล RF scan"',
              'params' => $one + $sel + ['band' => ['string', '2g หรือ 5g (ไม่ระบุ = ทั้งคู่)', false], 'hours' => ['integer', 'ใช้ AP ข้างเคียงที่ได้ยินย้อนหลังกี่ชั่วโมง (ค่าเริ่มต้น 24)', false]],
              'fn' => fn($a) => $this->rfEnvironment($a)],
+            ['name' => 'unifi_ap_spacing', 'write' => false,
+             'description' => 'วิเคราะห์ระยะห่างการติดตั้ง AP จากผังติดตั้ง (หน้า admin › ผังติดตั้ง AP): AP ใกล้สุดของแต่ละตัวกี่เมตร, คู่ที่ใกล้เกินไป, ห่างเกินไป/อาจมีจุดอับ, คู่ที่ใช้ช่องทับกันในระยะใกล้ (รวมข้ามชั้นในอาคารเดียวกัน), % พื้นที่ที่ครอบคลุม, AP ที่ยังไม่ได้วางบนผัง — ใช้ตอบ "AP ตัวไหนติดใกล้กันไป", "ควรเพิ่ม/ย้าย AP ตรงไหน"',
+             'params' => $one + ['plan' => ['string', 'ส่วนของชื่ออาคารหรือแปลน (ไม่ระบุ = ทุกแปลน)', false], 'near_m' => ['number', 'ใกล้กว่านี้ถือว่าใกล้เกินไป (ค่าเริ่มต้น 8)', false],
+                 'far_m' => ['number', 'AP ใกล้สุดไกลกว่านี้ถือว่าห่างเกินไป (ค่าเริ่มต้น 25)', false], 'radius_m' => ['number', 'รัศมีครอบคลุมต่อ AP ที่ใช้คิด % (ค่าเริ่มต้น 12)', false]],
+             'fn' => fn($a) => $this->apSpacing($a)],
             ['name' => 'unifi_rf_scan', 'write' => true, 'description' => 'สั่ง AP หนึ่งตัวทำ RF/spectrum scan (ใช้ 2–5 นาที ระหว่างนั้น client บน AP นั้นหลุด) แล้วดูผลด้วย unifi_rf_scan_results — ทำนอกเวลาใช้งาน · หลายตัวใช้ unifi_rf_scan_batch',
              'params' => $one + $dev,
              'preview' => function ($a) { $c = $this->pick($a); [, $d] = $this->legacyDevice($c, $a); return ['ap' => $d['name'] ?? $d['mac'], 'clients_will_drop' => (int)($d['num_sta'] ?? 0)]; },

@@ -16,7 +16,7 @@ final class App
         'login', 'logout', 'setup', 'sso', 'ssocallback', 'loginsave', 'dashboard', 'requirements', 'servers', 'server', 'serverform', 'serversave', 'serverdelete',
         'servertoggle', 'servertest', 'run', 'presets', 'mobile', 'history', 'account', 'exportjson',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest', 'network', 'netsave', 'netdelete', 'nettest', 'netcloudkey', 'netexport', 'netimport', 'tools', 'toolssave',
-        'topology', 'topodata', 'alerts', 'database', 'dbmigrate', 'dbaccept', 'dbbackup', 'update', 'updatecheck', 'updaterun',
+        'topology', 'topodata', 'floorplan', 'plandata', 'planimage', 'plansave', 'planscale', 'plandelete', 'planplace', 'alerts', 'database', 'dbmigrate', 'dbaccept', 'dbbackup', 'update', 'updatecheck', 'updaterun',
         'ai', 'aisend', 'aiapprove', 'aichatdelete', 'aiautoclear',
         'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
         'users', 'usersave', 'userdelete', 'tokencreate', 'tokendelete',
@@ -1351,6 +1351,142 @@ final class App
             error_log('[admin] topology: ' . $e);
             $this->json(['ok' => false, 'message' => $e->getMessage()]);
         }
+    }
+
+    // ================================================== ผังติดตั้ง AP (แปลน + ระยะห่าง)
+    /** ดูได้ทุกบทบาทยกเว้น guest · แก้ได้ admin และผู้ปฏิบัติงาน เฉพาะ console ที่ได้รับมอบหมาย */
+    private function pageFloorplan(): void
+    {
+        $sites = array_values(array_filter(Topology::sources($this->cfg, fn(string $t, string $n) => $t === 'unifi' && $this->netAllowed($t, $n)), fn($s) => substr_count($s['id'], ':') >= 2));
+        $this->render('floorplan', ['title' => 'ผังติดตั้ง AP', 'sites' => $sites, 'canEdit' => Access::canWrite($this->me)]);
+    }
+
+    private function floorplans(): \Mcp\Floorplan
+    {
+        return new \Mcp\Floorplan($this->store()->db);
+    }
+
+    /** แปลนตาม id ที่ผู้ใช้มีสิทธิ์ */
+    private function myPlan(int $id): array
+    {
+        $p = $this->floorplans()->plan($id);
+        if (!$p || !$this->netAllowed('unifi', $p['console'])) throw new \InvalidArgumentException('ไม่พบแปลนนี้ หรือไม่มีสิทธิ์');
+        return $p;
+    }
+
+    /** ข้อมูลทั้งหน้าของ site: แปลน ตำแหน่ง AP และผลวิเคราะห์ (ข้อมูล AP จาก controller เก็บ cache 5 นาที) */
+    private function planState(string $console, string $ref, bool $fresh = false): array
+    {
+        $f = $this->root . '/logs/planaps-' . substr(hash('sha256', "$console\0$ref"), 0, 16) . '.json';
+        $c = is_file($f) ? json_decode((string)@file_get_contents($f), true) : null;
+        $err = '';
+        if ($fresh || !is_array($c) || time() - (int)($c['at'] ?? 0) > 300) {
+            try {
+                $c = ['at' => time()] + (new \Mcp\Tools\Unifi($this->cfg))->apLayoutInfo($console, $ref);
+                @file_put_contents($f, json_encode($c, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
+            } catch (\Throwable $e) { $err = mb_substr($e->getMessage(), 0, 200); }   // ใช้ข้อมูลเดิม (ถ้ามี)
+        }
+        $plans = $this->floorplans()->plans($console, $ref);
+        $placed = $this->floorplans()->placements($console, $ref);
+        $opt = [];
+        foreach (['near', 'far', 'radius'] as $k) $opt[$k] = max(0, min(500, (float)($_POST[$k] ?? 0)));
+        return ['plans' => $plans, 'placed' => $placed, 'aps' => (object)($c['aps'] ?? []), 'at' => $c['at'] ?? 0, 'apError' => $err,
+            'analysis' => \Mcp\Floorplan::analyze($plans, $placed, $c['aps'] ?? [], $c['heard'] ?? [], $opt)];
+    }
+
+    /** @param callable():array $fn */
+    private function planJson(bool $write, callable $fn): never
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') $this->json(['ok' => false, 'message' => 'ต้องเรียกแบบ POST']);   // CSRF ตรวจเฉพาะ POST
+        if ($write && !Access::canWrite($this->me)) $this->json(['ok' => false, 'message' => 'บัญชีนี้ดูได้อย่างเดียว']);
+        session_write_close();
+        @set_time_limit(90);
+        try {
+            $r = $fn();
+        } catch (\InvalidArgumentException $e) {
+            $r = ['ok' => false, 'message' => $e->getMessage()];
+        } catch (\Throwable $e) {
+            error_log('[admin] floorplan: ' . $e);
+            $r = ['ok' => false, 'message' => $e->getMessage()];
+        }
+        $this->json($r + ['ok' => true]);
+    }
+
+    /** site=unifi:console:ref → [console, ref] (ตรวจสิทธิ์แล้ว) */
+    private function planSite(): array
+    {
+        $p = explode(':', (string)($_POST['site'] ?? ''), 3);
+        if (count($p) !== 3 || $p[0] !== 'unifi' || $p[2] === '' || !isset(\Mcp\Tools\Unifi::hosts($this->cfg)[$p[1]]) || !$this->netAllowed('unifi', $p[1])) {
+            throw new \InvalidArgumentException('ไม่พบ site นี้ หรือไม่มีสิทธิ์');
+        }
+        return [$p[1], $p[2]];
+    }
+
+    private function pagePlanData(): never
+    {
+        $this->planJson(false, function () {
+            [$c, $ref] = $this->planSite();
+            return $this->planState($c, $ref, !empty($_POST['fresh']));
+        });
+    }
+
+    private function pagePlanImage(): never
+    {
+        session_write_close();
+        try { $p = $this->myPlan((int)($_GET['id'] ?? 0)); } catch (\InvalidArgumentException) { $p = null; }
+        if (!$p || !$p['image']) { http_response_code(404); exit; }
+        header('Content-Type: ' . $p['image_type']);
+        header('Cache-Control: private, max-age=604800');   // URL มีเลขเวอร์ชัน
+        echo base64_decode($p['image']);
+        exit;
+    }
+
+    private function pagePlanSave(): never
+    {
+        $this->planJson(true, function () {
+            $id = (int)($_POST['id'] ?? 0);
+            if ($id) { $p = $this->myPlan($id); [$c, $ref] = [$p['console'], $p['site_ref']]; } else [$c, $ref] = $this->planSite();
+            $up = $_FILES['image'] ?? null;
+            $img = null;
+            if ($up && $up['error'] !== UPLOAD_ERR_NO_FILE) {
+                if ($up['error'] !== UPLOAD_ERR_OK || !is_uploaded_file($up['tmp_name'])) throw new \InvalidArgumentException('อัปโหลดรูปไม่สำเร็จ (รหัส ' . $up['error'] . ') — รูปอาจใหญ่เกิน upload_max_filesize');
+                $img = (string)file_get_contents($up['tmp_name']);
+            }
+            $id = $this->floorplans()->save($id, $c, $ref, $_POST, $img, (string)$this->me['username']);
+            $this->store()->log((string)$this->me['username'], 'floorplan_save', "#$id " . ($_POST['name'] ?? ''));
+            return ['id' => $id] + $this->planState($c, $ref);
+        });
+    }
+
+    private function pagePlanScale(): never
+    {
+        $this->planJson(true, function () {
+            $p = $this->myPlan((int)($_POST['id'] ?? 0));
+            $this->floorplans()->setWidth($p['id'], (float)($_POST['width_m'] ?? 0), (string)$this->me['username']);
+            return $this->planState($p['console'], $p['site_ref']);
+        });
+    }
+
+    private function pagePlanDelete(): never
+    {
+        $this->planJson(true, function () {
+            $p = $this->myPlan((int)($_POST['id'] ?? 0));
+            $this->floorplans()->delete($p['id']);
+            $this->store()->log((string)$this->me['username'], 'floorplan_delete', "#{$p['id']} {$p['name']}");
+            return $this->planState($p['console'], $p['site_ref']);
+        });
+    }
+
+    /** วาง/ย้าย AP (remove=1 = เอาออกจากผัง) */
+    private function pagePlanPlace(): never
+    {
+        $this->planJson(true, function () {
+            $p = $this->myPlan((int)($_POST['id'] ?? 0));
+            $mac = (string)($_POST['mac'] ?? '');
+            if (!empty($_POST['remove'])) $this->floorplans()->unplace($p['console'], $mac);
+            else $this->floorplans()->place($p, $mac, (float)($_POST['x'] ?? 0), (float)($_POST['y'] ?? 0));
+            return $this->planState($p['console'], $p['site_ref']);
+        });
     }
 
     // ================================================== เปิด/ปิด tool (DISABLED_TOOLS ใน config.php)

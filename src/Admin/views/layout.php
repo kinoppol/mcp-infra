@@ -7,7 +7,7 @@ $cur = $alias[$cur] ?? $cur;
 $nav = [
     'dashboard' => ['ภาพรวม',      ['dashboard' => 'แดชบอร์ด', 'history' => 'ประวัติการทำงาน']],
     'ai'        => ['ผู้ช่วย AI',    ['ai' => 'สนทนา', 'aiproviders' => 'ผู้ให้บริการ / โมเดล']],
-    'network'   => ['เครือข่าย',     ['network' => 'อุปกรณ์เครือข่าย', 'topology' => 'ผังเครือข่าย']],
+    'network'   => ['เครือข่าย',     ['network' => 'อุปกรณ์เครือข่าย', 'topology' => 'ผังเครือข่าย', 'floorplan' => 'ผังติดตั้ง AP']],
     'proxmox'   => ['Proxmox',     ['proxmox' => 'เครื่อง Proxmox']],
     'servers'   => ['MCP Server',  ['servers' => 'เซิร์ฟเวอร์', 'tools' => 'เปิด/ปิด tool', 'presets' => 'เทมเพลต', 'mobile' => 'เชื่อม Claude มือถือ']],
     'users'     => ['ระบบ',        ['users' => 'ผู้ใช้งาน', 'requirements' => 'ตรวจ Package', 'database' => 'ฐานข้อมูล', 'update' => 'อัปเดตระบบ', 'account' => 'บัญชีของฉัน']],
