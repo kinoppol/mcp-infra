@@ -1,5 +1,6 @@
 'use strict';
-/* ผังติดตั้ง AP: วาง AP บนแปลน ตั้งสเกล แล้วแสดงระยะห่าง (ผลวิเคราะห์คำนวณที่เซิร์ฟเวอร์ — src/Floorplan.php) */
+/* ผังติดตั้ง AP: วาง AP บนแปลน ตั้งสเกล แก้ห้อง/ผนัง แล้วแสดงระยะห่างและรัศมีสัญญาณ
+   ผลวิเคราะห์ระยะคำนวณที่เซิร์ฟเวอร์ (src/Floorplan.php) · แบบจำลองสัญญาณอยู่ที่ floorplan-rf.js */
 (() => {
   const root = document.querySelector('[data-fp]');
   if (!root) return;
@@ -34,6 +35,7 @@
     return o;
   }
   async function call(page, d, busy) {
+    if (saveId) await flush();   // ห้องที่เพิ่งแก้ต้องถึงเซิร์ฟเวอร์ก่อน เพราะคำตอบจะมาแทนข้อมูลในหน้า
     const my = ++seq;
     status.className = 'small muted fp-status'; status.textContent = busy;
     let r;
@@ -41,7 +43,7 @@
     catch (e) { r = { ok: false, message: e.message }; }
     if (my !== seq) return r;   // มีคำขอใหม่กว่าแล้ว — ใช้ผลของคำขอนั้นแทน
     if (!r.ok) { status.className = 'small errtext fp-status'; status.textContent = r.message || 'ผิดพลาด'; return r; }
-    data = r;
+    data = r; rev++;
     if (Array.isArray(data.aps)) data.aps = {};
     if (r.id) planId = r.id;
     if (!plan()) planId = data.plans[0]?.id || 0;
@@ -53,19 +55,21 @@
     return r;
   }
   function loadSite(fresh) {
-    planId = +(store.get('plan.' + siteSel.value) || 0); sel = null; setMode(null);
+    if (ed) editRooms(false);
+    planId = +(store.get('plan.' + siteSel.value) || 0); sel = null; cut = null; setMode(null);
     return call('plandata', fresh ? { fresh: 1 } : {}, 'กำลังโหลด…');
   }
-  async function place(mac, x, y) {
-    const old = data.placed, oldPlan = planId;
-    data.placed = old.filter(p => p.mac !== mac).concat({ mac, plan_id: planId, x, y });   // ขยับให้เห็นทันที แล้วรอผลวิเคราะห์
+  async function place(mac, x, y, how = {}) {
+    const old = data.placed, oldPlan = planId, was = old.find(p => p.mac === mac) || { place: '', mount: 'ceiling', height_m: null, azimuth: null };
+    data.placed = old.filter(p => p.mac !== mac).concat({ ...was, ...how, mac, plan_id: planId, x, y });   // ขยับให้เห็นทันที แล้วรอผลวิเคราะห์
     draw();
-    const r = await call('planplace', { id: planId, mac, x: x.toFixed(6), y: y.toFixed(6) }, 'กำลังบันทึก…');
+    const r = await call('planplace', { id: planId, mac, x: x.toFixed(6), y: y.toFixed(6), ...Object.fromEntries(Object.entries(how).map(([k, v]) => [k, v ?? ''])) }, 'กำลังบันทึก…');
     if (!r.ok && oldPlan === planId) { data.placed = old; render(); }
   }
 
   // ---------- โหมด (วาง AP / ตั้งสเกล)
   function setMode(m) {
+    if (m && ed) editRooms(false);
     mode = m;
     const box = $('[data-fp-hint]');
     box.hidden = !m;
@@ -80,21 +84,23 @@
     const has = data.plans.length > 0;
     $('[data-fp-empty]').hidden = has; $('[data-fp-main]').hidden = !has;
     planSel.hidden = !has;
-    for (const s of ['[data-fp-edit]', '[data-fp-scale]']) if ($(s)) $(s).hidden = !has;
+    for (const s of ['[data-fp-edit]', '[data-fp-scale]', '[data-fp-rooms]', '[data-fp-export]']) if ($(s)) $(s).hidden = !has;
     planSel.replaceChildren(...data.plans.map(p => {
       const o = new Option((p.building && !p.name.includes(p.building) ? p.building + ' · ' : '') + p.name + ` (${data.placed.filter(a => a.plan_id === p.id).length} AP)`, p.id);
       o.selected = p.id === planId; return o;
     }));
     if (!has) return;
     if (sel && !data.placed.some(p => p.mac === sel && p.plan_id === planId)) sel = null;
-    stats(); list(); draw(); side(); table();
+    stats(); list(); draw(); side(); table(); channels();
+    if (ed) edPanel();
   }
 
   function stats() {
     const s = data.analysis.plans.find(p => p.plan_id === planId), macs = new Set(data.placed.filter(p => p.plan_id === planId).map(p => p.mac));
     const bad = data.analysis.problem_pairs.filter(p => macs.has(p.a_mac) || macs.has(p.b_mac)).length;
+    const cv = coverage();
     const items = [['AP ในแปลน', s.aps], ['ขนาด', s.size_m ? s.size_m + ' ม.' : 'ยังไม่ตั้งสเกล'], ['ห่างกันเฉลี่ย', s.nearest_avg_m !== null ? fmt(s.nearest_avg_m) : '–'],
-      ['ใกล้สุด – ไกลสุด', s.nearest_min_m !== null ? `${s.nearest_min_m} – ${s.nearest_max_m} ม.` : '–'], [`พื้นที่ในรัศมี ${data.analysis.criteria.radius_m} ม.`, s.coverage_pct !== null ? s.coverage_pct + '%' : '–'], ['คู่ที่ควรตรวจ', bad]];
+      ['ใกล้สุด – ไกลสุด', s.nearest_min_m !== null ? `${s.nearest_min_m} – ${s.nearest_max_m} ม.` : '–'], [`พื้นที่ที่ได้ ≥ ${set('thr').replace('-', '−')} dBm (${FpRf.BANDS[set('band')].label})`, cv !== null ? cv + '%' : '–'], ['คู่ที่ควรตรวจ', bad]];
     $('[data-fp-stats]').replaceChildren(...items.map(([k, v]) => { const d = h('div'); d.append(h('b', '', String(v)), h('span', '', k)); return d; }));
   }
 
@@ -118,6 +124,16 @@
     const a = ap(sel), r = row(sel), near = neighbors(me).slice(0, 5), mac = sel;
     const close = h('button', 'iconbtn fp-x', '×'); close.type = 'button'; close.setAttribute('aria-label', 'ปิด'); close.onclick = () => { sel = null; draw(); side(); };
     box.replaceChildren(h('b', '', a.name), close, h('p', 'small muted', a.missing ? 'ไม่พบ AP นี้ใน controller แล้ว' : `${a.model ? a.model + ' · ' : ''}ช่อง ${chans(a)} · ${a.online ? a.clients + ' ผู้ใช้' : 'ออฟไลน์'}`));
+    for (const b of ['2g', '5g']) { const x = a.online && a.radios?.[b]; if (x?.tx) box.append(h('p', 'small', `${FpRf.BANDS[b].label}: ส่ง ${x.tx} จากสูงสุด ${x.tx_max} dBm` + (x.tx_est ? ` (ประมาณจากโหมด ${x.tx_mode})` : ''))); }
+    box.append(h('p', 'small', 'ติดตั้ง: ' + installText(p, me)));
+    if (canEdit) {
+      const put = how => place(mac, me.x, me.y, how), f = h('div', 'fp-inst'), l = h('label', '', 'สูงจากพื้น (ม.)'), i = h('input');
+      Object.assign(i, { type: 'number', min: 0, max: 60, step: .1, value: me.height_m ?? '', placeholder: FpRf.heightOf(p, me).toFixed(1) });
+      i.onchange = () => put({ height_m: i.value === '' ? null : +i.value }); l.append(i);
+      f.append(select('ตำแหน่ง', [['', 'ตามห้องบนแปลน'], ...Object.entries(PLACE)], me.place, v => put({ place: v })), select('ติดแบบ', [['ceiling', 'ติดเพดาน'], ['wall', 'ติดผนัง']], me.mount, v => put({ mount: v })), l);
+      if (me.mount === 'wall') f.append(select('หันหน้าไปทาง', [['', 'ออกจากผนังที่ใกล้สุด'], ...DIRS.map((d, n) => [n * 45, d + 'ของแปลน'])], me.azimuth ?? '', v => put({ azimuth: v === '' ? null : +v })));
+      box.append(f);
+    }
     if (!p.width_m) box.append(h('p', 'small errtext', 'ยังไม่ได้ตั้งสเกล จึงยังบอกระยะไม่ได้'));
     else if (near.length) {
       const t = h('ul', 'fp-near');
@@ -137,7 +153,7 @@
     const rows = data.analysis.aps.filter(r => r.plan_id === planId), p = plan();
     const body = $('[data-fp-rows]');
     if (!rows.length) {
-      const td = h('td', 'muted', p.width_m ? 'ยังไม่ได้วาง AP ในแปลนนี้' : 'ยังไม่ได้ตั้งสเกล — กด "ตั้งสเกล" แล้วคลิกสองจุดที่รู้ระยะจริง'); td.colSpan = 4;
+      const td = h('td', 'muted', p.width_m ? 'ยังไม่ได้วาง AP ในแปลนนี้' : 'ยังไม่ได้ตั้งสเกล — กด "ตั้งสเกล" แล้วคลิกสองจุดที่รู้ระยะจริง'); td.colSpan = 5;
       const tr = h('tr'); tr.append(td); body.replaceChildren(tr); return;
     }
     body.replaceChildren(...rows.map(r => {
@@ -146,16 +162,306 @@
       c1.append(b); if (!r.online) c1.append(' ', h('span', 'tag', 'ออฟไลน์'));
       if (r.issues.length) for (const i of r.issues) c4.append(h('p', 'fp-issue ' + i.type, i.text));
       else c4.append(h('span', 'muted', r.nearest_m === null ? 'มี AP ตัวเดียวในแปลน' : 'ระยะเหมาะสม'));
-      tr.append(c1, h('td', 'mono', chans(ap(r.mac))), h('td', '', r.nearest_m === null ? '–' : `${fmt(r.nearest_m)} (${r.nearest})`), c4);
+      tr.append(c1, h('td', '', installText(p, data.placed.find(a => a.mac === r.mac) || { x: -1, y: -1 })), h('td', 'mono', chans(ap(r.mac))), h('td', '', r.nearest_m === null ? '–' : `${fmt(r.nearest_m)} (${r.nearest})`), c4);
       return tr;
     }));
+  }
+
+  // ---------- รัศมีสัญญาณ (แบบจำลองอยู่ใน floorplan-rf.js)
+  // สีตามช่อง: ช่องหลักของแต่ละคลื่นมีสีประจำ ช่องอื่นใช้สีเดียวกันหมดและอ่านจากเลขช่องที่ขอบรัศมี
+  const CH = { '2g': { 1: '#257de0', 6: '#f47230', 11: '#00b894', 3: '#f2a600', 9: '#6a4ce2', 13: '#ec4647' },
+    '5g': { 36: '#257de0', 40: '#f47230', 44: '#00b894', 48: '#f2a600', 149: '#ee7fac', 153: '#008a17', 157: '#6a4ce2', 161: '#ec4647' } };
+  const set = k => $(`[data-fp-set="${k}"]`).value;
+  const chColor = ch => CH[set('band')][ch] || '#8a5a2b';
+  const opts = () => Object.fromEntries($$('[data-fp-opt]').map(i => [i.dataset.fpOpt, i.checked]));
+  let memo = new Map(), memoRev = -1, rev = 0;      // เก็บเส้นขอบที่คำนวณแล้ว ล้างเมื่อห้อง/ผนัง/แปลนเปลี่ยน
+  const scene = () => FpRf.scene(data.plans, plan());
+  function contour(sc, s, plane, o) {
+    if (memoRev !== rev || memo.size > 600) { memo = new Map(); memoRev = rev; }
+    const key = [planId, s.plan, s.x, s.y, s.z, s.face, s.i, o.max ? s.max : s.tx, s.gain, plane.z, plane.axis, plane.at, set('thr'), set('env'), o.wall, o.slab].join();
+    if (!memo.has(key)) memo.set(key, FpRf.contour(sc, s, plane, +set('thr'), { wall: o.wall, slab: o.slab, max: o.max, env: set('env') }));
+    return memo.get(key);
+  }
+  const sources = (sc, ids) => data.placed.filter(a => ids.has(a.plan_id)).map(a => FpRf.source(sc, data.plans.find(p => p.id === a.plan_id), a, ap(a.mac), set('band'))).filter(Boolean);
+  /** วาดรัศมีของทุกแหล่ง: วงเทา (Tx 100%) อยู่ล่างสุด แล้วจึงวงสีตามช่อง — f แปลงเมตรเป็นหน่วยของภาพ คืนป้ายช่องไว้วาดทีหลัง */
+  function covers(g, sc, list, plane, o, f, k, hereFloor) {
+    const d = pts => 'M' + pts.map(p => f(p).map(n => n.toFixed(2)).join(' ')).join('L') + 'Z', tags = [];
+    if (o.max) for (const s of list) if (s.max > s.tx) {
+      const c = contour(sc, s, plane, { ...o, max: true });
+      if (c) el('path', { d: d(c), class: 'fp-max' }, g);
+    }
+    for (const s of list) {
+      const c = contour(sc, s, plane, { ...o, max: false });
+      if (!c) continue;
+      el('path', { d: d(c), class: 'fp-cover' + (s.f === hereFloor ? '' : ' far'), style: `--ch:${chColor(s.channel)}` }, g);
+      const top = c.map(f).reduce((a, b) => b[1] < a[1] ? b : a);
+      tags.push([top[0], top[1] + 4 * k, 'ช่อง ' + s.channel]);
+    }
+    return tags;
+  }
+  function channels() {
+    const here = new Set([planId, ...scene().ids]), m = new Map(), item = (color, text) => { const s = h('span'), i = h('i'); i.style.background = color; s.append(i, text); return s; };
+    for (const a of data.placed) if (here.has(a.plan_id)) { const i = ap(a.mac), c = i.online && i.radios?.[set('band')]?.channel; if (c) m.set(c, (m.get(c) || 0) + 1); }
+    $('[data-fp-chans]').replaceChildren(h('b', '', FpRf.BANDS[set('band')].label), ...[...m].sort((a, b) => a[0] - b[0]).map(([c, n]) => item(chColor(c), `ช่อง ${c} (${n} ตัว)`)),
+      m.size ? item('#cbd5e1', 'ถ้าส่ง Tx 100%') : h('span', '', 'ยังไม่มี AP ออนไลน์ที่ส่งคลื่นนี้'));
+  }
+  /** % ของพื้นที่ (เฉพาะในห้อง/ทางเดินถ้าวาดไว้) ที่สัญญาณถึงระดับที่เลือก */
+  function coverage() {
+    const p = plan(), sc = p.width_m && scene(), src = sc ? sources(sc, new Set([p.id])) : [];
+    if (!src.length) return null;
+    const o = { wall: opts().wall, env: set('env') }, z = FpRf.floorOf(sc, p).z0 + FpRf.RX, nx = 60, ny = Math.max(6, Math.round(nx * p.height_m / p.width_m)), thr = +set('thr');
+    const rooms = p.layout.rooms.filter(r => r.k !== 'open'), far = src.map(s => FpRf.reach(s, thr, o));
+    const own = src.map((s, n) => o.wall ? { ...sc, walls: FpRf.near(sc.walls, s, far[n], [Math.min(s.z, z), Math.max(s.z, z)]) } : sc);
+    let all = 0, hit = 0;
+    for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+      const u = (i + .5) / nx, v = (j + .5) / ny;
+      if (rooms.length && !rooms.some(r => inside(r.p, u, v))) continue;
+      all++;
+      const x = u * p.width_m, y = v * p.height_m;
+      if (src.some((s, n) => Math.hypot(x - s.x, y - s.y) <= far[n] && FpRf.rssi(own[n], s, x, y, z, o) >= thr)) hit++;
+    }
+    return all ? Math.round(100 * hit / all) : null;
+  }
+
+  // ---------- ห้องและจุดติดตั้ง
+  const ROOM = { room: 'ห้อง', corridor: 'ทางเดิน/ระเบียง', stair: 'บันได', building: 'อาคาร', open: 'พื้นที่โล่ง' };
+  const PLACE = { room: 'ในห้อง', corridor: 'ระเบียง/ทางเดินหน้าห้อง', outdoor: 'นอกอาคาร' };
+  const DIRS = ['ด้านบน', 'มุมขวาบน', 'ด้านขวา', 'มุมขวาล่าง', 'ด้านล่าง', 'มุมซ้ายล่าง', 'ด้านซ้าย', 'มุมซ้ายบน'];
+  function inside(p, x, y) {
+    let c = false;
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i][1] > y) !== (p[j][1] > y) && x < (p[j][0] - p[i][0]) * (y - p[i][1]) / (p[j][1] - p[i][1]) + p[i][0]) c = !c;
+    return c;
+  }
+  const area = p => Math.abs(p.reduce((s, a, i) => { const b = p[(i + 1) % p.length]; return s + a[0] * b[1] - b[0] * a[1]; }, 0));
+  const roomAt = (p, x, y) => p.layout.rooms.filter(r => inside(r.p, x, y)).sort((a, b) => area(a.p) - area(b.p))[0] || null;
+  const placeOf = (p, a) => a.place || { corridor: 'corridor', room: 'room' }[roomAt(p, a.x, a.y)?.k] || '';
+  const installText = (p, a) => [roomAt(p, a.x, a.y)?.n, PLACE[placeOf(p, a)], a.mount === 'wall' ? 'ติดผนัง' : 'ติดเพดาน'].filter(Boolean).join(' · ');
+
+  function drawRooms(g, p, k, HH, edit) {
+    const P = q => [q[0] * W, q[1] * HH];
+    p.layout.rooms.forEach((r, i) => {
+      const on = edit && ed.sel?.k === 'room' && ed.sel.i === i;
+      el('polygon', { points: r.p.map(q => P(q).join()).join(' '), class: `fp-room ${r.k} m-${r.m}` + (on ? ' on' : ''), ...(edit ? { 'data-room': i } : {}) }, g);
+    });
+    p.layout.walls.forEach((w, i) => {
+      const [a, b] = w.p.map(P), on = edit && ed.sel?.k === 'wall' && ed.sel.i === i, at = { x1: a[0], y1: a[1], x2: b[0], y2: b[1] };
+      el('line', { ...at, class: `fp-wall m-${w.m}` + (on ? ' on' : '') }, g);
+      if (edit) el('line', { ...at, class: 'fp-wallhit', 'stroke-width': 14 * k, 'data-wall': i }, g);
+    });
+    for (const r of p.layout.rooms) {
+      if (!r.n) continue;
+      const q = r.p.map(P), xs = q.map(a => a[0]), ys = q.map(a => a[1]), w = Math.max(...xs) - Math.min(...xs), top = Math.min(...ys), hh = Math.max(...ys) - top;
+      const size = Math.min(12 * k, w / Math.max(3, r.n.length * .56), hh * .7);      // ย่อให้พอดีห้อง เล็กเกินอ่านไม่ได้ก็ไม่วาด
+      if (size < 6 * k && !edit) continue;
+      label(g, xs.reduce((a, b) => a + b, 0) / q.length, top + hh * .24 + size * .5, r.n, Math.max(size, 6 * k), 'room');
+    }
+  }
+
+  // ---------- แก้ไขห้อง/ผนัง (บันทึกอัตโนมัติ)
+  let ed = null, edDrag = null, saveT = 0, saveId = 0;      // ed: {tool:'select'|'room'|'wall', sel:{k,i}|null, hist:[]}
+  const snap = () => { ed.hist.push(JSON.stringify(plan().layout)); if (ed.hist.length > 60) ed.hist.shift(); };
+  function changed(rebuild = true) { rev++; saveId = planId; clearTimeout(saveT); saveT = setTimeout(flush, 500); draw(); if (rebuild) edPanel(); }
+  async function flush() {
+    clearTimeout(saveT);
+    const p = data?.plans.find(p => p.id === saveId); saveId = 0;
+    if (!p) return;
+    status.className = 'small muted fp-status'; status.textContent = 'กำลังบันทึก…';
+    let r; try { r = await post('planlayout', { id: p.id, layout: JSON.stringify(p.layout) }); } catch (e) { r = { ok: false, message: e.message }; }
+    if (!r.ok) status.className = 'small errtext fp-status';
+    status.textContent = r.ok ? 'บันทึกห้องแล้ว' : 'บันทึกห้องไม่ได้: ' + r.message;
+  }
+  function editRooms(on) {
+    if (!on && saveId) flush();
+    ed = on ? { tool: 'select', sel: null, hist: [] } : null; edDrag = null; sel = null; mode = null;
+    $('[data-fp-hint]').hidden = true; svg.classList.remove('picking');
+    const b = $('[data-fp-rooms]');
+    if (b) { b.setAttribute('aria-pressed', !!on); b.textContent = on ? 'แก้ไขห้องเสร็จแล้ว' : 'แก้ไขห้อง'; b.classList.toggle('sec', !on); }
+    $('[data-fp-ed]').hidden = !on; $('[data-fp-unplaced]').hidden = !!on;
+    if (data && plan()) { if (on) edPanel(); side(); list(); draw(); if (!on) { stats(); table(); } }
+  }
+  const button = (text, cls, fn) => { const b = h('button', cls, text); b.type = 'button'; b.onclick = fn; return b; };
+  function select(label, items, value, fn) {
+    const l = h('label', '', label), s = h('select');
+    for (const [v, t] of items) s.append(new Option(t, v, false, String(v) === String(value)));
+    s.onchange = () => fn(s.value); l.append(s); return l;
+  }
+  function edPanel(focus) {
+    if (ed.plan !== planId) { ed.plan = planId; ed.hist = []; ed.sel = null; }      // ประวัติเลิกทำเป็นของแปลนเดียว ห้ามข้ามแปลน
+    const box = $('[data-fp-ed]'), L = plan().layout, s = ed.sel, it = s && (s.k === 'room' ? L.rooms : L.walls)[s.i], keep = box.querySelector('.fp-rooms')?.scrollTop || 0;
+    const tools = h('div', 'fp-seg');
+    for (const [t, n] of [['select', 'เลือก/ขยับ'], ['room', 'เพิ่มห้อง'], ['wall', 'เพิ่มผนัง']]) {
+      const b = button(n, '', () => { ed.tool = t; ed.sel = null; edPanel(); draw(); }); b.setAttribute('aria-pressed', ed.tool === t); tools.append(b);
+    }
+    const tip = { select: 'คลิกห้องเพื่อเลือก ลากเพื่อย้าย ลากจุดมุมเพื่อปรับขนาด', room: 'ลากบนแปลนจากมุมหนึ่งไปมุมตรงข้าม', wall: 'ลากบนแปลนจากหัวถึงท้ายผนัง' }[ed.tool];
+    box.replaceChildren(h('b', '', 'ห้องและผนัง'), tools, h('p', 'small muted', tip));
+    if (it) {
+      const f = h('div', 'fp-edsel'), mats = Object.entries(FpRf.WALL).map(([k, v]) => [k, v[0] + (v[1] ? ` (−${v[1]}/−${v[2]} dB)` : '')]);
+      if (s.k === 'room') {
+        const l = h('label', '', 'ชื่อห้อง'), i = h('input'); i.value = it.n; i.maxLength = 80; i.placeholder = 'เช่น 733 หรือ งานสื่อ';
+        i.onfocus = snap; i.oninput = () => { it.n = i.value; const o = box.querySelector(`[data-ri="${s.i}"]`); if (o) o.value = i.value; changed(false); };
+        l.append(i); f.append(l, select('ชนิดพื้นที่', Object.entries(ROOM), it.k, v => { snap(); it.k = v; if (v === 'open' || v === 'corridor') it.m = 'none'; changed(); }));
+        if (focus) setTimeout(() => i.focus());
+      }
+      f.append(select(s.k === 'room' ? 'ผนังรอบห้อง' : 'วัสดุผนัง', mats, it.m, v => { snap(); it.m = v; changed(); }), button(s.k === 'room' ? 'ลบห้องนี้' : 'ลบผนังนี้', 'btn sm danger', edDelete));
+      box.append(f);
+    }
+    const undo = button('เลิกทำ', 'btn sm sec', edUndo); undo.disabled = !ed.hist.length; box.append(undo);
+    const others = data.plans.filter(p => p.id !== planId && p.layout.rooms.length + p.layout.walls.length);
+    if (others.length && !L.rooms.length) box.append(select('คัดลอกห้องจากแปลนอื่น', [['', 'เลือกแปลน…'], ...others.map(p => [p.id, p.name])], '', v => { if (v) copyFrom(others.find(p => p.id === +v)); }));
+    if (!L.rooms.length) return;
+    const ul = h('div', 'fp-rooms');
+    L.rooms.forEach((r, i) => {
+      const inp = h('input'); inp.value = r.n; inp.maxLength = 80; inp.placeholder = 'ยังไม่มีชื่อ'; inp.dataset.ri = i; inp.setAttribute('aria-label', 'ชื่อห้องที่ ' + (i + 1));
+      const me = s?.k === 'room' && s.i === i;
+      if (me) inp.className = 'on';
+      inp.onfocus = () => { if (me) { snap(); return; } ed.sel = { k: 'room', i }; ed.tool = 'select'; edPanel(); draw(); box.querySelector(`[data-ri="${i}"]`).focus(); };
+      inp.oninput = () => { r.n = inp.value; const o = box.querySelector('.fp-edsel input'); if (o) o.value = inp.value; changed(false); };
+      ul.append(inp);
+    });
+    box.append(h('b', 'small fp-rh', `รายชื่อห้อง (${L.rooms.length})`), ul); ul.scrollTop = keep;
+  }
+  function copyFrom(src) {   // ตำแหน่งเทียบเป็นเมตรจากมุมซ้ายบน เพราะแต่ละชั้นอาจกว้างไม่เท่ากัน
+    const p = plan(), fx = p.width_m && src.width_m ? src.width_m / p.width_m : 1, fy = p.height_m && src.height_m ? src.height_m / p.height_m : 1;
+    snap(); const L = JSON.parse(JSON.stringify(src.layout));
+    for (const q of [...L.rooms, ...L.walls]) q.p = q.p.map(([x, y]) => [Math.min(1, x * fx), Math.min(1, y * fy)]);
+    p.layout = L; changed();
+  }
+  function edDelete() { const L = plan().layout, s = ed.sel; if (!s) return; snap(); (s.k === 'room' ? L.rooms : L.walls).splice(s.i, 1); ed.sel = null; changed(); }
+  function edUndo() {
+    const now = JSON.stringify(plan().layout); let v;
+    while ((v = ed.hist.pop()) === now);      // ข้ามสถานะที่ไม่ต่างจากตอนนี้ (คลิกช่องชื่อแต่ไม่ได้แก้)
+    if (v) plan().layout = JSON.parse(v);
+    ed.sel = null; changed();
+  }
+  /** ดูดเข้ามุม/แนวผนังที่อยู่ใกล้ (9 px) ยกเว้นรูปที่กำลังขยับ */
+  function snapPt(x, y, skip) {
+    const p = plan(), HH = H(p), k = W / (svg.clientWidth || W), segs = [];
+    let best = 9 * k, out = null;
+    p.layout.rooms.forEach(r => r !== skip && r.p.forEach((a, i) => segs.push([a, r.p[(i + 1) % r.p.length]]))); p.layout.walls.forEach(w => w !== skip && segs.push(w.p));
+    for (const s of segs) for (const a of s) { const d = Math.hypot((a[0] - x) * W, (a[1] - y) * HH); if (d < best) { best = d; out = [...a]; } }
+    if (!out) for (const [a, b] of segs) {
+      const dx = (b[0] - a[0]) * W, dy = (b[1] - a[1]) * HH, t = Math.min(1, Math.max(0, ((x - a[0]) * W * dx + (y - a[1]) * HH * dy) / (dx * dx + dy * dy || 1)));
+      const q = [a[0] + t * dx / W, a[1] + t * dy / HH], d = Math.hypot((q[0] - x) * W, (q[1] - y) * HH); if (d < best) { best = d; out = q; }
+    }
+    return out || [x, y];
+  }
+  const isRect = p => p.length === 4 && p.every((a, i) => { const b = p[(i + 1) % 4]; return Math.abs(a[0] - b[0]) < 1e-4 || Math.abs(a[1] - b[1]) < 1e-4; });
+  function edDown(e) {
+    if (e.button) return;
+    const c = at(e), L = plan().layout, t = e.target, v = t.closest('[data-v]'), copy = it => JSON.parse(JSON.stringify(it.p));
+    document.activeElement?.blur?.();
+    if (ed.tool !== 'select') { const q = snapPt(c.x, c.y); edDrag = { k: 'new', a: q, b: q }; }
+    else if (v) { const it = (ed.sel.k === 'room' ? L.rooms : L.walls)[ed.sel.i]; edDrag = { k: 'vertex', it, i: +v.dataset.v, p0: copy(it), rect: ed.sel.k === 'room' && isRect(it.p) }; }
+    else {
+      const w = t.closest('[data-wall]'), r = t.closest('[data-room]');
+      ed.sel = w ? { k: 'wall', i: +w.dataset.wall } : r ? { k: 'room', i: +r.dataset.room } : null;
+      if (ed.sel) { const it = (w ? L.walls : L.rooms)[ed.sel.i]; edDrag = { k: 'move', it, c, p0: copy(it) }; }
+      edPanel(); draw();
+    }
+    if (edDrag) { edDrag.before = JSON.stringify(L); edDrag.x0 = e.clientX; edDrag.y0 = e.clientY; svg.setPointerCapture(e.pointerId); }
+  }
+  function edMove(e) {
+    const d = edDrag;
+    if (!d || (!d.moved && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 4)) return;
+    d.moved = true; const c = at(e);
+    if (d.k === 'new') d.b = snapPt(c.x, c.y);
+    else if (d.k === 'vertex') {
+      const q = snapPt(c.x, c.y, d.it), P = d.p0.map(a => [...a]); P[d.i] = q;
+      if (d.rect) for (const n of [(d.i + 1) % 4, (d.i + 3) % 4]) P[n] = Math.abs(d.p0[n][0] - d.p0[d.i][0]) < 1e-4 ? [q[0], d.p0[n][1]] : [d.p0[n][0], q[1]];
+      d.it.p = P;
+    } else {
+      const xs = d.p0.map(a => a[0]), ys = d.p0.map(a => a[1]), cl = (v, a) => Math.min(1 - Math.max(...a), Math.max(-Math.min(...a), v));
+      let dx = cl(c.x - d.c.x, xs), dy = cl(c.y - d.c.y, ys);
+      for (const a of d.p0) { const q = snapPt(a[0] + dx, a[1] + dy, d.it), mx = q[0] - a[0] - dx, my = q[1] - a[1] - dy; if (mx || my) { dx = cl(dx + mx, xs); dy = cl(dy + my, ys); break; } }
+      d.it.p = d.p0.map(a => [a[0] + dx, a[1] + dy]);
+    }
+    draw();
+  }
+  function edUp(cancel) {
+    const d = edDrag, p = plan(), L = p.layout; edDrag = null;
+    if (!d) return;
+    if (!d.moved || cancel) { if (d.p0) d.it.p = d.p0; draw(); return; }
+    if (d.k !== 'new') { ed.hist.push(d.before); changed(); return; }
+    const { a, b } = d, w = Math.abs(a[0] - b[0]) * W, hh = Math.abs(a[1] - b[1]) * H(p), tiny = 8 * W / (svg.clientWidth || W);
+    if (ed.tool === 'room' ? w < tiny || hh < tiny : Math.hypot(w, hh) < tiny) { draw(); return; }
+    ed.hist.push(d.before);
+    if (ed.tool === 'room') { L.rooms.push({ n: '', k: 'room', m: 'brick', p: [a, [b[0], a[1]], b, [a[0], b[1]]] }); ed.sel = { k: 'room', i: L.rooms.length - 1 }; ed.tool = 'select'; changed(false); edPanel(true); }
+    else { L.walls.push({ m: 'brick', p: [a, b] }); ed.sel = { k: 'wall', i: L.walls.length - 1 }; changed(); }
+  }
+
+  // ---------- ภาพตัดแนวตั้ง
+  let cut = null;      // ตำแหน่งแนวตัด (เมตร) · null = กลางอาคาร · เลือก AP อยู่ = ตัดผ่าน AP ตัวนั้น
+  function section() {
+    const p = plan(), box = $('[data-fp-sec]'); box.hidden = !p.width_m;
+    if (!p.width_m) return null;
+    const sv = $('[data-fp-secsvg]'), axis = set('axis'), o = opts(), sc = scene(), X = axis === 'x', D = X ? p.height_m : p.width_m;
+    const pls = sc.floors.map(f => f.plan).filter(q => q?.width_m);
+    const inner = pls.some(q => q.layout.rooms.some(r => ['room', 'corridor', 'stair'].includes(r.k)));      // มีห้องแล้ว ไม่นับกรอบอาคารข้างเคียงเป็นขอบพื้น
+    const ext = (i, dim) => { const v = pls.flatMap(q => q.layout.rooms.filter(r => r.k !== 'open' && !(inner && r.k === 'building')).flatMap(r => r.p.map(a => a[i] * q[dim]))); return v.length ? [Math.min(...v), Math.max(...v)] : [0, p[dim]]; };
+    const eu = X ? ext(0, 'width_m') : ext(1, 'height_m'), ev = X ? ext(1, 'height_m') : ext(0, 'width_m');
+    const pos = (x, y, q) => X ? [x * q.width_m, y * q.height_m] : [y * q.height_m, x * q.width_m];      // [ตามแนวที่แสดง, ตั้งฉาก]
+    const me = sel && data.placed.find(a => a.mac === sel && a.plan_id === planId), mu = me && pos(me.x, me.y, p);
+    const v = me ? mu[1] : Math.min(D, Math.max(0, cut ?? (ev[0] + ev[1]) / 2)), r = $('[data-fp-cut]');
+    r.max = D; r.value = v; $('[data-fp-cutval]').textContent = fmt(v) + (me ? ' (ผ่าน AP ที่เลือก)' : '');
+    // ช่วงที่แสดง: ทั้งอาคาร หรือ ±24 ม. รอบ AP ที่เลือก
+    const u0 = me ? Math.max(eu[0] - 4, mu[0] - 24) : eu[0] - 4, u1 = me ? Math.min(eu[1] + 4, mu[0] + 24) : eu[1] + 4, w = Math.max(8, u1 - u0), zt = sc.top + 4, hh = zt + 1.2;
+    sv.setAttribute('viewBox', `0 0 ${w} ${hh}`); sv.style.maxWidth = hh / w > .6 ? 60 / (hh / w) + '%' : '';
+    const k = w / (sv.clientWidth || 900), Z = z => zt - z, g = document.createDocumentFragment(), F = q => [q[0] - u0, Z(q[1])];
+    const src = sources(sc, sc.ids), tags = o.cover ? covers(g, sc, src, { axis, at: v }, o, F, k, p.floor) : [];
+    el('rect', { x: 0, y: Z(0), width: w, height: hh, class: 'fp-ground' }, g);
+    for (const f of sc.floors) {
+      const s = sc.slabs.find(b => b.z === f.z0);
+      if (s) el('rect', { x: eu[0] - u0, y: Z(f.z0) - .12, width: eu[1] - eu[0], height: .24, class: 'fp-slab ' + s.m }, g);
+      if (f.plan?.width_m && o.rooms) for (const rm of f.plan.layout.rooms) {
+        if (rm.k === 'open') continue;
+        const hit = [];
+        rm.p.forEach((a, i) => { const b = rm.p[(i + 1) % rm.p.length], [a0, a1] = pos(a[0], a[1], f.plan), [b0, b1] = pos(b[0], b[1], f.plan); if ((a1 > v) !== (b1 > v)) hit.push(a0 + (b0 - a0) * (v - a1) / (b1 - a1)); });
+        hit.sort((a, b) => a - b);
+        for (let i = 0; i + 1 < hit.length; i += 2) {
+          if (rm.m !== 'none') for (const n of [hit[i], hit[i + 1]]) el('line', { x1: n - u0, x2: n - u0, y1: Z(f.z0), y2: Z(f.z0 + f.h), class: 'fp-swall' }, g);
+          if (rm.n && rm.n.length * 5.6 * k < hit[i + 1] - hit[i]) label(g, (hit[i] + hit[i + 1]) / 2 - u0, Z(f.z0) - 5 * k, rm.n, 10 * k, 'room');
+        }
+      }
+    }
+    el('line', { x1: eu[0] - u0, x2: eu[1] - u0, y1: Z(sc.top), y2: Z(sc.top), class: 'fp-roof', 'stroke-width': 2 * k }, g);
+    // คู่ AP ต่างชั้นที่ช่องทับกันและยังได้ยินกัน (≥ −82 dBm)
+    const ro = { wall: o.wall, slab: o.slab, env: set('env') }, pairs = [];
+    for (let i = 0; i < src.length; i++) for (let j = i + 1; j < src.length; j++) {
+      const a = src[i], b = src[j];
+      if (a.f === b.f || !FpRf.clash(a, b)) continue;
+      const s = Math.max(FpRf.rssi(sc, a, b.x, b.y, b.z, ro), FpRf.rssi(sc, b, a.x, a.y, a.z, ro));
+      if (s >= -82) pairs.push({ a, b, s, d: Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) });
+    }
+    pairs.sort((a, b) => b.s - a.s);
+    const uv = s => F([X ? s.x : s.y, s.z]);
+    for (const q of pairs) { const [a, b] = [uv(q.a), uv(q.b)]; el('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], class: 'fp-line ' + (q.s >= -67 ? 'bad' : 'warn'), 'stroke-width': 2 * k }, g); }
+    for (const t of tags) label(g, t[0], Math.max(12 * k, t[1]), t[2], 10 * k, 'ch');
+    for (const f of sc.floors) label(g, 4 * k, Z(f.z0 + f.h / 2) + 4 * k, 'ชั้น ' + f.f + (f.plan ? '' : ' (ไม่มีแปลน)'), 11 * k, 'fl' + (f.f === p.floor ? ' on' : ''));
+    for (const q of pls) for (const a of data.placed.filter(a => a.plan_id === q.id)) {
+      const [u, d] = pos(a.x, a.y, q), near = Math.abs(d - v) <= 3 || a.mac === sel, i = ap(a.mac);
+      if (u < u0 || u > u1) continue;
+      const m = el('g', { class: 'fp-ap ' + level(a.mac) + (near ? '' : ' dim') + (a.mac === sel ? ' on' : ''), transform: `translate(${u - u0} ${Z(FpRf.floorOf(sc, q).z0 + FpRf.heightOf(q, a))})`, 'data-smac': a.mac }, g);
+      el('circle', { r: 13 * k, class: 'hit' }, m);
+      if (a.mount === 'wall') el('rect', { x: -5 * k, y: -6 * k, width: 10 * k, height: 12 * k, class: 'mk', 'stroke-width': 1.5 * k }, m);
+      else el('circle', { r: 6 * k, class: 'mk', 'stroke-width': 1.5 * k }, m);
+      if (near) label(m, 0, 17 * k, i.name.length > 18 ? i.name.slice(0, 17) + '…' : i.name, 10 * k, '');
+      el('title', {}, m).textContent = `${i.name} · ชั้น ${q.floor} · ช่อง ${chans(i)} · ${installText(q, a)}`;
+    }
+    sv.replaceChildren(g);
+    const cx = $('[data-fp-cross]'), wh = FpRf.BANDS[set('band')].label;
+    if (pairs.length) {
+      const ul = h('ul');
+      for (const q of pairs.slice(0, 12)) { const li = h('li'); li.append(h('b', '', `${Math.round(q.s)} dBm`), ` ${ap(q.a.mac).name} (ชั้น ${q.a.f}) กับ ${ap(q.b.mac).name} (ชั้น ${q.b.f}) · ช่อง ${q.a.channel}${q.a.channel !== q.b.channel ? ' / ' + q.b.channel : ''} · ห่าง ${fmt(q.d)}`); ul.append(li); }
+      cx.replaceChildren(h('p', '', `${wh}: ${pairs.length} คู่ต่างชั้นใช้ช่องทับกันและน่าจะได้ยินกัน (ยิ่งใกล้ 0 ยิ่งรบกวนมาก)` + (pairs.length > 12 ? ' แสดง 12 คู่แรก' : '')), ul);
+    } else cx.replaceChildren(h('p', 'muted', sc.ids.size < 2 ? 'มีแปลนชั้นเดียวในอาคารนี้ เพิ่มแปลนชั้นอื่นโดยใช้ชื่ออาคารเดียวกันเพื่อดูการรบกวนข้ามชั้น' : `${wh}: ไม่พบ AP ต่างชั้นที่ช่องทับกันและแรงพอจะรบกวนกัน`));
+    return { axis, v };
   }
 
   /** วาดผังใหม่ทั้งหมด — ขนาดจุดและตัวอักษรคงที่ตามจอ (k = หน่วยผังต่อ 1 px) */
   function draw() {
     const p = plan();
     if (!p || $('[data-fp-main]').hidden) return;
-    const HH = H(p), opt = Object.fromEntries($$('[data-fp-opt]').map(i => [i.dataset.fpOpt, i.checked]));
+    const HH = H(p), opt = opts(), busy = edDrag?.moved;
     svg.setAttribute('viewBox', `0 0 ${W} ${HH}`); svg.style.width = zoom * 100 + '%';
     $('[data-fp-zoomval]').textContent = Math.round(zoom * 100) + '%';
     const k = W / (svg.clientWidth || W), u = p.width_m ? W / p.width_m : 0;   // u = หน่วยผังต่อเมตร
@@ -169,7 +475,12 @@
       for (let y = step; y < p.height_m; y += step) el('line', { y1: y * u, y2: y * u, x1: 0, x2: W, class: 'fp-grid' + (Math.round(y / step) % 5 ? '' : ' major') }, g);
     }
     const here = data.placed.filter(a => a.plan_id === p.id), by = Object.fromEntries(here.map(a => [a.mac, a]));
-    if (opt.cover && u) for (const a of here) el('circle', { cx: X(a), cy: Y(a), r: data.analysis.criteria.radius_m * u, class: 'fp-cover' + (ap(a.mac).online ? '' : ' off') }, g);
+    let tags = [];
+    if (opt.cover && u && !busy) {
+      const sc = scene(), ids = opt.ghost ? sc.ids : new Set([p.id]);
+      tags = covers(g, sc, sources(sc, ids), { z: FpRf.floorOf(sc, p).z0 + FpRf.RX }, opt, q => [q[0] * u, q[1] * u], k, p.floor);
+    }
+    if (opt.rooms || ed) drawRooms(g, p, k, HH, !!ed);
     if (opt.ghost && p.building) for (const o of data.plans.filter(o => o.id !== p.id && o.building === p.building && o.width_m && u)) {
       for (const a of data.placed.filter(a => a.plan_id === o.id)) {
         const x = a.x * o.width_m * u, y = a.y * o.height_m * u;
@@ -178,19 +489,24 @@
         label(g, x, y + 21 * k, `${ap(a.mac).name} (ชั้น ${o.floor})`, 10 * k, 'ghost');
       }
     }
+    for (const t of tags) label(g, t[0], Math.max(12 * k, t[1]), t[2], 10 * k, 'ch');
     const line = (a, b, cls, txt) => {
       el('line', { x1: X(a), y1: Y(a), x2: X(b), y2: Y(b), class: 'fp-line ' + cls, 'stroke-width': 2 * k }, g);
       if (txt) label(g, (X(a) + X(b)) / 2, (Y(a) + Y(b)) / 2 + 4 * k, txt, 11 * k, 'dist');
     };
-    if (opt.pairs && !drag) for (const q of data.analysis.problem_pairs) {
+    if (opt.pairs && !drag && !ed) for (const q of data.analysis.problem_pairs) {
       const a = by[q.a_mac], b = by[q.b_mac];
       if (a && b && a.mac !== sel && b.mac !== sel) line(a, b, q.issues.near ? 'bad' : 'warn', here.length <= 12 || q.issues.near ? fmt(q.distance_m) : '');
     }
     if (sel && by[sel]) for (const n of neighbors(by[sel]).slice(0, 4)) line(by[sel], n, 'sel', fmt(n.d));
     for (const a of here) {
-      const i = ap(a.mac), m = el('g', { class: 'fp-ap ' + level(a.mac) + (a.mac === sel ? ' on' : ''), 'data-mac': a.mac, tabindex: 0, role: 'button', 'aria-label': `${i.name} ช่อง ${chans(i)}`, transform: `translate(${X(a)} ${Y(a)})` }, g);
+      const i = ap(a.mac), m = el('g', { class: 'fp-ap ' + level(a.mac) + (a.mac === sel ? ' on' : '') + (ed ? ' dim off' : ''), 'data-mac': a.mac, tabindex: 0, role: 'button', 'aria-label': `${i.name} ช่อง ${chans(i)}`, transform: `translate(${X(a)} ${Y(a)})` }, g);
       el('circle', { r: 18 * k, class: 'hit' }, m);
-      el('circle', { r: 11 * k, class: 'dot', 'stroke-width': 2 * k }, m);
+      if (a.mount === 'wall') {   // ติดผนัง = สี่เหลี่ยม + ลูกศรทิศที่หัน
+        const az = a.azimuth ?? (u ? FpRf.autoAzimuth(scene(), p.floor, a.x * p.width_m, a.y * p.height_m) : null);
+        if (az !== null) el('path', { d: 'M-6 -13L0 -21L6 -13Z', transform: `rotate(${az}) scale(${k})`, class: 'dir' }, m);
+        el('rect', { x: -10 * k, y: -10 * k, width: 20 * k, height: 20 * k, rx: 3 * k, class: 'mk', 'stroke-width': 2 * k }, m);
+      } else el('circle', { r: 11 * k, class: 'mk', 'stroke-width': 2 * k }, m);
       el('path', { d: 'M-5 -1.5a7 7 0 0 1 10 0M-2.6 1.2a3.6 3.6 0 0 1 5.2 0M0 4h.01', transform: `scale(${k})`, class: 'wave' }, m);
       label(m, 0, 25 * k, i.name.length > 24 ? i.name.slice(0, 23) + '…' : i.name, 11 * k, '');
       label(m, 0, 38 * k, chans(i), 10 * k, 'ch');
@@ -199,11 +515,25 @@
       el('circle', { cx: X(a), cy: Y(a), r: 5 * k, class: 'fp-pt' }, g);
       if (n) el('line', { x1: X(mode.pts[0]), y1: Y(mode.pts[0]), x2: X(a), y2: Y(a), class: 'fp-line sel', 'stroke-width': 2 * k }, g);
     });
+    if (ed) {   // จุดจับของรูปที่เลือก และรูปที่กำลังลากใหม่
+      const it = ed.sel && (ed.sel.k === 'room' ? p.layout.rooms : p.layout.walls)[ed.sel.i];
+      it?.p.forEach((q, n) => el('circle', { cx: q[0] * W, cy: q[1] * HH, r: 7 * k, 'stroke-width': 2 * k, class: 'fp-handle', 'data-v': n }, g));
+      if (edDrag?.k === 'new' && busy) {
+        const { a, b } = edDrag;
+        if (ed.tool === 'wall') el('line', { x1: a[0] * W, y1: a[1] * HH, x2: b[0] * W, y2: b[1] * HH, class: 'fp-wall on' }, g);
+        else el('rect', { x: Math.min(a[0], b[0]) * W, y: Math.min(a[1], b[1]) * HH, width: Math.abs(a[0] - b[0]) * W, height: Math.abs(a[1] - b[1]) * HH, class: 'fp-room on' }, g);
+        if (u) label(g, (a[0] + b[0]) / 2 * W, (a[1] + b[1]) / 2 * HH, ed.tool === 'wall' ? fmt(dist(p, { x: a[0], y: a[1] }, { x: b[0], y: b[1] })) : `${(Math.abs(a[0] - b[0]) * p.width_m).toFixed(1)} × ${fmt(Math.abs(a[1] - b[1]) * p.height_m)}`, 12 * k, 'dist');
+      }
+    }
+    const cutAt = ed || drag?.moved ? null : section();      // ระหว่างลากคงภาพตัดเดิมไว้ก่อน
+    if (cutAt) el('line', cutAt.axis === 'x' ? { x1: 0, x2: W, y1: cutAt.v * u, y2: cutAt.v * u, class: 'fp-cutline' } : { y1: 0, y2: HH, x1: cutAt.v * u, x2: cutAt.v * u, class: 'fp-cutline' }, g);
+    if (ed) $('[data-fp-sec]').hidden = true;
     if (u) {   // ไม้บรรทัดมุมล่างซ้าย
       const m = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000].find(m => m * u / k >= 60) || 1000, x = 12 * k, y = HH - 12 * k;
       el('path', { d: `M${x} ${y - 5 * k}V${y}H${x + m * u}V${y - 5 * k}`, class: 'fp-ruler', 'stroke-width': 2 * k }, g);
       label(g, x + m * u / 2, y - 6 * k, m + ' ม.', 11 * k, 'dist');
     }
+    svg.classList.toggle('drawing', !!ed && ed.tool !== 'select');
     svg.replaceChildren(g);
     if (focus) svg.querySelector(`[data-mac="${CSS.escape(focus)}"]`)?.focus({ preventScroll: true });
   }
@@ -214,6 +544,7 @@
   // ---------- เมาส์/นิ้ว/คีย์บอร์ดบนผัง
   const at = e => { const r = svg.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) }; };
   svg.addEventListener('pointerdown', e => {
+    if (ed) { edDown(e); return; }
     const m = e.target.closest('[data-mac]');
     skipClick = false;
     if (!m || mode || e.button) return;
@@ -222,6 +553,8 @@
     svg.setPointerCapture(e.pointerId);
   });
   svg.addEventListener('pointermove', e => {
+    if (ed) { edMove(e); return; }
+    if (!drag) probe(e);
     if (!drag || !canEdit) return;
     if (!drag.moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 4) return;
     const c = at(e), a = data.placed.find(p => p.mac === drag.mac);
@@ -231,6 +564,7 @@
     draw(); side();
   });
   const endDrag = cancel => {
+    if (ed) { edUp(cancel); return; }
     if (!drag) return;
     const d = drag, a = data.placed.find(p => p.mac === d.mac); drag = null; skipClick = true;
     if (cancel && a) { Object.assign(a, d.from); draw(); side(); return; }
@@ -239,7 +573,28 @@
   };
   svg.addEventListener('pointerup', () => endDrag(false));
   svg.addEventListener('pointercancel', () => endDrag(true));
+  /** สัญญาณที่แรงที่สุด ณ จุดที่ชี้ */
+  let probeT = 0;
+  function probe(e) {
+    const c = at(e);
+    cancelAnimationFrame(probeT);
+    probeT = requestAnimationFrame(() => {
+      const p = plan(), out = $('[data-fp-probe]');
+      if (!p?.width_m) return;
+      const sc = scene(), o = { wall: opts().wall, env: set('env') }, z = FpRf.floorOf(sc, p).z0 + FpRf.RX;
+      const best = sources(sc, new Set([p.id])).map(s => [FpRf.rssi(sc, s, c.x * p.width_m, c.y * p.height_m, z, o), s]).sort((a, b) => b[0] - a[0])[0];
+      out.textContent = best ? `จุดที่ชี้: ประมาณ ${Math.round(best[0])} dBm จาก ${ap(best[1].mac).name}` : '';
+    });
+  }
+  svg.addEventListener('pointerleave', () => { cancelAnimationFrame(probeT); $('[data-fp-probe]').textContent = ''; });
+  $('[data-fp-secsvg]').addEventListener('click', e => {
+    const mac = e.target.closest('[data-smac]')?.dataset.smac, a = mac && data.placed.find(p => p.mac === mac);
+    if (!a) { if (sel) { sel = null; draw(); side(); } return; }
+    sel = mac;
+    if (a.plan_id !== planId) { planId = a.plan_id; store.set('plan.' + siteSel.value, planId); render(); } else { draw(); side(); }
+  });
   svg.addEventListener('click', e => {
+    if (ed) return;
     if (skipClick) { skipClick = false; return; }
     const c = at(e);
     if (mode?.type === 'place') { const mac = mode.mac; sel = mac; setMode(null); place(mac, c.x, c.y); return; }
@@ -261,17 +616,28 @@
     a.x = Math.min(1, Math.max(0, a.x + v[0] * s)); a.y = Math.min(1, Math.max(0, a.y + v[1] * s * p.img_w / p.img_h));
     draw(); side(); clearTimeout(nudge); nudge = setTimeout(() => place(mac, a.x, a.y), 600);
   });
+  document.addEventListener('keydown', e => {
+    if (!ed || document.querySelector('dialog[open]') || e.target.closest?.('input, select, textarea')) return;
+    if ((e.key === 'Delete' || e.key === 'Backspace') && ed.sel) { e.preventDefault(); edDelete(); }
+    else if (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); edUndo(); }
+    else if (e.key === 'Escape') { ed.sel = null; ed.tool = 'select'; edPanel(); draw(); }
+  });
   document.addEventListener('keydown', e => { if (e.key === 'Escape' && mode && !document.querySelector('dialog[open]')) setMode(null); });
 
   // ---------- แถบเครื่องมือ
   siteSel.value = store.get('site') || siteSel.value;
   if (siteSel.selectedIndex < 0) siteSel.selectedIndex = 0;
   siteSel.addEventListener('change', () => { store.set('site', siteSel.value); loadSite(); });
-  planSel.addEventListener('change', () => { planId = +planSel.value; store.set('plan.' + siteSel.value, planId); sel = null; zoom = 1; setMode(null); render(); });
+  planSel.addEventListener('change', () => { if (saveId) flush(); if (ed) { ed.sel = null; ed.hist = []; } cut = null; planId = +planSel.value; store.set('plan.' + siteSel.value, planId); sel = null; zoom = 1; setMode(null); render(); });
   $('[data-fp-refresh]').addEventListener('click', () => call('plandata', { fresh: 1 }, 'กำลังดึงข้อมูลจาก controller…'));
   $('[data-fp-cancel]').addEventListener('click', () => setMode(null));
   $('[data-fp-search]').addEventListener('input', () => data && list());
-  for (const i of $$('[data-fp-opt]')) { const v = store.get('opt.' + i.dataset.fpOpt); if (v !== null) i.checked = v === '1'; i.addEventListener('change', () => { store.set('opt.' + i.dataset.fpOpt, i.checked ? '1' : '0'); draw(); }); }
+  for (const i of $$('[data-fp-opt]')) { const v = store.get('opt.' + i.dataset.fpOpt); if (v !== null) i.checked = v === '1'; i.addEventListener('change', () => { store.set('opt.' + i.dataset.fpOpt, i.checked ? '1' : '0'); if (data && plan()) { draw(); stats(); } }); }
+  for (const i of $$('[data-fp-set]')) {
+    const v = store.get('set.' + i.dataset.fpSet); if (v !== null && [...i.options].some(o => o.value === v)) i.value = v;
+    i.addEventListener('change', () => { store.set('set.' + i.dataset.fpSet, i.value); if (i.dataset.fpSet === 'axis') cut = null; if (data && plan()) { stats(); channels(); draw(); } });
+  }
+  $('[data-fp-cut]').addEventListener('input', e => { cut = +e.target.value; if (sel) { sel = null; side(); } draw(); });
   for (const i of $$('[data-fp-crit]')) { i.value = store.get('crit.' + i.dataset.fpCrit) || ''; i.addEventListener('change', () => { store.set('crit.' + i.dataset.fpCrit, i.value); call('plandata', {}, 'กำลังวิเคราะห์…'); }); }
   for (const b of $$('[data-fp-zoom]')) b.addEventListener('click', () => { zoom = Math.min(5, Math.max(1, zoom + b.dataset.fpZoom * 0.5)); draw(); });
   new ResizeObserver(() => data && !drag && draw()).observe($('[data-fp-scroll]'));
@@ -284,7 +650,7 @@
       form.reset(); err.hidden = true;
       form.elements.id.value = p ? p.id : '';
       const last = data?.plans.at(-1);
-      if (p) for (const k of ['name', 'building', 'floor', 'floor_height', 'width_m', 'height_m']) form.elements[k].value = p[k] ?? '';
+      if (p) for (const k of ['name', 'building', 'floor', 'floor_height', 'width_m', 'height_m', 'slab']) form.elements[k].value = p[k] ?? '';
       else if (last) { form.building.value = last.building; form.floor_height.value = last.floor_height; }
       $('[data-fp-dlgtitle]').textContent = p ? 'แก้ไขแปลน' : 'เพิ่มแปลน'; $('[data-fp-del]').hidden = !p;
       syncBlank(); dlg.showModal();
@@ -304,7 +670,7 @@
       const btn = $('[data-fp-submit]'); btn.disabled = true; err.hidden = true;
       try {
         const d = {};
-        for (const k of ['id', 'name', 'building', 'floor', 'floor_height', 'width_m', 'height_m']) d[k] = form.elements[k].value;
+        for (const k of ['id', 'name', 'building', 'floor', 'floor_height', 'width_m', 'height_m', 'slab']) d[k] = form.elements[k].value;
         if (form.file.files[0]) d.image = await shrink(form.file.files[0]);
         const r = await call('plansave', d, 'กำลังบันทึก…');
         if (!r.ok) throw new Error(r.message);
@@ -315,12 +681,107 @@
     });
     const startScale = () => { sel = null; side(); setMode({ type: 'scale', pts: [] }); };
     $('[data-fp-scale]').addEventListener('click', startScale);
+    $('[data-fp-rooms]').addEventListener('click', () => editRooms(!ed));
     sdlg.addEventListener('close', () => mode?.type === 'scale' && setMode(null));
     sform.addEventListener('submit', async e => {
       e.preventDefault();
       const p = plan(), [a, b] = mode.pts, f = Math.hypot(a.x - b.x, (a.y - b.y) * p.img_h / p.img_w);   // สัดส่วนของความกว้างแปลน
       const r = f < 0.005 ? { ok: false, message: 'สองจุดใกล้กันเกินไป — ยกเลิกแล้วเลือกจุดใหม่' } : await call('planscale', { id: p.id, width_m: +sform.m.value / f }, 'กำลังตั้งสเกล…');
       if (r.ok) sdlg.close(); else { $('[data-fp-serr]').textContent = r.message; $('[data-fp-serr]').hidden = false; }
+    });
+  }
+
+  // ---------- นำเข้า/ส่งออก — ไฟล์ชุด: {format:'ap-floorplan', version:1, plans:[{…แปลน, image:base64, layout, aps:[{name, mac, x, y, …}]}]}
+  const norm = s => String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+  const b64blob = (s, type) => new Blob([Uint8Array.from(atob(s), c => c.charCodeAt(0))], { type });
+  const toB64 = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1]); r.onerror = () => no(new Error('อ่านรูปไม่ได้')); r.readAsDataURL(blob); });
+
+  $('[data-fp-export]').addEventListener('click', async e => {
+    const btn = e.currentTarget; btn.disabled = true;
+    try {
+      if (saveId) await flush();
+      const plans = [];
+      for (const p of data.plans) {
+        const o = { name: p.name, building: p.building, floor: p.floor, floor_height: p.floor_height, width_m: p.width_m, height_m: p.height_m, slab: p.slab, layout: p.layout, image_type: p.image_type, image: '' };
+        if (p.image_type) { const r = await fetch(`index.php?p=planimage&id=${p.id}&v=${p.ver}`); if (!r.ok) throw new Error('โหลดรูปแปลน ' + p.name + ' ไม่ได้'); o.image = await toB64(await r.blob()); }
+        o.aps = data.placed.filter(a => a.plan_id === p.id).map(({ plan_id, ...a }) => ({ name: ap(a.mac).name, ...a }));
+        plans.push(o);
+      }
+      const a = h('a'), url = URL.createObjectURL(new Blob([JSON.stringify({ format: 'ap-floorplan', version: 1, plans })], { type: 'application/json' }));
+      a.href = url; a.download = `ผัง AP ${siteSel.selectedOptions[0].text}.json`.replace(/[\\/:*?"<>|]/g, '-'); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 10000);
+    } catch (x) { status.className = 'small errtext fp-status'; status.textContent = 'ส่งออกไม่ได้: ' + x.message; }
+    btn.disabled = false;
+  });
+
+  if (canEdit) {
+    const dlg = $('[data-fp-idlg]'), form = $('[data-fp-iform]'), err = $('[data-fp-ierr]'), body = $('[data-fp-irows]'), go = $('[data-fp-isubmit]');
+    const LBL = { name: 'ชื่อแปลน', building: 'อาคาร', floor: 'ชั้น', width_m: 'ความกว้างจริง' };
+    let rows = [];
+    for (const b of $$('[data-fp-import]')) b.addEventListener('click', () => { if (!data) return; if (ed) editRooms(false); form.reset(); rows = []; err.hidden = true; show(); dlg.showModal(); });
+    /** เดาชั้น/ความกว้าง/อาคารจากชื่อไฟล์รูป เช่น "อาคาร 5 ชั้น 2 (กว้าง 63 ม.).png" */
+    const guess = file => {
+      const name = file.name.replace(/\.\w+$/, ''), w = name.match(/กว้าง\s*([\d.]+)\s*(?:ม|m)/i), f = name.match(/(?:ชั้น(?:ที่)?|floor|fl\.?)\s*(-?\d+)/i);
+      const clean = name.replace(/\(?\s*กว้าง[^)]*\)?/, '').trim();
+      return { name: clean || name, building: f ? clean.replace(f[0], '').replace(/[\s·_-]+$/, '').trim() : '', floor: f ? +f[1] : 1, width_m: w ? +w[1] : '', file };
+    };
+    form.elements.files.addEventListener('change', async () => {
+      rows = []; err.hidden = true; const bad = [];
+      for (const f of form.elements.files.files) {
+        if (!/\.json$/i.test(f.name)) { rows.push(guess(f)); continue; }
+        try {
+          const j = JSON.parse(await f.text());
+          if (j.format !== 'ap-floorplan' || !Array.isArray(j.plans)) throw 0;
+          rows.push(...j.plans.map(p => ({ ...p })));
+        } catch (_) { bad.push(f.name); }
+      }
+      if (bad.length) { err.textContent = 'ไม่ใช่ไฟล์ชุดแปลนที่ใช้ได้: ' + bad.join(', '); err.hidden = false; }
+      show();
+    });
+    const macOf = a => {   // MAC ตรงก่อน แล้วจึงชื่อ (เฉพาะชื่อที่ไม่ซ้ำ)
+      if (a.mac && data.aps[a.mac]) return a.mac;
+      const m = Object.entries(data.aps).filter(([, i]) => norm(i.name) === norm(a.name)); return m.length === 1 ? m[0][0] : null;
+    };
+    const same = r => data.plans.find(p => norm(p.name) === norm(r.name) && norm(p.building) === norm(r.building));
+    function show() {
+      $('[data-fp-iwrap]').hidden = !rows.length; go.disabled = !rows.length;
+      const field = (r, k, type, cls) => { const td = h('td'), i = h('input', cls); i.type = type; if (k === 'width_m') i.step = '0.01'; i.value = r[k] ?? ''; i.setAttribute('aria-label', LBL[k]); i.oninput = () => { r[k] = i.value; }; td.append(i); return td; };
+      body.replaceChildren(...rows.map(r => {
+        const tr = h('tr'), act = h('select'), old = same(r), c = h('td'), n = (r.layout?.rooms || []).length;
+        for (const [v, t] of old ? [['skip', 'ข้าม (มีอยู่แล้ว)'], ['replace', 'แทนที่ของเดิม'], ['add', 'เพิ่มซ้ำ']] : [['add', 'นำเข้า'], ['skip', 'ข้าม']]) act.append(new Option(t, v));
+        r.act = act.value; r.old = old?.id; act.setAttribute('aria-label', 'วิธีนำเข้า'); act.onchange = () => { r.act = act.value; };
+        c.append(act); r.cell = h('td', 'small muted', [r.file || r.image ? 'รูป' : 'ไม่มีรูป', n ? n + ' ห้อง' : '', r.aps?.length ? r.aps.length + ' AP' : ''].filter(Boolean).join(' · '));
+        tr.append(c, field(r, 'name', 'text', ''), field(r, 'building', 'text', ''), field(r, 'floor', 'number', 'num'), field(r, 'width_m', 'number', 'num'), r.cell); return tr;
+      }));
+      const aps = rows.flatMap(r => r.aps || []), w = $('[data-fp-iapwrap]');
+      w.hidden = !aps.length; w.querySelector('span').textContent = `วาง AP ตามไฟล์ด้วย (ตรงกับ AP ใน site นี้ ${aps.filter(macOf).length} จาก ${aps.length} ตัว) ตัวที่วางไว้ในแปลนอื่นแล้วจะไม่ถูกย้าย`;
+    }
+    form.addEventListener('submit', async e => {
+      e.preventDefault();
+      go.disabled = true; err.hidden = true; let ok = 0, fail = 0; const done = [];
+      if (saveId) await flush();
+      for (const r of rows) {
+        if (r.act === 'skip' || r.done) continue;
+        r.cell.className = 'small'; r.cell.textContent = 'กำลังนำเข้า…';
+        try {
+          const d = { site: siteSel.value, ...crit() };
+          for (const k of ['name', 'building', 'floor', 'floor_height', 'width_m', 'height_m', 'slab']) if (r[k] !== undefined && r[k] !== null) d[k] = r[k];
+          if (r.act === 'replace') { d.id = r.old; d.blank = 1; }
+          const img = r.file || (r.image ? b64blob(r.image, r.image_type || 'image/png') : null);
+          if (img) d.image = r.file || img.size > 700000 ? await shrink(img) : img;
+          if (r.layout) d.layout = JSON.stringify(r.layout);
+          if (form.elements.aps.checked && r.aps?.length) {
+            const busy = new Set(data.placed.filter(a => a.plan_id !== (r.act === 'replace' ? r.old : 0)).map(a => a.mac));
+            d.aps = JSON.stringify(r.aps.map(a => ({ ...a, mac: macOf(a) })).filter(a => a.mac && !busy.has(a.mac)));
+          }
+          const x = await post('plansave', d); if (!x.ok) throw new Error(x.message);
+          if (Array.isArray(x.aps)) x.aps = {};
+          data = x; done.push(x.id); r.done = true; ok++; r.cell.className = 'small oktext'; r.cell.textContent = 'นำเข้าแล้ว';
+        } catch (x) { fail++; r.cell.className = 'small errtext'; r.cell.textContent = x.message; }
+      }
+      if (done.length) { planId = done.find(id => data.placed.some(a => a.plan_id === id)) || done[0];   // เปิดแปลนแรกที่มี AP
+        sel = null; rev++; store.set('plan.' + siteSel.value, planId); render(); status.className = 'small muted fp-status'; status.textContent = `นำเข้า ${ok} แปลนแล้ว`; }
+      go.disabled = false;
+      if (ok && !fail) dlg.close(); else if (!ok && !fail) { err.textContent = 'ไม่มีแปลนที่เลือกให้นำเข้า'; err.hidden = false; }
     });
   }
 

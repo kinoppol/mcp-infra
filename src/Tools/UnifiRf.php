@@ -255,8 +255,24 @@ trait UnifiRf
             'next' => 'เรียก unifi_rf_environment เพื่อดูสรุปและช่องที่แนะนำ (ใช้ได้แม้ AP ไม่ส่งผลสแกน)'];
     }
 
+    /** กำลังส่งสูงสุดของวิทยุ (dBm, 2.4/5 GHz) ใช้เมื่อ controller ไม่ส่ง max_txpower — ค่าจาก spec โดยประมาณ */
+    private const TX_MAX = ['U7LR' => [24, 22], 'U7LT' => [20, 20], 'U7MSH' => [20, 20], 'U7PG2' => [22, 22], 'U7MP' => [22, 22], 'U7NHD' => [23, 26], 'U7HD' => [25, 25],
+        'UAL6' => [23, 23], 'U6M' => [23, 23], 'UALR6' => [26, 26], 'UALR6v2' => [26, 26], 'UALR6v3' => [26, 26], 'UAP6MP' => [22, 26], 'U2Lv2' => [27, 0], 'U2L' => [27, 0]];
+
+    /** กำลังส่งปัจจุบันและสูงสุด (dBm) + กำลังขยายเสา · tx_est = controller ไม่บอกค่าจริง จึงประมาณจากโหมด */
+    private static function txInfo(string $model, string $band, array $cfg, array $stat): array
+    {
+        $max = (int)($cfg['max_txpower'] ?? 0) ?: (self::TX_MAX[$model][$band === '2g' ? 0 : 1] ?? 0) ?: 22;
+        $mode = (string)($cfg['tx_power_mode'] ?? 'auto');
+        $now = $stat['tx_power'] ?? ($mode === 'custom' ? ($cfg['tx_power'] ?? null) : null);
+        $known = is_numeric($now) && (int)$now > 0;
+        $tx = $known ? (int)$now : max(1, $max - (['medium' => 5, 'low' => 11][$mode] ?? 0));
+        $gain = $cfg['builtin_ant_gain'] ?? null;
+        return ['tx' => $tx, 'tx_max' => max($max, $tx), 'tx_mode' => $mode, 'tx_est' => !$known, 'gain' => is_numeric($gain) && $gain > 0 && $gain < 20 ? (int)$gain : 3];
+    }
+
     /**
-     * AP ของ site สำหรับผังติดตั้ง: ช่อง/ความกว้างจริง, จำนวน client และสัญญาณที่ AP ของเราได้ยินกันเอง
+     * AP ของ site สำหรับผังติดตั้ง: ช่อง/ความกว้างจริง, กำลังส่ง, จำนวน client และสัญญาณที่ AP ของเราได้ยินกันเอง
      * @return array{aps:array<string,array>,heard:array<string,array>}
      */
     public function apLayoutInfo(string $c, string $ref): array
@@ -266,13 +282,15 @@ trait UnifiRf
             if (($d['type'] ?? '') !== 'uap') continue;
             $m = strtolower((string)$d['mac']); $w = []; $radios = [];
             foreach ((array)($d['vap_table'] ?? []) as $v) $own[strtolower((string)($v['bssid'] ?? ''))] = $m;
-            foreach ((array)($d['radio_table'] ?? []) as $r) $w[self::bandOf($r['radio'] ?? '', 0)] = max(20, (int)($r['ht'] ?? 20));
+            $cfg = [];
+            foreach ((array)($d['radio_table'] ?? []) as $r) { $b = self::bandOf($r['radio'] ?? '', 0); $w[$b] = max(20, (int)($r['ht'] ?? 20)); $cfg[$b] = $r; }
             foreach ((array)($d['radio_table_stats'] ?? []) as $r) {
                 $ch = (int)($r['channel'] ?? 0); $b = self::bandOf($r['radio'] ?? '', $ch);
                 if (!$ch || !in_array($b, ['2g', '5g'], true)) continue;
-                $radios[$b] = ['channel' => $ch, 'width' => $w[$b] ?? 20, 'block' => $b === '5g' ? self::chBlock($ch, $w[$b] ?? 20) : [$ch]];
+                $radios[$b] = ['channel' => $ch, 'width' => $w[$b] ?? 20, 'block' => $b === '5g' ? self::chBlock($ch, $w[$b] ?? 20) : [$ch]]
+                    + self::txInfo((string)($d['model'] ?? ''), $b, $cfg[$b] ?? [], $r);
             }
-            $aps[$m] = ['name' => (string)(($d['name'] ?? '') ?: $m), 'model' => self::modelName($d), 'online' => (int)($d['state'] ?? 0) === 1, 'clients' => (int)($d['num_sta'] ?? 0), 'radios' => $radios];
+            $aps[$m] = ['name' => (string)(($d['name'] ?? '') ?: $m), 'model' => self::modelName($d) ?: (string)($d['model'] ?? ''), 'online' => (int)($d['state'] ?? 0) === 1, 'clients' => (int)($d['num_sta'] ?? 0), 'radios' => $radios];
         }
         try {   // ไม่มีก็วิเคราะห์ระยะได้ แค่ไม่มีสัญญาณจริงมาเทียบ
             foreach ((array)($this->legacy($c, 'POST', '/api/s/' . rawurlencode($ref) . '/stat/rogueap', ['within' => 24])['data'] ?? []) as $r) {
@@ -319,7 +337,7 @@ trait UnifiRf
              'params' => $one + $sel + ['band' => ['string', '2g หรือ 5g (ไม่ระบุ = ทั้งคู่)', false], 'hours' => ['integer', 'ใช้ AP ข้างเคียงที่ได้ยินย้อนหลังกี่ชั่วโมง (ค่าเริ่มต้น 24)', false]],
              'fn' => fn($a) => $this->rfEnvironment($a)],
             ['name' => 'unifi_ap_spacing', 'write' => false,
-             'description' => 'วิเคราะห์ระยะห่างการติดตั้ง AP จากผังติดตั้ง (หน้า admin › ผังติดตั้ง AP): AP ใกล้สุดของแต่ละตัวกี่เมตร, คู่ที่ใกล้เกินไป, ห่างเกินไป/อาจมีจุดอับ, คู่ที่ใช้ช่องทับกันในระยะใกล้ (รวมข้ามชั้นในอาคารเดียวกัน), % พื้นที่ที่ครอบคลุม, AP ที่ยังไม่ได้วางบนผัง — ใช้ตอบ "AP ตัวไหนติดใกล้กันไป", "ควรเพิ่ม/ย้าย AP ตรงไหน"',
+             'description' => 'วิเคราะห์ระยะห่างการติดตั้ง AP จากผังติดตั้ง (หน้า admin › ผังติดตั้ง AP): AP ใกล้สุดของแต่ละตัวกี่เมตร, คู่ที่ใกล้เกินไป, ห่างเกินไป/อาจมีจุดอับ, คู่ที่ใช้ช่องทับกันในระยะใกล้ (รวมข้ามชั้นในอาคารเดียวกัน), % พื้นที่ที่ครอบคลุม, จุดติดตั้ง (ห้อง/ระเบียง ติดเพดาน/ผนัง สูงเท่าไร), AP ที่ยังไม่ได้วางบนผัง — ใช้ตอบ "AP ตัวไหนติดใกล้กันไป", "ควรเพิ่ม/ย้าย AP ตรงไหน"',
              'params' => $one + ['plan' => ['string', 'ส่วนของชื่ออาคารหรือแปลน (ไม่ระบุ = ทุกแปลน)', false], 'near_m' => ['number', 'ใกล้กว่านี้ถือว่าใกล้เกินไป (ค่าเริ่มต้น 8)', false],
                  'far_m' => ['number', 'AP ใกล้สุดไกลกว่านี้ถือว่าห่างเกินไป (ค่าเริ่มต้น 25)', false], 'radius_m' => ['number', 'รัศมีครอบคลุมต่อ AP ที่ใช้คิด % (ค่าเริ่มต้น 12)', false]],
              'fn' => fn($a) => $this->apSpacing($a)],

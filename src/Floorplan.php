@@ -21,6 +21,12 @@ final class Floorplan
     /** AP ช่องเดียวกันที่ใกล้กว่านี้ถือว่ารบกวนกัน (ข้ามชั้นใช้ครึ่งเดียว เพราะพื้นคอนกรีตกั้น) */
     private const CO = ['2g' => 30.0, '5g' => 20.0];
     public const MAX_IMAGE = 3_000_000;
+    /** ชนิดพื้นที่ / วัสดุผนัง / วัสดุพื้น / วิธีติดตั้ง ที่รับ — ค่าลดทอนของวัสดุอยู่ที่ public/admin/assets/floorplan-rf.js */
+    public const ROOM = ['room' => 'ห้อง', 'corridor' => 'ทางเดิน/ระเบียง', 'stair' => 'บันได', 'building' => 'อาคาร', 'open' => 'พื้นที่โล่ง'];
+    public const WALL = ['brick', 'light', 'glass', 'concrete', 'metal', 'none'];
+    public const SLAB = ['concrete', 'light', 'none'];
+    public const PLACE = ['' => '', 'room' => 'ในห้อง', 'corridor' => 'ระเบียง/ทางเดินหน้าห้อง', 'outdoor' => 'นอกอาคาร'];
+    public const MOUNT = ['ceiling' => 'ติดเพดาน', 'wall' => 'ติดผนัง'];
 
     public function __construct(private \PDO $db) {}
 
@@ -32,7 +38,7 @@ final class Floorplan
     /** แปลนของ site (ไม่รวมรูป) เรียงตามอาคาร/ชั้น */
     public function plans(string $console, string $ref): array
     {
-        $s = $this->db->prepare('SELECT id, console, site_ref, name, building, floor, floor_height, width_m, img_w, img_h, image_type, UNIX_TIMESTAMP(updated_at) AS ver
+        $s = $this->db->prepare('SELECT id, console, site_ref, name, building, floor, floor_height, width_m, img_w, img_h, image_type, slab, layout, UNIX_TIMESTAMP(updated_at) AS ver
             FROM mgr_floorplans WHERE console = ? AND site_ref = ? ORDER BY building, floor, name');
         $s->execute([$console, $ref]);
         return array_map([self::class, 'cast'], $s->fetchAll());
@@ -52,20 +58,23 @@ final class Floorplan
         $r['floor_height'] = (float)$r['floor_height'];
         $r['width_m'] = $r['width_m'] === null ? null : (float)$r['width_m'];
         $r['height_m'] = $r['width_m'] === null ? null : round($r['width_m'] * $r['img_h'] / max(1, $r['img_w']), 2);
+        $l = json_decode((string)($r['layout'] ?? ''), true);
+        $r['layout'] = ['rooms' => $l['rooms'] ?? [], 'walls' => $l['walls'] ?? []];
         return $r;
     }
 
-    /** @return list<array{mac:string,plan_id:int,x:float,y:float}> */
+    /** @return list<array{mac:string,plan_id:int,x:float,y:float,place:string,mount:string,height_m:?float,azimuth:?int}> */
     public function placements(string $console, string $ref): array
     {
-        $s = $this->db->prepare('SELECT a.mac, a.plan_id, a.x, a.y FROM mgr_floorplan_aps a JOIN mgr_floorplans p ON p.id = a.plan_id WHERE p.console = ? AND p.site_ref = ?');
+        $s = $this->db->prepare('SELECT a.mac, a.plan_id, a.x, a.y, a.place, a.mount, a.height_m, a.azimuth FROM mgr_floorplan_aps a JOIN mgr_floorplans p ON p.id = a.plan_id WHERE p.console = ? AND p.site_ref = ?');
         $s->execute([$console, $ref]);
-        return array_map(fn($r) => ['mac' => $r['mac'], 'plan_id' => (int)$r['plan_id'], 'x' => (float)$r['x'], 'y' => (float)$r['y']], $s->fetchAll());
+        return array_map(fn($r) => ['mac' => $r['mac'], 'plan_id' => (int)$r['plan_id'], 'x' => (float)$r['x'], 'y' => (float)$r['y'], 'place' => $r['place'], 'mount' => $r['mount'],
+            'height_m' => $r['height_m'] === null ? null : (float)$r['height_m'], 'azimuth' => $r['azimuth'] === null ? null : (int)$r['azimuth']], $s->fetchAll());
     }
 
     /**
      * เพิ่ม (id = 0) หรือแก้แปลน
-     * @param array $f name, building, floor, floor_height, width_m, height_m (เฉพาะพื้นที่เปล่า)
+     * @param array $f name, building, floor, floor_height, width_m, height_m (เฉพาะพื้นที่เปล่า), slab, layout (JSON), blank = ทิ้งรูปเดิม
      * @param ?string $image เนื้อไฟล์รูป (null = คงเดิม / พื้นที่เปล่า)
      */
     public function save(int $id, string $console, string $ref, array $f, ?string $image, string $user): int
@@ -76,10 +85,14 @@ final class Floorplan
         $num = function (string $k, float $min, float $max, string $label) use ($f): ?float {
             $v = trim((string)($f[$k] ?? ''));
             if ($v === '') return null;
-            if (!is_numeric($v) || (float)$v < $min || (float)$v > $max) throw new \InvalidArgumentException("$label ต้องเป็นตัวเลข $min–$max");
+            if (!is_numeric($v) || (float)$v < $min || (float)$v > $max) throw new \InvalidArgumentException("$label ต้องเป็นตัวเลข {$min}–{$max}");
             return (float)$v;
         };
         $w = $num('width_m', 1, 5000, 'ความกว้างจริง (เมตร)');
+        $slab = (string)($f['slab'] ?? $old['slab'] ?? 'concrete');
+        if (!in_array($slab, self::SLAB, true)) throw new \InvalidArgumentException('ชนิดพื้นไม่ถูกต้อง');
+        $layout = isset($f['layout']) ? self::cleanLayout((string)$f['layout']) : null;
+        if ($old && !empty($f['blank'])) $old['image_type'] = $old['image'] = null;
         $type = $old['image_type'] ?? '';
         $iw = $old['img_w'] ?? 0;
         $ih = $old['img_h'] ?? 0;
@@ -100,14 +113,46 @@ final class Floorplan
             $ih = max(1, (int)round(1000 * $h / $w));
         }
         $row = [$name, mb_substr(trim((string)($f['building'] ?? '')), 0, 120), (int)($num('floor', -10, 200, 'ชั้น') ?? 1),
-            $num('floor_height', 2, 20, 'ความสูงต่อชั้น (เมตร)') ?? 3.5, $w, $iw, $ih, $type, $b64, $user];
+            $num('floor_height', 2, 20, 'ความสูงต่อชั้น (เมตร)') ?? 3.5, $w, $iw, $ih, $type, $b64, $slab, $user];
         if ($id) {
-            $this->db->prepare('UPDATE mgr_floorplans SET name=?, building=?, floor=?, floor_height=?, width_m=?, img_w=?, img_h=?, image_type=?, image=?, updated_by=? WHERE id=?')->execute([...$row, $id]);
+            $this->db->prepare('UPDATE mgr_floorplans SET name=?, building=?, floor=?, floor_height=?, width_m=?, img_w=?, img_h=?, image_type=?, image=?, slab=?, updated_by=? WHERE id=?')->execute([...$row, $id]);
+            if ($layout !== null) $this->setLayout($id, $layout, $user);
             return $id;
         }
-        $this->db->prepare('INSERT INTO mgr_floorplans (name, building, floor, floor_height, width_m, img_w, img_h, image_type, image, updated_by, console, site_ref) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
+        $this->db->prepare('INSERT INTO mgr_floorplans (name, building, floor, floor_height, width_m, img_w, img_h, image_type, image, slab, updated_by, console, site_ref) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)')
             ->execute([...$row, $console, $ref]);
-        return (int)$this->db->lastInsertId();
+        $id = (int)$this->db->lastInsertId();
+        if ($layout !== null) $this->setLayout($id, $layout, $user);
+        return $id;
+    }
+
+    /** บันทึกห้อง/ผนัง — คง updated_at เดิมไว้ เพราะใช้เป็นเลขเวอร์ชันของรูปแปลน */
+    public function setLayout(int $id, string $json, string $user): void
+    {
+        $this->db->prepare('UPDATE mgr_floorplans SET layout=?, updated_by=?, updated_at=updated_at WHERE id=?')->execute([self::cleanLayout($json), $user, $id]);
+    }
+
+    /** ตรวจและจัดรูปแบบ layout: {rooms:[{n,k,m,p:[[x,y]…]}], walls:[{m,p:[[x,y],[x,y]]}]} พิกัดเป็นสัดส่วนของแปลน */
+    private static function cleanLayout(string $json): string
+    {
+        $in = json_decode($json, true);
+        if (!is_array($in)) throw new \InvalidArgumentException('ข้อมูลห้อง/ผนังไม่ถูกต้อง');
+        $pts = function (mixed $p, int $min, int $max): array {
+            if (!is_array($p) || count($p) < $min || count($p) > $max) throw new \InvalidArgumentException("รูปทรงห้อง/ผนังต้องมี {$min}–{$max} จุด");
+            return array_map(function ($q) {
+                if (!is_array($q) || !is_numeric($q[0] ?? null) || !is_numeric($q[1] ?? null)) throw new \InvalidArgumentException('พิกัดห้อง/ผนังไม่ถูกต้อง');
+                return [round(max(0, min(1, (float)$q[0])), 5), round(max(0, min(1, (float)$q[1])), 5)];
+            }, array_values($p));
+        };
+        $mat = fn($m) => in_array($m, self::WALL, true) ? $m : 'brick';
+        $out = ['rooms' => [], 'walls' => []];
+        foreach ((array)($in['rooms'] ?? []) as $r) {
+            $k = $r['k'] ?? '';
+            $out['rooms'][] = ['n' => mb_substr(trim((string)($r['n'] ?? '')), 0, 80), 'k' => is_string($k) && isset(self::ROOM[$k]) ? $k : 'room', 'm' => $mat($r['m'] ?? ''), 'p' => $pts($r['p'] ?? null, 3, 40)];
+        }
+        foreach ((array)($in['walls'] ?? []) as $w) $out['walls'][] = ['m' => $mat($w['m'] ?? ''), 'p' => $pts($w['p'] ?? null, 2, 2)];
+        if (count($out['rooms']) > 400 || count($out['walls']) > 800) throw new \InvalidArgumentException('หนึ่งแปลนมีได้ไม่เกิน 400 ห้อง และ 800 ผนัง');
+        return json_encode($out, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
     }
 
     /** ตั้งสเกล: ความกว้างจริงของทั้งแปลน (หน้าเว็บคำนวณจากระยะจริงของจุดสองจุด) */
@@ -123,11 +168,25 @@ final class Floorplan
         $this->db->prepare('DELETE FROM mgr_floorplans WHERE id = ?')->execute([$id]);
     }
 
-    /** วาง/ย้าย AP (AP หนึ่งตัวอยู่ได้แปลนเดียว) */
-    public function place(array $plan, string $mac, float $x, float $y): void
+    /**
+     * วาง/ย้าย AP (AP หนึ่งตัวอยู่ได้แปลนเดียว)
+     * @param array $how place, mount, height_m, azimuth ('' = ค่าอัตโนมัติ) — ไม่ส่ง key ไหนมา = คงเดิม
+     */
+    public function place(array $plan, string $mac, float $x, float $y, array $how = []): void
     {
-        $this->db->prepare('INSERT INTO mgr_floorplan_aps (console, mac, plan_id, x, y) VALUES (?,?,?,?,?) ON DUPLICATE KEY UPDATE plan_id=VALUES(plan_id), x=VALUES(x), y=VALUES(y)')
-            ->execute([$plan['console'], self::mac($mac), $plan['id'], max(0, min(1, $x)), max(0, min(1, $y))]);
+        $set = ['plan_id' => $plan['id'], 'x' => max(0, min(1, $x)), 'y' => max(0, min(1, $y))];
+        foreach (['place' => self::PLACE, 'mount' => self::MOUNT] as $k => $ok) if (isset($how[$k])) {
+            if (!is_string($how[$k]) || !isset($ok[$how[$k]])) throw new \InvalidArgumentException('วิธีติดตั้งไม่ถูกต้อง');
+            $set[$k] = $how[$k];
+        }
+        foreach (['height_m' => [0, 60, 'ความสูงจากพื้น (เมตร)'], 'azimuth' => [0, 359, 'ทิศที่หัน (องศา)']] as $k => [$min, $max, $label]) if (array_key_exists($k, $how)) {
+            $v = trim((string)$how[$k]);
+            if ($v !== '' && (!is_numeric($v) || (float)$v < $min || (float)$v > $max)) throw new \InvalidArgumentException("$label ต้องเป็นตัวเลข {$min}–{$max}");
+            $set[$k] = $v === '' ? null : (float)$v;
+        }
+        $cols = array_keys($set);
+        $this->db->prepare('INSERT INTO mgr_floorplan_aps (console, mac, ' . implode(', ', $cols) . ') VALUES (?,?' . str_repeat(',?', count($cols)) . ')
+            ON DUPLICATE KEY UPDATE ' . implode(', ', array_map(fn($c) => "$c=VALUES($c)", $cols)))->execute([$plan['console'], self::mac($mac), ...array_values($set)]);
     }
 
     public function unplace(string $console, string $mac): void
@@ -140,6 +199,37 @@ final class Floorplan
         $h = strtolower(preg_replace('/[^0-9A-Fa-f]/', '', $m) ?? '');
         if (strlen($h) !== 12) throw new \InvalidArgumentException('MAC ไม่ถูกต้อง');
         return implode(':', str_split($h, 2));
+    }
+
+    /** ชื่อห้องที่จุดนี้อยู่ (ห้องเล็กสุดที่ครอบจุด) */
+    public static function roomAt(array $plan, float $x, float $y): ?array
+    {
+        $best = null; $min = INF;
+        foreach ($plan['layout']['rooms'] as $r) {
+            $in = false; $area = 0; $p = $r['p'];
+            for ($i = 0, $n = count($p), $j = $n - 1; $i < $n; $j = $i++) {
+                [$ax, $ay] = $p[$i]; [$bx, $by] = $p[$j];
+                $area += $bx * $ay - $ax * $by;
+                if (($ay > $y) !== ($by > $y) && $x < ($bx - $ax) * ($y - $ay) / ($by - $ay) + $ax) $in = !$in;
+            }
+            if ($in && abs($area) < $min) { $min = abs($area); $best = $r; }
+        }
+        return $best;
+    }
+
+    /** จุดติดตั้งเป็นข้อความ เช่น "733 · ในห้อง · ติดเพดาน สูง 3.2 ม." */
+    public static function installText(array $plan, array $p): string
+    {
+        $r = self::roomAt($plan, $p['x'], $p['y']);
+        $place = self::PLACE[$p['place'] ?? ''] ?? '';
+        if ($place === '' && $r) $place = $r['k'] === 'corridor' ? self::PLACE['corridor'] : ($r['k'] === 'room' ? self::PLACE['room'] : '');
+        return implode(' · ', array_filter([$r['n'] ?? '', $place, (self::MOUNT[$p['mount'] ?? ''] ?? self::MOUNT['ceiling']) . ' สูง ' . round(self::heightOf($plan, $p), 1) . ' ม.']));
+    }
+
+    /** ความสูงของ AP จากพื้นชั้นนั้น — ไม่ระบุ: เพดาน = ต่ำกว่าพื้นชั้นบน 0.4 ม., ผนัง = 2.5 ม. (ตรงกับ floorplan-rf.js) */
+    private static function heightOf(array $plan, array $p): float
+    {
+        return $p['height_m'] ?? (($p['mount'] ?? '') === 'wall' ? min(2.5, $plan['floor_height'] - 0.4) : $plan['floor_height'] - 0.4);
     }
 
     /**
@@ -163,13 +253,13 @@ final class Floorplan
         foreach ($placed as $p) {
             $pl = $byId[$p['plan_id']] ?? null;
             if (!$pl || $pl['width_m'] === null) continue;
-            $pos[$p['mac']] = ['plan' => $pl, 'x' => $p['x'] * $pl['width_m'], 'y' => $p['y'] * $pl['height_m'], 'z' => $pl['floor'] * $pl['floor_height']];
+            $pos[$p['mac']] = ['plan' => $pl, 'x' => $p['x'] * $pl['width_m'], 'y' => $p['y'] * $pl['height_m'], 'z' => $pl['floor'] * $pl['floor_height'] + self::heightOf($pl, $p), 'install' => self::installText($pl, $p)];
         }
         $name = fn(string $m) => (string)($aps[$m]['name'] ?? $m);
         $rows = [];
         $pairs = [];
         foreach ($pos as $m => $p) {
-            $rows[$m] = ['ap' => $name($m), 'mac' => $m, 'plan_id' => $p['plan']['id'], 'plan' => $p['plan']['name'], 'online' => $aps[$m]['online'] ?? null,
+            $rows[$m] = ['ap' => $name($m), 'mac' => $m, 'plan_id' => $p['plan']['id'], 'plan' => $p['plan']['name'], 'install' => $p['install'], 'online' => $aps[$m]['online'] ?? null,
                 'channels' => array_map(fn($r) => $r['channel'], $aps[$m]['radios'] ?? []), 'nearest' => null, 'nearest_m' => null, 'issues' => []];
         }
 

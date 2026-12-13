@@ -16,7 +16,7 @@ final class App
         'login', 'logout', 'setup', 'sso', 'ssocallback', 'loginsave', 'dashboard', 'requirements', 'servers', 'server', 'serverform', 'serversave', 'serverdelete',
         'servertoggle', 'servertest', 'run', 'presets', 'mobile', 'history', 'account', 'exportjson',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest', 'network', 'netsave', 'netdelete', 'nettest', 'netcloudkey', 'netexport', 'netimport', 'tools', 'toolssave',
-        'topology', 'topodata', 'floorplan', 'plandata', 'planimage', 'plansave', 'planscale', 'plandelete', 'planplace', 'alerts', 'database', 'dbmigrate', 'dbaccept', 'dbbackup', 'update', 'updatecheck', 'updaterun',
+        'topology', 'topodata', 'floorplan', 'plandata', 'planimage', 'plansave', 'planscale', 'plandelete', 'planplace', 'planlayout', 'alerts', 'database', 'dbmigrate', 'dbaccept', 'dbbackup', 'update', 'updatecheck', 'updaterun',
         'ai', 'aisend', 'aiapprove', 'aichatdelete', 'aiautoclear',
         'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
         'users', 'usersave', 'userdelete', 'tokencreate', 'tokendelete',
@@ -1380,9 +1380,9 @@ final class App
         $f = $this->root . '/logs/planaps-' . substr(hash('sha256', "$console\0$ref"), 0, 16) . '.json';
         $c = is_file($f) ? json_decode((string)@file_get_contents($f), true) : null;
         $err = '';
-        if ($fresh || !is_array($c) || time() - (int)($c['at'] ?? 0) > 300) {
+        if ($fresh || !is_array($c) || ($c['v'] ?? 0) !== 2 || time() - (int)($c['at'] ?? 0) > 300) {
             try {
-                $c = ['at' => time()] + (new \Mcp\Tools\Unifi($this->cfg))->apLayoutInfo($console, $ref);
+                $c = ['at' => time(), 'v' => 2] + (new \Mcp\Tools\Unifi($this->cfg))->apLayoutInfo($console, $ref);
                 @file_put_contents($f, json_encode($c, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
             } catch (\Throwable $e) { $err = mb_substr($e->getMessage(), 0, 200); }   // ใช้ข้อมูลเดิม (ถ้ามี)
         }
@@ -1454,7 +1454,29 @@ final class App
             }
             $id = $this->floorplans()->save($id, $c, $ref, $_POST, $img, (string)$this->me['username']);
             $this->store()->log((string)$this->me['username'], 'floorplan_save', "#$id " . ($_POST['name'] ?? ''));
+            if (isset($_POST['aps'])) $this->placeMany($id, json_decode((string)$_POST['aps'], true));
             return ['id' => $id] + $this->planState($c, $ref);
+        });
+    }
+
+    /** วาง AP หลายตัวจากไฟล์นำเข้า (หน้าเว็บจับคู่ชื่อ → MAC มาแล้ว) */
+    private function placeMany(int $id, mixed $aps): void
+    {
+        if (!is_array($aps) || count($aps) > 500) throw new \InvalidArgumentException('รายการ AP ในไฟล์ไม่ถูกต้อง');
+        $p = $this->myPlan($id);
+        foreach ($aps as $a) {
+            if (!is_array($a) || !is_numeric($a['x'] ?? null) || !is_numeric($a['y'] ?? null)) throw new \InvalidArgumentException('รายการ AP ในไฟล์ไม่ถูกต้อง');
+            $this->floorplans()->place($p, (string)($a['mac'] ?? ''), (float)$a['x'], (float)$a['y'], array_intersect_key($a, array_flip(['place', 'mount', 'height_m', 'azimuth'])));
+        }
+    }
+
+    /** บันทึกห้อง/ผนังของแปลน (ไม่คืนข้อมูลทั้งหน้า เพราะหน้าเว็บมีค่าล่าสุดอยู่แล้ว) */
+    private function pagePlanLayout(): never
+    {
+        $this->planJson(true, function () {
+            $p = $this->myPlan((int)($_POST['id'] ?? 0));
+            $this->floorplans()->setLayout($p['id'], (string)($_POST['layout'] ?? ''), (string)$this->me['username']);
+            return [];
         });
     }
 
@@ -1484,7 +1506,7 @@ final class App
             $p = $this->myPlan((int)($_POST['id'] ?? 0));
             $mac = (string)($_POST['mac'] ?? '');
             if (!empty($_POST['remove'])) $this->floorplans()->unplace($p['console'], $mac);
-            else $this->floorplans()->place($p, $mac, (float)($_POST['x'] ?? 0), (float)($_POST['y'] ?? 0));
+            else $this->floorplans()->place($p, $mac, (float)($_POST['x'] ?? 0), (float)($_POST['y'] ?? 0), array_intersect_key($_POST, array_flip(['place', 'mount', 'height_m', 'azimuth'])));
             return $this->planState($p['console'], $p['site_ref']);
         });
     }
