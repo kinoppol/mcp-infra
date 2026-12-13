@@ -1,6 +1,6 @@
 <p class="help">วาง AP ลงบนแปลนอาคารเพื่อดูระยะห่างจริงระหว่าง AP · <b>ขั้นตอน:</b> เพิ่มแปลน (รูป หรือพื้นที่เปล่าตามขนาดจริง) → ตั้งสเกลโดยคลิกสองจุดที่รู้ระยะ → แก้ไขห้องเพื่อใส่ชื่อห้องและผนัง → เลือก AP จากรายการแล้วคลิกตำแหน่งบนแปลน
   · มี AP ของ Omada ในอาคารเดียวกัน กดเชื่อม Omada เพื่อวางบนผังเดียวกัน
-  · กด 3 มิติเพื่อดูทุกชั้นของอาคารซ้อนกันและลากย้าย AP ได้
+  · เปิดแท็บ อาคาร 3 มิติ เพื่อดูทุกชั้นของอาคารซ้อนกันและลากย้าย AP ได้
   · ชั้นที่ไม่มีแปลนแยก เช่น วางบนผังบริเวณ ให้เลือกชั้นที่ติดตั้งตอนวาง หรือคลิก AP แล้วเปลี่ยนชั้นที่แผงด้านขวา
   · มีแปลนหลายชั้นหรือไฟล์ชุดแปลน (.json) ใช้ปุ่มนำเข้าไฟล์
   · แปลนที่ใช้ชื่ออาคารเดียวกันจะคิดการรบกวนข้ามชั้นให้ด้วย โดยถือว่ามุมซ้ายบนของทุกชั้นตรงกัน · รัศมีสัญญาณเป็นค่าประมาณจากกำลังส่ง ระยะทาง ผนัง และพื้น ของจริงต่างได้หลายเมตร ให้ใช้เป็นแนวทางร่วมกับผลวัดจริง
@@ -36,11 +36,20 @@
 
   <div data-fp-main hidden>
     <div class="fp-stats" data-fp-stats></div>
+    <div class="fp-tabs">
+      <div role="group" aria-label="เลือกเรื่องที่จะดู">
+        <button type="button" data-fp-tab="plan" aria-pressed="true">แปลน</button>
+        <button type="button" data-fp-tab="3d" aria-pressed="false">อาคาร 3 มิติ</button>
+        <button type="button" data-fp-tab="sec" aria-pressed="false">สัญญาณแนวตั้ง</button>
+        <button type="button" data-fp-tab="an" aria-pressed="false">ผลวิเคราะห์ <span data-fp-bad hidden></span></button>
+      </div>
+      <button type="button" class="btn sm sec" data-fp-sidebtn data-fp-only="plan 3d sec">ซ่อนแผงข้าง</button>
+      <button type="button" class="btn sm" data-fp-full>เต็มหน้าจอ</button>
+    </div>
     <div class="fp-hint" data-fp-hint hidden><span></span><label>ชั้นที่ติดตั้ง <select data-fp-lv></select></label><button type="button" class="btn sm sec" data-fp-cancel>ยกเลิก</button></div>
     <div class="fp-work">
       <div class="fp-stage">
-        <div class="fp-tools">
-          <div class="fp-seg fp-view" role="group" aria-label="มุมมอง"><button type="button" data-fp-view="2d" aria-pressed="true">แปลน</button><button type="button" data-fp-view="3d" aria-pressed="false">3 มิติ</button></div>
+        <div class="fp-tools" data-fp-only="plan 3d sec">
           <select data-fp-set="band" aria-label="คลื่นที่แสดง"><option value="5g">5 GHz</option><option value="2g">2.4 GHz</option></select>
           <select data-fp-set="thr" aria-label="ขอบรัศมีที่ระดับสัญญาณ">
             <option value="-60">แรงมาก (−60 dBm)</option><option value="-67" selected>ใช้งานลื่น (−67 dBm)</option><option value="-75">พอต่อได้ (−75 dBm)</option><option value="-82">ยังรบกวนกันได้ (−82 dBm)</option>
@@ -49,9 +58,9 @@
           <label class="check small"><input type="checkbox" data-fp-opt="max" checked> วงเทา Tx 100%</label>
           <label class="check small"><input type="checkbox" data-fp-opt="wall"> ลดทอนผ่านผนัง</label>
           <label class="check small"><input type="checkbox" data-fp-opt="rooms" checked> ห้องและผนัง</label>
-          <label class="check small"><input type="checkbox" data-fp-opt="pairs" checked> เส้นคู่ที่มีปัญหา</label>
-          <label class="check small" data-fp-only="2d"><input type="checkbox" data-fp-opt="ghost"> AP ชั้นอื่น</label>
-          <span class="fp-zoom">
+          <label class="check small" data-fp-only="plan 3d"><input type="checkbox" data-fp-opt="pairs" checked> เส้นคู่ที่มีปัญหา</label>
+          <label class="check small" data-fp-only="plan"><input type="checkbox" data-fp-opt="ghost"> AP ชั้นอื่น</label>
+          <span class="fp-zoom" data-fp-only="plan 3d">
             <button type="button" class="iconbtn" data-fp-zoom="-1" aria-label="ย่อ">−</button>
             <span class="small muted" data-fp-zoomval>100%</span>
             <button type="button" class="iconbtn" data-fp-zoom="1" aria-label="ขยาย">+</button>
@@ -67,14 +76,32 @@
             <button type="button" class="btn sm sec" data-fp-cam="reset">คืนมุมเดิม</button>
           </span>
         </div>
-        <div data-fp-only="3d" hidden>
+        <div class="fp-pane" data-fp-only="3d" hidden>
           <div class="fp-scroll fp-3d" data-fp-3d><canvas aria-hidden="true"></canvas><svg xmlns="http://www.w3.org/2000/svg" role="group" aria-label="อาคาร 3 มิติและตำแหน่ง AP"></svg></div>
           <p class="fp-3tip small muted" data-fp-3note hidden>แปลนนี้ยังไม่ได้ตั้งสเกล จึงยังสร้างภาพ 3 มิติไม่ได้ กดตั้งสเกลก่อน</p>
           <p class="fp-3tip small muted">ลากพื้นที่ว่างเพื่อหมุน · Shift+ลากหรือปุ่มขวาเพื่อเลื่อน · Ctrl+ล้อเมาส์เพื่อซูม<?php if ($canEdit): ?> · ลาก AP เพื่อย้าย · เลือก AP แล้วลากปุ่มลูกศรเหนือ AP เพื่อปรับความสูงหรือย้ายชั้น<?php endif; ?></p>
         </div>
-        <div class="fp-scroll" data-fp-scroll data-fp-only="2d"><svg data-fp-svg xmlns="http://www.w3.org/2000/svg" role="group" aria-label="แปลนและตำแหน่ง AP"></svg></div>
-        <div class="fp-legend small" data-fp-chans></div>
-        <div class="fp-legend small">
+        <div class="fp-scroll" data-fp-scroll data-fp-only="plan"><svg data-fp-svg xmlns="http://www.w3.org/2000/svg" role="group" aria-label="แปลนและตำแหน่ง AP"></svg></div>
+        <div class="fp-pane fp-sec" data-fp-only="sec" hidden>
+          <div class="fp-tools">
+            <select data-fp-set="axis" aria-label="แนวตัด"><option value="x">ตัดตามแนวซ้าย–ขวาของแปลน</option><option value="y">ตัดตามแนวบน–ล่างของแปลน</option></select>
+            <label class="small fp-cut">แนวตัดที่ <input type="range" min="0" max="1" step="0.5" data-fp-cut> <span data-fp-cutval></span></label>
+            <label class="check small"><input type="checkbox" data-fp-opt="slab" checked> ลดทอนผ่านพื้น/เพดาน</label>
+            <span class="fp-zoom"><span class="small muted" data-fp-vex></span>
+              <button type="button" class="iconbtn" data-fp-sz="-1" aria-label="ย่อภาพตัด">−</button><span class="small muted" data-fp-szval>100%</span><button type="button" class="iconbtn" data-fp-sz="1" aria-label="ขยายภาพตัด">+</button>
+            </span>
+          </div>
+          <div class="fp-scroll"><svg data-fp-secsvg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ภาพตัดแนวตั้งของอาคารและรัศมีสัญญาณ"></svg></div>
+          <div class="fp-cross" data-fp-cross></div>
+        </div>
+        <div class="fp-pane fp-an" data-fp-only="an" hidden>
+        <div class="tablewrap"><table>
+          <thead><tr><th>AP</th><th>จุดติดตั้ง</th><th>ช่อง 2.4 / 5 GHz</th><th>AP ใกล้สุดในแปลน</th><th>ผลวิเคราะห์</th></tr></thead>
+          <tbody data-fp-rows></tbody>
+        </table></div>
+        </div>
+        <div class="fp-legend small" data-fp-only="plan 3d sec" data-fp-chans></div>
+        <div class="fp-legend small" data-fp-only="plan 3d sec">
           <span><i style="background:var(--ok)"></i>ปกติ</span><span><i style="background:var(--bad)"></i>ใกล้กันเกินไป</span><span><i style="background:var(--warn)"></i>ช่องทับกัน / ควรตรวจ</span>
           <span><i style="background:var(--sig)"></i>ห่างเกินไป</span><span><i style="background:var(--mut)"></i>ออฟไลน์</span><span>รูปร่าง AP ตามรุ่น · ขีดดำและลูกศร = ติดผนัง</span>
           <span class="fp-probe" data-fp-probe></span>
@@ -83,7 +110,12 @@
       <aside class="fp-side">
         <div class="card fp-ed" data-fp-ed hidden></div>
         <div class="card fp-sel" data-fp-sel hidden></div>
-        <div class="card" data-fp-unplaced>
+        <div class="card fp-mini" data-fp-only="sec" hidden>
+          <b>แนวตัดบนแปลน</b>
+          <svg data-fp-mini xmlns="http://www.w3.org/2000/svg" role="img" aria-label="แนวตัดบนแปลน"></svg>
+          <p class="small muted">คลิกบนแปลนเพื่อย้ายแนวตัด</p>
+        </div>
+        <div class="card" data-fp-unplaced data-fp-only="plan 3d">
           <b>ยังไม่ได้วาง <span class="muted" data-fp-count></span></b>
           <input type="search" placeholder="ค้นหา AP…" data-fp-search aria-label="ค้นหา AP">
           <div class="fp-list" data-fp-list></div>
@@ -98,24 +130,6 @@
       </aside>
     </div>
 
-    <section class="fp-stage fp-sec" data-fp-sec hidden>
-      <div class="fp-tools">
-        <b>สัญญาณแนวตั้ง</b>
-        <select data-fp-set="axis" aria-label="แนวตัด"><option value="x">ตัดตามแนวซ้าย–ขวาของแปลน</option><option value="y">ตัดตามแนวบน–ล่างของแปลน</option></select>
-        <label class="small fp-cut">แนวตัดที่ <input type="range" min="0" max="1" step="0.5" data-fp-cut> <span data-fp-cutval></span></label>
-        <label class="check small"><input type="checkbox" data-fp-opt="slab" checked> ลดทอนผ่านพื้น/เพดาน</label>
-        <span class="fp-zoom"><span class="small muted" data-fp-vex></span>
-          <button type="button" class="iconbtn" data-fp-sz="-1" aria-label="ย่อภาพตัด">−</button><span class="small muted" data-fp-szval>100%</span><button type="button" class="iconbtn" data-fp-sz="1" aria-label="ขยายภาพตัด">+</button>
-        </span>
-      </div>
-      <div class="fp-scroll"><svg data-fp-secsvg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ภาพตัดแนวตั้งของอาคารและรัศมีสัญญาณ"></svg></div>
-      <div class="fp-cross" data-fp-cross></div>
-    </section>
-    <h2>ผลวิเคราะห์ระยะห่าง</h2>
-    <div class="tablewrap"><table>
-      <thead><tr><th>AP</th><th>จุดติดตั้ง</th><th>ช่อง 2.4 / 5 GHz</th><th>AP ใกล้สุดในแปลน</th><th>ผลวิเคราะห์</th></tr></thead>
-      <tbody data-fp-rows></tbody>
-    </table></div>
   </div>
 
   <?php if ($canEdit): ?>
