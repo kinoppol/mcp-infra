@@ -9,6 +9,7 @@ trait OmadaRadio
 {
     /** คีย์ใน radio-config → [ชื่อคลื่น, radioId] */
     private const RADIO = ['radioSetting2g' => ['2g', 0], 'radioSetting5g' => ['5g', 1], 'radioSetting5g1' => ['5g', 1], 'radioSetting5g2' => ['5g2', 2], 'radioSetting6g' => ['6g', 3]];
+    private const CH_5G = [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 132, 136, 140, 149, 153, 157, 161, 165];
     private const WIDTH_CODE = [20 => '2', 40 => '3', 80 => '5', 160 => '7'];
     private const WIDTH_AUTO = ['2g' => '4', '5g' => '6', '5g2' => '6', '6g' => '8'];
 
@@ -110,6 +111,8 @@ trait OmadaRadio
         if ($f > 2400 && $f < 2500) return intdiv($f - 2407, 5);
         if ($f > 5000 && $f < 5950) return intdiv($f - 5000, 5);
         foreach ($avail as $ch => $d) if ($d['index'] === $raw) return $ch;
+        // controller บางรุ่นไม่ส่ง freq/index ของ 5 GHz มาให้ แต่เก็บช่องเป็นลำดับในตารางนี้ (2 = 40, 21 = 165)
+        if ($avail && !isset($avail[$raw]) && min(array_keys($avail)) >= 36) return self::CH_5G[$raw - 1] ?? $raw;
         return $raw;
     }
 

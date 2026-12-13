@@ -147,6 +147,30 @@ trait OmadaWifi
         return array_map(fn($x, $i) => ['controller' => $c, 'wlan' => $x['wlan']] + self::ssidInfo((array)($d[$i] ?? []) + $x), $l, array_keys($l));
     }
 
+    /** บันทึก data rate — ฟิลด์ที่บังคับต่างกันตามรุ่น controller ถ้าถูกปฏิเสธเพราะพารามิเตอร์ (-1001) ลองชุดถัดไป */
+    private function rateSave(string $c, string $path, array $rate): void
+    {
+        $full = $rate; $min = [];
+        foreach (['2g', '5g'] as $b) {
+            $on = !empty($rate["rate{$b}CtrlEnable"]);
+            $full += ["clientRatesRequire$b" => false, "sendBeacons$b" => false, "lowerDensity$b" => $b === '2g' ? 1 : 6, "higherDensity$b" => 54];
+            $min += ["rate{$b}CtrlEnable" => $on] + ($on ? array_intersect_key($full, array_flip(["lowerDensity$b", "higherDensity$b", "clientRatesRequire$b", "sendBeacons$b"])) : []);
+        }
+        $full += ['cckRatesDisable' => false];
+        if ($min['rate2gCtrlEnable']) $min['cckRatesDisable'] = $full['cckRatesDisable'];
+        $six = ['rate6gCtrlEnable' => false, 'lowerDensity6g' => 6, 'higherDensity6g' => 54, 'clientRatesRequire6g' => false, 'sendBeacons6g' => false];
+        $no6 = fn(array $r) => array_filter($r, fn($k) => !str_contains((string)$k, '6g'), ARRAY_FILTER_USE_KEY);
+        $err = null; $seen = [];
+        foreach ([$rate, $full, $min, $no6($full), $min + ['rate6gCtrlEnable' => false], $full + $six] as $body) {
+            ksort($body); $k = json_encode($body);
+            if (isset($seen[$k])) continue;
+            $seen[$k] = true;
+            try { $this->req($c, 'PATCH', $path, $body); return; }
+            catch (OmadaError $e) { if (!str_contains($e->getMessage(), '-1001')) throw $e; $err = $e; }
+        }
+        throw new \RuntimeException($err->getMessage() . ' (ลองแล้ว ' . count($seen) . ' รูปแบบ · ฟิลด์ที่ controller มี: ' . implode(', ', array_keys($rate)) . ')');
+    }
+
     private function wlanSet(array $a, bool $apply): array
     {
         [$c, $s] = $this->ctx($a); $all = $this->ssids($c, $s); $g = trim((string)($a['wlan'] ?? ''));
@@ -192,9 +216,15 @@ trait OmadaWifi
         if (!$chg) return $o;
         if (($body['vlanSetting']['customConfig'] ?? null) === []) unset($body['vlanSetting']['customConfig']);
         if (($body['vlanSetting']['customConfig']['lanNetworkVlanIds'] ?? null) === []) $body['vlanSetting']['customConfig']['lanNetworkVlanIds'] = new \stdClass();
-        if ($basic) $this->req($c, 'PATCH', "$path/update-basic-config", $body);
+        if ($basic) {
+            // controller บางรุ่นบังคับฟิลด์เหล่านี้ แต่ไม่ส่งกลับมาตอนอ่านถ้ายังไม่เคยตั้ง (เช่น SSID ไม่มีรหัส)
+            $psk = (int)($now['pskSetting']['versionPsk'] ?? 0);
+            $body += ['enable11r' => false, 'greEnable' => false, 'hidePwd' => false,
+                'pmfMode' => (int)($now['security'] ?? 0) === 0 ? 3 : ((int)$now['security'] === 3 && $psk === 4 ? 1 : 2)];
+            $this->req($c, 'PATCH', "$path/update-basic-config", $body);
+        }
         if ($rates) {
-            try { $this->req($c, 'PATCH', "$path/update-rate-control", $rate + ['rate2gCtrlEnable' => false, 'rate5gCtrlEnable' => false]); }
+            try { $this->rateSave($c, "$path/update-rate-control", $rate + ['rate2gCtrlEnable' => false, 'rate5gCtrlEnable' => false]); }
             catch (\Throwable $e) { throw new \RuntimeException('ตั้ง min rate ไม่สำเร็จ: ' . $e->getMessage() . ($basic ? ' · ค่าอื่นบันทึกไปแล้ว' : '')); }
         }
         $after = (array)$this->req($c, 'GET', $path); $got = self::ssidInfo($after);
