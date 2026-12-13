@@ -12,7 +12,7 @@ use Mcp\{Config, HttpClient};
  */
 final class Omada
 {
-    use OmadaExtra;
+    use OmadaExtra, OmadaRf;
 
     private array $hosts;
     /** @var array<string, string> */

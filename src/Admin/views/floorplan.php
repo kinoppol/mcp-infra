@@ -1,4 +1,5 @@
 <p class="help">วาง AP ลงบนแปลนอาคารเพื่อดูระยะห่างจริงระหว่าง AP · <b>ขั้นตอน:</b> เพิ่มแปลน (รูป หรือพื้นที่เปล่าตามขนาดจริง) → ตั้งสเกลโดยคลิกสองจุดที่รู้ระยะ → แก้ไขห้องเพื่อใส่ชื่อห้องและผนัง → เลือก AP จากรายการแล้วคลิกตำแหน่งบนแปลน
+  · มี AP ของ Omada ในอาคารเดียวกัน กดเชื่อม Omada เพื่อวางบนผังเดียวกัน
   · มีแปลนหลายชั้นหรือไฟล์ชุดแปลน (.json) ใช้ปุ่มนำเข้าไฟล์
   · แปลนที่ใช้ชื่ออาคารเดียวกันจะคิดการรบกวนข้ามชั้นให้ด้วย โดยถือว่ามุมซ้ายบนของทุกชั้นตรงกัน · รัศมีสัญญาณเป็นค่าประมาณจากกำลังส่ง ระยะทาง ผนัง และพื้น ของจริงต่างได้หลายเมตร ให้ใช้เป็นแนวทางร่วมกับผลวัดจริง
   · ถามผู้ช่วย AI ได้ เช่น "วิเคราะห์ระยะห่าง AP อาคาร 5"</p>
@@ -18,6 +19,7 @@
     <button type="button" class="btn sm sec" data-fp-scale>ตั้งสเกล</button>
     <button type="button" class="btn sm sec" data-fp-rooms aria-pressed="false">แก้ไขห้อง</button>
     <button type="button" class="btn sm sec" data-fp-import>นำเข้าไฟล์</button>
+    <button type="button" class="btn sm sec" data-fp-omada title="วาง AP ของ Omada บนผังเดียวกับ UniFi">เชื่อม Omada</button>
     <?php endif; ?>
     <button type="button" class="btn sm sec" data-fp-export title="บันทึกทุกแปลนของ site นี้เป็นไฟล์เดียว พร้อมห้องและตำแหน่ง AP">ส่งออก</button>
     <span class="small muted fp-status" data-fp-status role="status">กำลังโหลด…</span>
@@ -129,6 +131,15 @@
       <label class="check" data-fp-iapwrap hidden><input type="checkbox" name="aps" checked> <span></span></label>
       <p class="errtext small" data-fp-ierr role="alert" hidden></p>
       <div class="btns"><button class="btn" data-fp-isubmit disabled>นำเข้า</button><button type="button" class="btn sec" data-fp-close>ปิด</button></div>
+    </form>
+  </dialog>
+  <dialog class="fp-dlg" data-fp-odlg>
+    <form data-fp-oform>
+      <h2>เชื่อม AP ของ Omada</h2>
+      <p class="small muted">เลือก site ของ Omada ที่ใช้อาคารเดียวกับผังนี้ AP จะไปอยู่ในรายการ "ยังไม่ได้วาง" และวิเคราะห์ช่องทับกันร่วมกับ UniFi</p>
+      <div data-fp-olist></div>
+      <p class="errtext small" data-fp-oerr role="alert" hidden></p>
+      <div class="btns"><button class="btn" data-fp-osubmit>บันทึก</button><button type="button" class="btn sec" data-fp-close>ยกเลิก</button></div>
     </form>
   </dialog>
   <dialog class="fp-dlg" data-fp-sdlg>

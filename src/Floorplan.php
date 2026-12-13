@@ -7,7 +7,7 @@ use Mcp\Admin\Store;
 
 /**
  * ผังติดตั้ง AP: เก็บแปลน + ตำแหน่ง AP และวิเคราะห์ระยะห่าง
- * ใช้ร่วมกันทั้งหน้า admin › ผังติดตั้ง AP และ tool unifi_ap_spacing
+ * ใช้ร่วมกันทั้งหน้า admin › ผังติดตั้ง AP และ tool unifi_ap_spacing · ผังเป็นของ site ใน UniFi และเชื่อม site ของ Omada มาวางร่วมได้
  *
  * ระยะคิดจากสเกลของแปลน · แปลนที่อยู่อาคารเดียวกัน (ชื่อ building ตรงกัน) ถือว่าวางซ้อนกันโดยมุมซ้ายบนตรงกัน
  * จึงคิดระยะข้ามชั้นได้ · ต่างอาคารไม่รู้ตำแหน่งสัมพัทธ์ จึงไม่คิดระยะ
@@ -153,6 +153,54 @@ final class Floorplan
         foreach ((array)($in['walls'] ?? []) as $w) $out['walls'][] = ['m' => $mat($w['m'] ?? ''), 'p' => $pts($w['p'] ?? null, 2, 2)];
         if (count($out['rooms']) > 400 || count($out['walls']) > 800) throw new \InvalidArgumentException('หนึ่งแปลนมีได้ไม่เกิน 400 ห้อง และ 800 ผนัง');
         return json_encode($out, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+    }
+
+    /** site ของ Omada ที่ใช้ผังร่วมกับ site นี้ */
+    public function links(string $console, string $ref): array
+    {
+        $s = $this->db->prepare('SELECT controller, omada_site, name FROM mgr_floorplan_links WHERE console = ? AND site_ref = ? ORDER BY controller, name');
+        $s->execute([$console, $ref]);
+        return $s->fetchAll();
+    }
+
+    /** @param list<array{controller:string,omada_site:string,name:string}> $links แทนที่ของเดิมทั้งหมด */
+    public function setLinks(string $console, string $ref, array $links): void
+    {
+        $this->db->beginTransaction();
+        try {
+            $this->db->prepare('DELETE FROM mgr_floorplan_links WHERE console = ? AND site_ref = ?')->execute([$console, $ref]);
+            $s = $this->db->prepare('INSERT INTO mgr_floorplan_links (console, site_ref, controller, omada_site, name) VALUES (?,?,?,?,?)');
+            foreach ($links as $l) $s->execute([$console, $ref, $l['controller'], $l['omada_site'], mb_substr($l['name'], 0, 120)]);
+            $this->db->commit();
+        } catch (\Throwable $e) { $this->db->rollBack(); throw $e; }
+    }
+
+    /** MAC ที่วางไว้ในผังของ site อื่นใน console เดียวกัน (Omada site เดียวอาจเชื่อมกับหลายผัง) */
+    public function placedElsewhere(string $console, string $ref): array
+    {
+        $s = $this->db->prepare('SELECT a.mac FROM mgr_floorplan_aps a JOIN mgr_floorplans p ON p.id = a.plan_id WHERE a.console = ? AND p.site_ref <> ?');
+        $s->execute([$console, $ref]);
+        return $s->fetchAll(\PDO::FETCH_COLUMN);
+    }
+
+    /**
+     * รวมข้อมูล AP ของ UniFi กับ Omada และจับคู่สัญญาณที่ AP ของ Omada ได้ยินจาก AP ของ UniFi
+     * @param array $base จาก Unifi::apLayoutInfo()
+     * @param list<array> $extra จาก Omada::apLayoutInfo()
+     * @param list<string> $skip MAC ที่ไม่ต้องรวม (วางไว้ในผังอื่นแล้ว)
+     * @return array{aps:array,heard:array}
+     */
+    public static function merge(array $base, array $extra, array $skip = []): array
+    {
+        $aps = $base['aps'] ?? []; $heard = $base['heard'] ?? []; $own = $base['own'] ?? [];
+        foreach ($extra as $x) {
+            $aps += array_diff_key($x['aps'] ?? [], array_flip($skip));
+            foreach ($x['seen'] ?? [] as $s) {
+                $to = $own[$s['bssid']] ?? null;
+                if ($to && isset($aps[$s['by']])) $heard[$s['by']][$to][$s['band']] = max($s['signal'], $heard[$s['by']][$to][$s['band']] ?? -200);
+            }
+        }
+        return ['aps' => $aps, 'heard' => $heard];
     }
 
     /** ตั้งสเกล: ความกว้างจริงของทั้งแปลน (หน้าเว็บคำนวณจากระยะจริงของจุดสองจุด) */

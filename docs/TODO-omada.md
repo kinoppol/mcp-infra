@@ -1,6 +1,6 @@
 # TODO — จัดการ WiFi Controller: TP-Link Omada (ในเครื่อง / Cloud)
 
-สถานะ: **มีโค้ดแล้ว (2026-12-06) — ยังไม่ได้ทดสอบกับ controller จริง** · tool: omada_* 11 ตัว, หน้า admin › อุปกรณ์เครือข่าย
+สถานะ: **มีโค้ดแล้ว (2026-12-06) — ยังไม่ได้ทดสอบกับ controller จริง** · ผังติดตั้ง AP ใช้ `aps/{mac}/radios` + `aps/{mac}/radio-config` (`src/Tools/OmadaRf.php`) · tool: omada_* 11 ตัว, หน้า admin › อุปกรณ์เครือข่าย
 · ทดสอบกับ fake server แล้ว (token หมดอายุ → ขอใหม่, ซ่อน psk, หลาย controller) · ขั้นถัดไป: ยืนยัน path กับ Online API Document ของ controller จริง
 
 สถานะเดิม: **ยังไม่เริ่ม** · ทำได้ — Omada มี Open API อย่างเป็นทางการ (Northbound API)

@@ -16,7 +16,7 @@ final class App
         'login', 'logout', 'setup', 'sso', 'ssocallback', 'loginsave', 'dashboard', 'requirements', 'servers', 'server', 'serverform', 'serversave', 'serverdelete',
         'servertoggle', 'servertest', 'run', 'presets', 'mobile', 'history', 'account', 'exportjson',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest', 'network', 'netsave', 'netdelete', 'nettest', 'netcloudkey', 'netexport', 'netimport', 'tools', 'toolssave',
-        'topology', 'topodata', 'floorplan', 'plandata', 'planimage', 'plansave', 'planscale', 'plandelete', 'planplace', 'planlayout', 'alerts', 'database', 'dbmigrate', 'dbaccept', 'dbbackup', 'update', 'updatecheck', 'updaterun',
+        'topology', 'topodata', 'floorplan', 'plandata', 'planimage', 'plansave', 'planscale', 'plandelete', 'planplace', 'planlayout', 'planomada', 'alerts', 'database', 'dbmigrate', 'dbaccept', 'dbbackup', 'update', 'updatecheck', 'updaterun',
         'ai', 'aisend', 'aiapprove', 'aichatdelete', 'aiautoclear',
         'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
         'users', 'usersave', 'userdelete', 'tokencreate', 'tokendelete',
@@ -1377,21 +1377,78 @@ final class App
     /** ข้อมูลทั้งหน้าของ site: แปลน ตำแหน่ง AP และผลวิเคราะห์ (ข้อมูล AP จาก controller เก็บ cache 5 นาที) */
     private function planState(string $console, string $ref, bool $fresh = false): array
     {
-        $f = $this->root . '/logs/planaps-' . substr(hash('sha256', "$console\0$ref"), 0, 16) . '.json';
-        $c = is_file($f) ? json_decode((string)@file_get_contents($f), true) : null;
-        $err = '';
-        if ($fresh || !is_array($c) || ($c['v'] ?? 0) !== 2 || time() - (int)($c['at'] ?? 0) > 300) {
-            try {
-                $c = ['at' => time(), 'v' => 2] + (new \Mcp\Tools\Unifi($this->cfg))->apLayoutInfo($console, $ref);
-                @file_put_contents($f, json_encode($c, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
-            } catch (\Throwable $e) { $err = mb_substr($e->getMessage(), 0, 200); }   // ใช้ข้อมูลเดิม (ถ้ามี)
+        $fp = $this->floorplans();
+        $err = []; $extra = []; $link = [];
+        $c = $this->apCache("$console\0$ref", $fresh, fn() => (new \Mcp\Tools\Unifi($this->cfg))->apLayoutInfo($console, $ref));
+        if ($c['err']) $err[] = $c['err'];
+        foreach ($fp->links($console, $ref) as $l) {
+            if (!$this->netAllowed('omada', $l['controller'])) continue;
+            $x = $this->apCache("omada\0{$l['controller']}\0{$l['omada_site']}", $fresh, fn() => (new \Mcp\Tools\Omada($this->cfg))->apLayoutInfo($l['controller'], $l['omada_site']));
+            if ($x['err']) $err[] = "Omada {$l['controller']}: {$x['err']}";
+            elseif (!empty($x['no_radio'])) $err[] = "Omada {$l['controller']}: AP {$x['no_radio']} ตัวไม่ส่งข้อมูลช่องสัญญาณ";
+            $extra[] = $x;
+            $link[] = $l['name'];
         }
-        $plans = $this->floorplans()->plans($console, $ref);
-        $placed = $this->floorplans()->placements($console, $ref);
+        $at = $c['at'];
+        $c = \Mcp\Floorplan::merge($c, $extra, $extra ? $fp->placedElsewhere($console, $ref) : []);
+        $plans = $fp->plans($console, $ref);
+        $placed = $fp->placements($console, $ref);
         $opt = [];
         foreach (['near', 'far', 'radius'] as $k) $opt[$k] = max(0, min(500, (float)($_POST[$k] ?? 0)));
-        return ['plans' => $plans, 'placed' => $placed, 'aps' => (object)($c['aps'] ?? []), 'at' => $c['at'] ?? 0, 'apError' => $err,
-            'analysis' => \Mcp\Floorplan::analyze($plans, $placed, $c['aps'] ?? [], $c['heard'] ?? [], $opt)];
+        return ['plans' => $plans, 'placed' => $placed, 'aps' => (object)$c['aps'], 'at' => $at, 'apError' => implode(' · ', $err), 'omada' => $link,
+            'analysis' => \Mcp\Floorplan::analyze($plans, $placed, $c['aps'], $c['heard'], $opt)];
+    }
+
+    /** ข้อมูล AP จาก controller เก็บ 5 นาที · ดึงไม่ได้ = ใช้ของเดิมและไม่ลองซ้ำ 1 นาที (ไม่ให้การลาก AP ทุกครั้งต้องรอ timeout) */
+    private function apCache(string $key, bool $fresh, callable $get): array
+    {
+        $f = $this->root . '/logs/planaps-' . substr(hash('sha256', $key), 0, 16) . '.json';
+        $c = is_file($f) ? json_decode((string)@file_get_contents($f), true) : null;
+        if (!is_array($c) || ($c['v'] ?? 0) !== 3) $c = ['v' => 3, 'at' => 0, 'next' => 0, 'err' => ''];
+        if ($fresh || time() >= $c['next']) {
+            try { $c = ['v' => 3, 'at' => time(), 'next' => time() + 300, 'err' => ''] + $get(); }
+            catch (\Throwable $e) { $c['err'] = mb_substr($e->getMessage(), 0, 200); $c['next'] = time() + 60; }
+            @file_put_contents($f, json_encode($c, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), LOCK_EX);
+        }
+        return $c;
+    }
+
+    /** เชื่อม site ของ Omada กับผังของ site นี้ — ไม่ส่ง links = คืนรายการให้เลือก */
+    private function pagePlanOmada(): never
+    {
+        $this->planJson(true, function () {
+            [$c, $ref] = $this->planSite();
+            $fp = $this->floorplans();
+            $old = $fp->links($c, $ref);
+            $hosts = \Mcp\Tools\Omada::hosts($this->cfg);
+            $sites = []; $errors = [];
+            foreach ($old as $l) if (!isset($hosts[$l['controller']]) && $this->netAllowed('omada', $l['controller'])) $sites["{$l['controller']}\0{$l['omada_site']}"] = $l;   // controller ถูกลบแล้ว ให้ยกเลิกการเชื่อมได้
+            foreach (array_keys($hosts) as $n) {
+                $n = (string)$n;
+                if (!$this->netAllowed('omada', $n)) continue;
+                try {
+                    foreach ((new \Mcp\Tools\Omada($this->cfg))->layoutSites($n) as $s) $sites["$n\0{$s['ref']}"] = ['controller' => $n, 'omada_site' => $s['ref'], 'name' => $s['name']];
+                } catch (\Throwable $e) {
+                    $errors[] = "$n: " . mb_substr($e->getMessage(), 0, 200);
+                    foreach ($old as $l) if ($l['controller'] === $n) $sites["$n\0{$l['omada_site']}"] = $l;   // ต่อไม่ได้ชั่วคราว ยังยกเลิกการเชื่อมได้
+                }
+            }
+            if (!isset($_POST['links'])) {
+                $on = array_map(fn($l) => "{$l['controller']}\0{$l['omada_site']}", $old);
+                return ['sites' => array_map(fn($k, $s) => $s + ['on' => in_array($k, $on, true)], array_keys($sites), $sites), 'errors' => $errors];
+            }
+            $want = json_decode((string)$_POST['links'], true);
+            if (!is_array($want)) throw new \InvalidArgumentException('รายการ site ไม่ถูกต้อง');
+            $new = array_filter($old, fn($l) => !$this->netAllowed('omada', $l['controller']));   // ของ controller ที่ผู้ใช้นี้มองไม่เห็น คงไว้
+            foreach ($want as $w) {
+                $k = is_array($w) ? ($w['controller'] ?? '') . "\0" . ($w['omada_site'] ?? '') : '';
+                if (!isset($sites[$k])) throw new \InvalidArgumentException('ไม่พบ site ของ Omada ที่เลือก หรือไม่มีสิทธิ์');
+                $new[$k] = $sites[$k];
+            }
+            $fp->setLinks($c, $ref, array_values($new));
+            $this->store()->log((string)$this->me['username'], 'floorplan_omada', "$c/$ref: " . (implode(', ', array_column($new, 'name')) ?: 'ยกเลิก'));
+            return $this->planState($c, $ref);
+        });
     }
 
     /** @param callable():array $fn */

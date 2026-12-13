@@ -112,7 +112,7 @@ trait UnifiRf
     }
 
     /** ช่องย่อย 20 MHz ในบล็อกที่ช่อง primary ch ใช้จริง */
-    private static function chBlock(int $ch, int $w): array
+    public static function chBlock(int $ch, int $w): array
     {
         $n = max(1, intdiv($w, 20));
         $base = $ch >= 149 ? 149 : 36;
@@ -268,12 +268,13 @@ trait UnifiRf
         $known = is_numeric($now) && (int)$now > 0;
         $tx = $known ? (int)$now : max(1, $max - (['medium' => 5, 'low' => 11][$mode] ?? 0));
         $gain = $cfg['builtin_ant_gain'] ?? null;
-        return ['tx' => $tx, 'tx_max' => max($max, $tx), 'tx_mode' => $mode, 'tx_est' => !$known, 'gain' => is_numeric($gain) && $gain > 0 && $gain < 20 ? (int)$gain : 3];
+        return ['tx' => $tx, 'tx_max' => max($max, $tx), 'tx_max_est' => empty($cfg['max_txpower']), 'tx_mode' => $mode, 'tx_est' => !$known, 'gain' => is_numeric($gain) && $gain > 0 && $gain < 20 ? (int)$gain : 3];
     }
 
     /**
      * AP ของ site สำหรับผังติดตั้ง: ช่อง/ความกว้างจริง, กำลังส่ง, จำนวน client และสัญญาณที่ AP ของเราได้ยินกันเอง
-     * @return array{aps:array<string,array>,heard:array<string,array>}
+     * own = BSSID ของเรา → MAC ของ AP (ไว้จับคู่กับที่ AP ยี่ห้ออื่นได้ยิน)
+     * @return array{aps:array<string,array>,heard:array<string,array>,own:array<string,string>}
      */
     public function apLayoutInfo(string $c, string $ref): array
     {
@@ -290,7 +291,7 @@ trait UnifiRf
                 $radios[$b] = ['channel' => $ch, 'width' => $w[$b] ?? 20, 'block' => $b === '5g' ? self::chBlock($ch, $w[$b] ?? 20) : [$ch]]
                     + self::txInfo((string)($d['model'] ?? ''), $b, $cfg[$b] ?? [], $r);
             }
-            $aps[$m] = ['name' => (string)(($d['name'] ?? '') ?: $m), 'model' => self::modelName($d) ?: (string)($d['model'] ?? ''), 'online' => (int)($d['state'] ?? 0) === 1, 'clients' => (int)($d['num_sta'] ?? 0), 'radios' => $radios];
+            $aps[$m] = ['name' => (string)(($d['name'] ?? '') ?: $m), 'model' => self::modelName($d) ?: (string)($d['model'] ?? ''), 'system' => 'unifi', 'online' => (int)($d['state'] ?? 0) === 1, 'clients' => (int)($d['num_sta'] ?? 0), 'radios' => $radios];
         }
         try {   // ไม่มีก็วิเคราะห์ระยะได้ แค่ไม่มีสัญญาณจริงมาเทียบ
             foreach ((array)($this->legacy($c, 'POST', '/api/s/' . rawurlencode($ref) . '/stat/rogueap', ['within' => 24])['data'] ?? []) as $r) {
@@ -300,7 +301,8 @@ trait UnifiRf
                 $heard[$by][$to][$b] = max((int)$r['signal'], $heard[$by][$to][$b] ?? -200);
             }
         } catch (\Throwable) {}
-        return ['aps' => $aps, 'heard' => $heard];
+        unset($own['']);
+        return ['aps' => $aps, 'heard' => $heard, 'own' => $own];
     }
 
     /** ระยะห่าง AP จากผังที่วางไว้ในหน้า admin */
@@ -315,12 +317,18 @@ trait UnifiRf
             $plans = array_values(array_filter($plans, fn($p) => str_contains(mb_strtolower($p['building'] . ' ' . $p['name']), $q)));
             if (!$plans) throw new \InvalidArgumentException("ไม่พบแปลน \"{$a['plan']}\"");
         }
-        $info = $this->apLayoutInfo($c, $ref);
+        $extra = []; $miss = [];
+        $om = new Omada($this->c);
+        foreach ($fp->links($c, $ref) as $l) {   // AP ของ Omada ที่ใช้ผังร่วมกัน
+            try { $extra[] = $om->apLayoutInfo($l['controller'], $l['omada_site']); }
+            catch (\Throwable $e) { $miss[] = "{$l['controller']} · {$l['name']}: " . mb_substr($e->getMessage(), 0, 120); }
+        }
+        $info = \Mcp\Floorplan::merge($this->apLayoutInfo($c, $ref), $extra, $fp->placedElsewhere($c, $ref));
         $on = array_flip(array_column($placed, 'mac'));
         $r = \Mcp\Floorplan::analyze($plans, $placed, $info['aps'], $info['heard'], ['near' => $a['near_m'] ?? 0, 'far' => $a['far_m'] ?? 0, 'radius' => $a['radius_m'] ?? 0]);
         foreach ($r['aps'] as $i => $x) { unset($x['plan_id']); $x['issues'] = array_column($x['issues'], 'text'); $r['aps'][$i] = $x; }
         foreach ($r['problem_pairs'] as $i => $x) { unset($x['a_mac'], $x['b_mac']); $x['issues'] = array_values($x['issues']); $r['problem_pairs'][$i] = $x; }
-        return ['console' => $c, 'site' => $site] + $r + ['not_placed' => array_column(array_diff_key($info['aps'], $on), 'name'),
+        return ['console' => $c, 'site' => $site] + ($miss ? ['omada_errors' => $miss] : []) + $r + ['not_placed' => array_column(array_diff_key($info['aps'], $on), 'name'),
             'note' => 'ระยะคิดจากสเกลของแปลน ไม่คิดผนังหรือวัสดุ · เกณฑ์ใกล้/ไกลเป็นค่าประมาณทั่วไป · coverage_pct คิดจากพื้นที่ทั้งแปลน (รวมนอกห้อง) · ดูการรบกวนจริงด้วย unifi_rf_environment'];
     }
 
@@ -337,7 +345,7 @@ trait UnifiRf
              'params' => $one + $sel + ['band' => ['string', '2g หรือ 5g (ไม่ระบุ = ทั้งคู่)', false], 'hours' => ['integer', 'ใช้ AP ข้างเคียงที่ได้ยินย้อนหลังกี่ชั่วโมง (ค่าเริ่มต้น 24)', false]],
              'fn' => fn($a) => $this->rfEnvironment($a)],
             ['name' => 'unifi_ap_spacing', 'write' => false,
-             'description' => 'วิเคราะห์ระยะห่างการติดตั้ง AP จากผังติดตั้ง (หน้า admin › ผังติดตั้ง AP): AP ใกล้สุดของแต่ละตัวกี่เมตร, คู่ที่ใกล้เกินไป, ห่างเกินไป/อาจมีจุดอับ, คู่ที่ใช้ช่องทับกันในระยะใกล้ (รวมข้ามชั้นในอาคารเดียวกัน), % พื้นที่ที่ครอบคลุม, จุดติดตั้ง (ห้อง/ระเบียง ติดเพดาน/ผนัง สูงเท่าไร), AP ที่ยังไม่ได้วางบนผัง — ใช้ตอบ "AP ตัวไหนติดใกล้กันไป", "ควรเพิ่ม/ย้าย AP ตรงไหน"',
+             'description' => 'วิเคราะห์ระยะห่างการติดตั้ง AP จากผังติดตั้ง (หน้า admin › ผังติดตั้ง AP) รวม AP ของ Omada ที่เชื่อมกับผังนี้: AP ใกล้สุดของแต่ละตัวกี่เมตร, คู่ที่ใกล้เกินไป, ห่างเกินไป/อาจมีจุดอับ, คู่ที่ใช้ช่องทับกันในระยะใกล้ (รวมข้ามชั้นในอาคารเดียวกัน), % พื้นที่ที่ครอบคลุม, จุดติดตั้ง (ห้อง/ระเบียง ติดเพดาน/ผนัง สูงเท่าไร), AP ที่ยังไม่ได้วางบนผัง — ใช้ตอบ "AP ตัวไหนติดใกล้กันไป", "ควรเพิ่ม/ย้าย AP ตรงไหน"',
              'params' => $one + ['plan' => ['string', 'ส่วนของชื่ออาคารหรือแปลน (ไม่ระบุ = ทุกแปลน)', false], 'near_m' => ['number', 'ใกล้กว่านี้ถือว่าใกล้เกินไป (ค่าเริ่มต้น 8)', false],
                  'far_m' => ['number', 'AP ใกล้สุดไกลกว่านี้ถือว่าห่างเกินไป (ค่าเริ่มต้น 25)', false], 'radius_m' => ['number', 'รัศมีครอบคลุมต่อ AP ที่ใช้คิด % (ค่าเริ่มต้น 12)', false]],
              'fn' => fn($a) => $this->apSpacing($a)],

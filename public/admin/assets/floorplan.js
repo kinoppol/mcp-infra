@@ -49,7 +49,7 @@
     if (!plan()) planId = data.plans[0]?.id || 0;
     if (planId) store.set('plan.' + siteSel.value, planId);
     const t = r.at ? new Date(r.at * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '';
-    if (r.apError) { status.className = 'small errtext fp-status'; status.textContent = 'ดึงข้อมูล AP ไม่ได้: ' + r.apError + (t ? ` (ใช้ข้อมูล ${t})` : ''); }
+    if (r.apError) { status.className = 'small errtext fp-status'; status.textContent = 'ดึงข้อมูล AP ไม่ครบ: ' + r.apError + (t ? ` (ใช้ข้อมูล ${t})` : ''); }
     else status.textContent = t ? 'ข้อมูล AP เวลา ' + t : '';
     render();
     return r;
@@ -110,7 +110,7 @@
     $('[data-fp-count]').textContent = all.length;
     const items = all.filter(([m, a]) => !q || a.name.toLowerCase().includes(q) || m.includes(q)).map(([m, a]) => {
       const b = h('button', 'fp-item' + (mode?.mac === m ? ' on' : '')); b.type = 'button'; b.disabled = !canEdit;
-      b.append(h('span', 'dot ' + (a.online ? 'ok' : 'mut')), h('span', 'nm', a.name), h('span', 'small muted', a.online ? chans(a) : 'ออฟไลน์'));
+      b.append(h('span', 'dot ' + (a.online ? 'ok' : 'mut')), h('span', 'nm', a.name), ...(a.system === 'omada' ? [h('span', 'tag', 'Omada')] : []), h('span', 'small muted', a.online ? chans(a) : 'ออฟไลน์'));
       b.onclick = () => { sel = null; setMode(mode?.mac === m ? null : { type: 'place', mac: m }); side(); if (mode) $('[data-fp-scroll]').scrollIntoView({ block: 'nearest' }); };
       return b;
     });
@@ -123,8 +123,8 @@
     if (!me) return;
     const a = ap(sel), r = row(sel), near = neighbors(me).slice(0, 5), mac = sel;
     const close = h('button', 'iconbtn fp-x', '×'); close.type = 'button'; close.setAttribute('aria-label', 'ปิด'); close.onclick = () => { sel = null; draw(); side(); };
-    box.replaceChildren(h('b', '', a.name), close, h('p', 'small muted', a.missing ? 'ไม่พบ AP นี้ใน controller แล้ว' : `${a.model ? a.model + ' · ' : ''}ช่อง ${chans(a)} · ${a.online ? a.clients + ' ผู้ใช้' : 'ออฟไลน์'}`));
-    for (const b of ['2g', '5g']) { const x = a.online && a.radios?.[b]; if (x?.tx) box.append(h('p', 'small', `${FpRf.BANDS[b].label}: ส่ง ${x.tx} จากสูงสุด ${x.tx_max} dBm` + (x.tx_est ? ` (ประมาณจากโหมด ${x.tx_mode})` : ''))); }
+    box.replaceChildren(h('b', '', a.name), close, h('p', 'small muted', a.missing ? 'ไม่พบ AP นี้ใน controller แล้ว' : `${a.system === 'omada' ? 'Omada · ' : ''}${a.model ? a.model + ' · ' : ''}ช่อง ${chans(a)} · ${a.online ? a.clients + ' ผู้ใช้' : 'ออฟไลน์'}`));
+    for (const b of ['2g', '5g']) { const x = a.online && a.radios?.[b]; if (x?.tx) box.append(h('p', 'small', `${FpRf.BANDS[b].label}: ส่ง ${x.tx} จากสูงสุด${x.tx_max_est ? 'ประมาณ' : ''} ${x.tx_max} dBm` + (x.tx_est ? ` (ไม่ทราบค่าจริง ประมาณจาก${x.tx_mode ? 'โหมด ' + x.tx_mode : 'รุ่น'})` : ''))); }
     box.append(h('p', 'small', 'ติดตั้ง: ' + installText(p, me)));
     if (canEdit) {
       const put = how => place(mac, me.x, me.y, how), f = h('div', 'fp-inst'), l = h('label', '', 'สูงจากพื้น (ม.)'), i = h('input');
@@ -159,7 +159,7 @@
     body.replaceChildren(...rows.map(r => {
       const tr = h('tr'), c1 = h('td'), c4 = h('td'), b = h('button', 'linkbtn', r.ap);
       b.type = 'button'; b.onclick = () => { sel = r.mac; setMode(null); side(); $('[data-fp-scroll]').scrollIntoView({ block: 'center' }); };
-      c1.append(b); if (!r.online) c1.append(' ', h('span', 'tag', 'ออฟไลน์'));
+      c1.append(b); if (ap(r.mac).system === 'omada') c1.append(' ', h('span', 'tag', 'Omada')); if (!r.online) c1.append(' ', h('span', 'tag', 'ออฟไลน์'));
       if (r.issues.length) for (const i of r.issues) c4.append(h('p', 'fp-issue ' + i.type, i.text));
       else c4.append(h('span', 'muted', r.nearest_m === null ? 'มี AP ตัวเดียวในแปลน' : 'ระยะเหมาะสม'));
       tr.append(c1, h('td', '', installText(p, data.placed.find(a => a.mac === r.mac) || { x: -1, y: -1 })), h('td', 'mono', chans(ap(r.mac))), h('td', '', r.nearest_m === null ? '–' : `${fmt(r.nearest_m)} (${r.nearest})`), c4);
@@ -688,6 +688,28 @@
       const p = plan(), [a, b] = mode.pts, f = Math.hypot(a.x - b.x, (a.y - b.y) * p.img_h / p.img_w);   // สัดส่วนของความกว้างแปลน
       const r = f < 0.005 ? { ok: false, message: 'สองจุดใกล้กันเกินไป — ยกเลิกแล้วเลือกจุดใหม่' } : await call('planscale', { id: p.id, width_m: +sform.m.value / f }, 'กำลังตั้งสเกล…');
       if (r.ok) sdlg.close(); else { $('[data-fp-serr]').textContent = r.message; $('[data-fp-serr]').hidden = false; }
+    });
+  }
+
+  // ---------- เชื่อม site ของ Omada
+  if (canEdit) {
+    const dlg = $('[data-fp-odlg]'), box = $('[data-fp-olist]'), err = $('[data-fp-oerr]'), go = $('[data-fp-osubmit]');
+    const fail = t => { err.textContent = t; err.hidden = !t; };
+    let sites = [];
+    $('[data-fp-omada]').addEventListener('click', async () => {
+      const site = siteSel.value;
+      sites = []; fail(''); go.disabled = true; box.replaceChildren(h('p', 'muted', 'กำลังโหลดรายการ site…')); dlg.showModal();
+      let r; try { r = await post('planomada', { site }); } catch (e) { r = { ok: false, message: e.message }; }
+      if (!r.ok) { box.replaceChildren(); fail(r.message); return; }
+      sites = r.sites; go.disabled = !sites.length; fail(r.errors.join(' · '));
+      box.replaceChildren(...sites.map((s, n) => { const l = h('label', 'check'), i = h('input'); i.type = 'checkbox'; i.checked = s.on; i.value = n; l.append(i, ` ${s.name} (${s.controller})`); return l; }),
+        ...(sites.length || r.errors.length ? [] : [h('p', 'muted', 'ยังไม่ได้ตั้งค่า Omada controller เพิ่มได้ที่แท็บ อุปกรณ์เครือข่าย')]));
+    });
+    $('[data-fp-oform]').addEventListener('submit', async e => {
+      e.preventDefault(); go.disabled = true; fail('');
+      const links = [...box.querySelectorAll('input:checked')].map(i => ({ controller: sites[i.value].controller, omada_site: sites[i.value].omada_site }));
+      const r = await call('planomada', { links: JSON.stringify(links) }, 'กำลังดึง AP ของ Omada…');
+      go.disabled = false; if (r.ok) dlg.close(); else fail(r.message);
     });
   }
 
