@@ -84,4 +84,9 @@ return [
     'DB_NAME' => 'radius',
     'DB_USER' => 'radius',
     'DB_PASS' => '',
+
+    // แขก WiFi ไม่ต้องล็อกอิน Captive Portal (ตั้งที่หน้า เครือข่าย › แขก WiFi) — MAC ของเครื่องที่ต่อ SSID เหล่านี้ใน UniFi → RADIUS MAC auth ของ pfSense
+    'GUEST_PASS' => ['secret' => '', 'mac_format' => 'colon', 'profiles' => [
+        // 'hotel' => ['enabled' => false, 'console' => 'hq', 'site' => 'Default', 'ssids' => ['Hotel Guest'], 'hours' => 24],
+    ]],
 ];

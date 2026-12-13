@@ -16,6 +16,7 @@ final class App
         'login', 'logout', 'setup', 'sso', 'ssocallback', 'loginsave', 'dashboard', 'requirements', 'servers', 'server', 'serverform', 'serversave', 'serverdelete',
         'servertoggle', 'servertest', 'run', 'presets', 'mobile', 'history', 'account', 'exportjson',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'proxmoxtest', 'network', 'netsave', 'netdelete', 'nettest', 'netcloudkey', 'netexport', 'netimport', 'tools', 'toolssave',
+        'guestpass', 'guestpasssave', 'guestpasstoggle', 'guestpassdelete', 'guestpasssecret', 'guestpassrun', 'radiusdbsave',
         'topology', 'topodata', 'floorplan', 'plandata', 'planimage', 'plansave', 'planscale', 'plandelete', 'planplace', 'planlayout', 'planomada', 'alerts', 'database', 'dbmigrate', 'dbaccept', 'dbbackup', 'update', 'updatecheck', 'updaterun',
         'ai', 'aisend', 'aiapprove', 'aichatdelete', 'aiautoclear',
         'aiproviders', 'aiprovidersave', 'aiproviderdelete', 'aiprovidertoggle', 'aiprovidertest', 'aimodelsave', 'aimodeladd',
@@ -26,6 +27,7 @@ final class App
     private const ADMIN_ONLY = [
         'requirements', 'run', 'serverform', 'serversave', 'serverdelete', 'servertoggle', 'presets',
         'proxmox', 'proxmoxsave', 'proxmoxdelete', 'netsave', 'netdelete', 'netcloudkey', 'netexport', 'netimport', 'toolssave',
+        'guestpass', 'guestpasssave', 'guestpasstoggle', 'guestpassdelete', 'guestpasssecret', 'guestpassrun', 'radiusdbsave',
         'users', 'usersave', 'userdelete', 'loginsave', 'update', 'updatecheck', 'updaterun', 'database', 'dbmigrate', 'dbaccept', 'dbbackup',
     ];
     /** ผู้ใช้ที่ล็อกอินอยู่ (โหลดจากฐานข้อมูลทุกคำขอ — ปิดใช้งาน/เปลี่ยนบทบาทมีผลทันที) */
@@ -1325,6 +1327,87 @@ final class App
             ? $this->flash('ok', $clear ? 'ลบ Site Manager key แล้ว' : 'บันทึก Site Manager key แล้ว') : $this->flash('err', 'เขียน config.php ไม่ได้');
         $this->store()->log((string)$_SESSION['user'], 'unifi_cloud_key', $clear ? 'clear' : 'set');
         $this->redirect('network');
+    }
+
+    // ================================================== แขก WiFi (ไม่ต้องล็อกอิน Captive Portal) + ฐานข้อมูล RADIUS
+    private function pageGuestpass(): void
+    {
+        $o = \Mcp\GuestPass::options($this->cfg); $gp = new \Mcp\GuestPass($this->cfg);
+        $this->render('guestpass', ['title' => 'แขก WiFi', 'o' => $o, 'st' => $gp->state(), 'status' => isset($_GET['check']) ? $gp->status() : null,
+            'edit' => isset($_GET['edit']) && ($_GET['edit'] === '' || isset($o['profiles'][(string)$_GET['edit']])) ? (string)$_GET['edit'] : null,
+            'consoles' => array_keys(\Mcp\Tools\Unifi::hosts($this->cfg)), 'root' => $this->root,
+            'db' => ['host' => (string)$this->cfg->get('DB_HOST', ''), 'port' => (int)$this->cfg->get('DB_PORT', 3306), 'name' => (string)$this->cfg->get('DB_NAME', ''), 'user' => (string)$this->cfg->get('DB_USER', ''), 'has' => (string)$this->cfg->get('DB_PASS', '') !== '']]);
+    }
+
+    /** บันทึก GUEST_PASS แล้วซิงก์ทันที (ปิด/ลบโปรไฟล์ = ลบ MAC ออกจาก RADIUS เลย) */
+    private function guestSave(array $o, string $msg, string $log): never
+    {
+        if ($o['secret'] === '') $o['secret'] = bin2hex(random_bytes(16));
+        if (!ConfigWriter::save($this->root, ['GUEST_PASS' => $o])) { $this->flash('err', 'เขียน config.php ไม่ได้'); $this->redirect('guestpass'); }
+        $this->store()->log((string)$_SESSION['user'], 'guest_pass_save', $log);
+        $r = (new \Mcp\GuestPass($this->cfg->with(['GUEST_PASS' => $o])))->run();
+        $r['ok'] ? $this->flash('ok', $msg) : $this->flash('err', $msg . ' แต่ซิงก์ไม่สำเร็จ: ' . $r['error']);
+        $this->redirect('guestpass');
+    }
+
+    private function pageGuestpasssave(): never
+    {
+        $o = \Mcp\GuestPass::options($this->cfg); $n = trim((string)($_POST['name'] ?? '')); $orig = (string)($_POST['orig'] ?? '');
+        $p = ['enabled' => isset($_POST['enabled']), 'console' => trim((string)($_POST['console'] ?? '')), 'site' => trim((string)($_POST['site'] ?? '')),
+            'ssids' => array_values(array_unique($this->lines((string)($_POST['ssids'] ?? '')))), 'hours' => max(1, min(720, (int)($_POST['hours'] ?? 24)))];
+        $bad = !\Mcp\GuestPass::validName($n) ? 'ชื่อโปรไฟล์ใช้ได้เฉพาะ a-z 0-9 _ - (ห้ามใช้ชื่อ manual)' : ($orig !== $n && isset($o['profiles'][$n]) ? "มีโปรไฟล์ $n แล้ว" : (!$p['ssids'] || $p['site'] === '' ? 'ใส่ site และ SSID อย่างน้อยหนึ่งชื่อ' : ''));
+        if ($bad !== '') { $this->flash('err', $bad); $this->redirect('guestpass'); }
+        $o['profiles'][$n] = $p;
+        $this->guestSave($o, "บันทึกโปรไฟล์ $n แล้ว", "$n · " . ($p['enabled'] ? 'เปิด' : 'ปิด') . " · {$p['site']} · " . implode(', ', $p['ssids']) . " · {$p['hours']} ชม.");
+    }
+
+    private function pageGuestpasstoggle(): never
+    {
+        $o = \Mcp\GuestPass::options($this->cfg); $n = (string)($_POST['name'] ?? ''); $on = ($_POST['on'] ?? '') === '1';
+        if (!isset($o['profiles'][$n])) { $this->flash('err', 'ไม่พบโปรไฟล์นี้'); $this->redirect('guestpass'); }
+        $o['profiles'][$n]['enabled'] = $on;
+        $this->guestSave($o, ($on ? 'เปิด' : 'ปิด') . "โปรไฟล์ $n แล้ว", "$n · " . ($on ? 'เปิด' : 'ปิด'));
+    }
+
+    private function pageGuestpassdelete(): never
+    {
+        $o = \Mcp\GuestPass::options($this->cfg); $n = (string)($_POST['name'] ?? '');
+        if (!isset($o['profiles'][$n])) { $this->flash('err', 'ไม่พบโปรไฟล์นี้'); $this->redirect('guestpass'); }
+        unset($o['profiles'][$n]);
+        $this->guestSave($o, "ลบโปรไฟล์ $n แล้ว", "$n · ลบ");
+    }
+
+    private function pageGuestpasssecret(): never
+    {
+        $o = \Mcp\GuestPass::options($this->cfg); $f = (string)($_POST['mac_format'] ?? '');
+        if (isset(\Mcp\GuestPass::FORMATS[$f])) $o['mac_format'] = $f;
+        $new = isset($_POST['newsecret']);
+        if ($new) $o['secret'] = '';
+        $this->guestSave($o, 'บันทึกแล้ว' . ($new ? ' — นำ MAC secret ใหม่ไปใส่ใน pfSense' : ''), 'MAC format ' . $o['mac_format'] . ($new ? ' · secret ใหม่' : ''));
+    }
+
+    private function pageGuestpassrun(): never
+    {
+        $r = (new \Mcp\GuestPass($this->cfg))->run();
+        $this->flash($r['ok'] ? 'ok' : 'err', $r['ok'] ? "ซิงก์แล้ว: ต่ออยู่ {$r['connected']} เครื่อง · เพิ่ม " . count($r['added']) . ' · ต่ออายุ ' . count($r['renewed']) . ' · ลบ ' . count($r['removed']) : 'ซิงก์ไม่สำเร็จ: ' . $r['error']);
+        $this->redirect('guestpass');
+    }
+
+    private function pageRadiusdbsave(): never
+    {
+        $pw = (string)($_POST['pass'] ?? '');
+        $n = ['DB_HOST' => trim((string)($_POST['host'] ?? '')), 'DB_PORT' => max(1, min(65535, (int)($_POST['port'] ?? 3306))), 'DB_NAME' => trim((string)($_POST['name'] ?? '')), 'DB_USER' => trim((string)($_POST['user'] ?? '')),
+            'DB_PASS' => $pw !== '' ? $pw : (string)$this->cfg->get('DB_PASS', '')];
+        if (preg_match('/[;\s]/', $n['DB_HOST'] . $n['DB_NAME']) || $n['DB_HOST'] === '' || $n['DB_NAME'] === '' || $n['DB_USER'] === '') { $this->flash('err', 'กรอก host, ชื่อฐานข้อมูล และผู้ใช้ให้ถูกต้อง'); $this->redirect('guestpass'); }
+        if (!ConfigWriter::save($this->root, $n)) { $this->flash('err', 'เขียน config.php ไม่ได้'); $this->redirect('guestpass'); }
+        $this->store()->log((string)$_SESSION['user'], 'radius_db_save', "{$n['DB_USER']}@{$n['DB_HOST']}:{$n['DB_PORT']}/{$n['DB_NAME']}");
+        try {
+            $users = (int)\Mcp\Db::pdo($this->cfg->with($n))->query('SELECT COUNT(DISTINCT username) FROM radcheck')->fetchColumn();
+            $this->flash('ok', "บันทึกแล้ว เชื่อมต่อฐานข้อมูล RADIUS ได้ (ผู้ใช้ $users บัญชี)");
+        } catch (\Throwable $e) {
+            $this->flash('err', 'บันทึกแล้ว แต่ต่อฐานข้อมูลไม่ได้: ' . $e->getMessage());
+        }
+        $this->redirect('guestpass');
     }
 
     // ================================================== ผังเครือข่าย (topology + traffic แยกตาม site)

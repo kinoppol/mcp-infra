@@ -67,6 +67,6 @@ final class Radius
                  foreach (['radcheck', 'radreply', 'radusergroup'] as $t) $n += $this->x("DELETE FROM $t WHERE username=?", [$a['username']]);
                  return $n ? "ลบ {$a['username']} แล้ว" : throw new \RuntimeException('ไม่พบผู้ใช้');
              }],
-        ], $this->extraTools());
+        ], $this->extraTools(), (new \Mcp\GuestPass($this->c))->tools());
     }
 }

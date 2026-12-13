@@ -7,13 +7,13 @@ $cur = $alias[$cur] ?? $cur;
 $nav = [
     'dashboard' => ['ภาพรวม',      ['dashboard' => 'แดชบอร์ด', 'history' => 'ประวัติการทำงาน']],
     'ai'        => ['ผู้ช่วย AI',    ['ai' => 'สนทนา', 'aiproviders' => 'ผู้ให้บริการ / โมเดล']],
-    'network'   => ['เครือข่าย',     ['network' => 'อุปกรณ์เครือข่าย', 'topology' => 'ผังเครือข่าย', 'floorplan' => 'ผังติดตั้ง AP']],
+    'network'   => ['เครือข่าย',     ['network' => 'อุปกรณ์เครือข่าย', 'topology' => 'ผังเครือข่าย', 'floorplan' => 'ผังติดตั้ง AP', 'guestpass' => 'แขก WiFi']],
     'proxmox'   => ['Proxmox',     ['proxmox' => 'เครื่อง Proxmox']],
     'servers'   => ['MCP Server',  ['servers' => 'เซิร์ฟเวอร์', 'tools' => 'เปิด/ปิด tool', 'presets' => 'เทมเพลต', 'mobile' => 'เชื่อม Claude มือถือ']],
     'users'     => ['ระบบ',        ['users' => 'ผู้ใช้งาน', 'requirements' => 'ตรวจ Package', 'database' => 'ฐานข้อมูล', 'update' => 'อัปเดตระบบ', 'account' => 'บัญชีของฉัน']],
 ];
 if ($isLoggedIn && !$app->isAdmin()) {   // ซ่อนหน้าที่เฉพาะ admin
-    $adminOnly = array_flip(['presets', 'users', 'requirements', 'database', 'update', 'proxmox']);
+    $adminOnly = array_flip(['presets', 'users', 'requirements', 'database', 'update', 'proxmox', 'guestpass']);
     if (($app->me()['role'] ?? '') !== 'operator') $adminOnly['servers'] = 0;   // ผู้ปฏิบัติงานเห็น MCP Server ที่ได้รับมอบหมาย
     foreach ($nav as $k => [$lbl, $items]) {
         $items = array_diff_key($items, $adminOnly);

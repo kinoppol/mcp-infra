@@ -4,7 +4,7 @@ set -euo pipefail
 DEST=/var/www/mcp-infra
 apt-get update
 apt-get install -y apache2 mariadb-server php php-curl php-mysql libapache2-mod-php
-mkdir -p "$DEST" && cp -r public src sql logs config.example.php .htaccess "$DEST"/
+mkdir -p "$DEST" && cp -r public src bin sql logs config.example.php .htaccess "$DEST"/
 [ -f "$DEST/config.php" ] || cp "$DEST/config.example.php" "$DEST/config.php"
 TOKEN=$(php -r 'echo bin2hex(random_bytes(32));')
 DBPASS=$(php -r 'echo bin2hex(random_bytes(12));')

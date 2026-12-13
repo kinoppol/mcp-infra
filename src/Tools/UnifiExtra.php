@@ -7,6 +7,26 @@ namespace Mcp\Tools;
  */
 trait UnifiExtra
 {
+    /** เครื่อง WiFi ที่ต่อ SSID เหล่านี้อยู่ + SSID ที่ไม่มีรหัส/ไม่พบ (ใช้ใน GuestPass) */
+    public function ssidClients(string $console, string $site, array $ssids): array
+    {
+        $a = ['console' => $console, 'site' => $site];
+        $c = $this->pick($a); [$ref] = $this->siteRef($c, $a);
+        $open = []; $found = [];
+        foreach ($this->ls($c, $ref, '/rest/wlanconf') as $w) {
+            $n = (string)($w['name'] ?? '');
+            if (!in_array($n, $ssids, true)) continue;
+            $found[$n] = true;
+            if (!in_array($w['security'] ?? '', ['wpapsk', 'wpaeap'], true)) $open[$n] = true;
+        }
+        $out = [];
+        foreach ($this->ls($c, $ref, '/stat/sta') as $x) {
+            if (!empty($x['is_wired']) || empty($x['mac']) || !in_array((string)($x['essid'] ?? ''), $ssids, true)) continue;
+            $out[] = ['mac' => strtolower((string)$x['mac']), 'name' => (string)($x['name'] ?? $x['hostname'] ?? ''), 'ssid' => (string)$x['essid'], 'ip' => (string)($x['ip'] ?? '')];
+        }
+        return ['clients' => $out, 'open' => array_map('strval', array_keys($open)), 'missing' => array_values(array_diff($ssids, array_map('strval', array_keys($found))))];
+    }
+
     private static function staMac(string $m): string
     {
         $h = strtolower(preg_replace('/[^0-9A-Fa-f]/', '', $m) ?? '');
