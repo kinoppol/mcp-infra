@@ -93,12 +93,14 @@ trait OmadaRf
     /** GET หลาย path พร้อมกัน (ครั้งละ 6) — path ที่ผิดพลาดหรือเกินเวลารวม 40 วินาทีได้ null */
     private function many(string $c, array $paths): array
     {
-        $h = $this->hosts[$c]; $t = $this->tok($c); $out = array_fill_keys(array_keys($paths), null);
+        $h = $this->hosts[$c]; $t = $this->tok($c);
+        if ($t === '' && $paths) { $this->list($c, '/sites'); $t = $this->tok($c); }
+        $out = array_fill_keys(array_keys($paths), null);
         $mh = curl_multi_init(); $run = []; $end = microtime(true) + 40;
         do {
             while ($paths && count($run) < 6 && microtime(true) < $end) {
                 $k = array_key_first($paths);
-                $ch = curl_init($h['url'] . '/openapi/v1/' . rawurlencode($h['omadac_id']) . $paths[$k]);
+                $ch = curl_init($h['url'] . self::path($h, $paths[$k]));
                 unset($paths[$k]);
                 curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 12, CURLOPT_SSL_VERIFYPEER => $h['verify_ssl'], CURLOPT_SSL_VERIFYHOST => $h['verify_ssl'] ? 2 : 0,
                     CURLOPT_HTTPHEADER => ['Accept: application/json', "Authorization: AccessToken=$t"]]);

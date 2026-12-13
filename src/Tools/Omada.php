@@ -8,11 +8,11 @@ use Mcp\{Config, HttpClient};
  * config: 'OMADA_CONTROLLERS' => ['ctrl1' => ['url' => 'https://…:8043', 'omadac_id' => '…', 'client_id' => '…',
  *                                            'client_secret' => '…', 'verify_ssl' => false], ...]
  * สร้าง app: Settings › Platform Integration › Open API › Add New App (โหมด Client Credentials)
- * หมายเหตุ: path อ้างอิงเอกสาร Open API v1 — ยังไม่ได้ทดสอบกับ controller จริง
+ * path อ้างอิงสเปก Open API (v1, บางส่วน v2) · controller รุ่นเก่ามีไม่ครบ ตรวจด้วย omada_api_check
  */
 final class Omada
 {
-    use OmadaExtra, OmadaRf, OmadaRadio;
+    use OmadaExtra, OmadaRf, OmadaRadio, OmadaDevices, OmadaWifi;
 
     private array $hosts;
     /** @var array<string, string> */
@@ -61,18 +61,26 @@ final class Omada
         return $t;
     }
 
+    /** path เต็ม — ขึ้นต้นด้วย "v2:" = Open API v2 นอกนั้น v1 */
+    private static function path(array $h, string $p): string
+    {
+        $v2 = str_starts_with($p, 'v2:');
+        return ($v2 ? '/openapi/v2/' : '/openapi/v1/') . rawurlencode($h['omadac_id']) . ($v2 ? substr($p, 3) : $p);
+    }
+
     /** เรียก Open API — ขอ token ใหม่อัตโนมัติ 1 ครั้งเมื่อ token หมดอายุ/ไม่ถูกต้อง */
     private static function call(array $h, string &$token, string $method, string $path, ?array $body = null): mixed
     {
         for ($try = 0; ; $try++) {
             if ($token === '') $token = self::fetchToken($h);
             try {
-                return self::unwrap(self::http($h, $token)->request($method, '/openapi/v1/' . rawurlencode($h['omadac_id']) . $path, $body));
+                return self::unwrap(self::http($h, $token)->request($method, self::path($h, $path), $body));
             } catch (OmadaError $e) {
                 if ($try === 0 && in_array($e->getCode(), [-44106, -44111, -44112, -44113, -44116], true)) { $token = ''; continue; }
                 throw $e;
             } catch (\RuntimeException $e) {
                 if ($try === 0 && str_contains($e->getMessage(), 'HTTP 401')) { $token = ''; continue; }
+                if (str_starts_with($e->getMessage(), 'HTTP 404')) throw new OmadaError(-404, 'controller รุ่นนี้ไม่มี API ' . preg_replace(['~^v2:~', '~^/sites/[^/]+~', '~\?.*~'], '', $path) . ' — อัปเดต controller หรือดูส่วนที่ใช้ได้ด้วย omada_api_check');
                 throw $e;
             }
         }
@@ -84,6 +92,7 @@ final class Omada
         $out = [];
         for ($page = 1; $page <= 50; $page++) {
             $r = self::call($h, $token, 'GET', $path . (str_contains($path, '?') ? '&' : '?') . "page=$page&pageSize=1000");
+            if (is_array($r) && array_is_list($r)) return $r;      // บาง path คืนทั้งรายการโดยไม่แบ่งหน้า
             $data = (array)($r['data'] ?? []);
             array_push($out, ...$data);
             if (count($data) < 1000 || count($out) >= (int)($r['totalRows'] ?? 0)) break;
@@ -165,7 +174,7 @@ final class Omada
         $one = ['controller' => ['string', "ชื่อ Omada controller: $names (มีตัวเดียวไม่ต้องระบุ)", false]];
         $all = ['controller' => ['string', "ชื่อ Omada controller: $names (ไม่ระบุ = ทุกตัว)", false],
                 'site' => ['string', 'ชื่อ site (ไม่ระบุ = ทุก site)', false]];
-        $devKeys = ['name', 'mac', 'ip', 'model', 'type', 'status', 'statusCategory', 'firmwareVersion', 'version', 'uptime', 'clientNum', 'cpuUtil', 'memUtil'];
+        $devKeys = ['name', 'mac', 'ip', 'model', 'type', 'status', 'statusCategory', 'firmwareVersion', 'version', 'uptime', 'uplinkDeviceName', 'uplinkDevicePort', 'cpuUtil', 'memUtil'];
         $cliKeys = ['name', 'hostName', 'mac', 'ip', 'ssid', 'apName', 'apMac', 'switchName', 'port', 'rssi', 'snr', 'signalLevel', 'wireless', 'vid', 'activity', 'trafficDown', 'trafficUp', 'uptime', 'authStatus', 'radioId', 'channel'];
         return array_merge([
             ['name' => 'omada_controllers', 'write' => false, 'description' => 'รายชื่อ Omada controller ที่ตั้งค่าไว้',
@@ -174,10 +183,10 @@ final class Omada
              'params' => ['controller' => $all['controller']],
              'fn' => fn($a) => NetHosts::each(NetHosts::targets($this->hosts, $a, 'controller', 'Omada controller'), 'controller',
                  fn($c) => array_map(fn($s) => self::pickKeys((array)$s, ['siteId', 'name', 'region', 'timeZone', 'scenario']), $this->list($c, '/sites')))],
-            ['name' => 'omada_devices', 'write' => false, 'description' => 'อุปกรณ์ Omada (AP/สวิตช์/gateway): ชื่อ, รุ่น, IP, online/offline, firmware, จำนวน client',
+            ['name' => 'omada_devices', 'write' => false, 'description' => 'อุปกรณ์ Omada (AP/สวิตช์/gateway): ชื่อ, รุ่น, IP, สถานะ (ออนไลน์/ออฟไลน์/รอรับเข้าระบบ), firmware, uplink',
              'params' => $all + ['offline_only' => ['boolean', 'แสดงเฉพาะที่ออฟไลน์', false]],
              'fn' => function ($a) use ($devKeys) {
-                 $r = $this->eachSite($a, '/devices', fn($d) => ['online' => self::online($d)] + self::pickKeys($d, $devKeys));
+                 $r = $this->eachSite($a, '/devices', fn($d) => ['online' => self::online($d), 'state' => self::stateText($d)] + self::pickKeys($d, $devKeys));
                  if (!empty($a['offline_only'])) {
                      $f = fn($x) => empty($x['online']);
                      isset($r['items']) ? $r['items'] = array_values(array_filter($r['items'], $f)) : $r = array_values(array_filter($r, $f));
@@ -201,18 +210,19 @@ final class Omada
                  return ['controller' => $c, 'rebooting' => self::mac((string)$a['mac'])];
              }],
             ['name' => 'omada_wait_device', 'write' => false,
-             'description' => 'รอจนอุปกรณ์ Omada กลับมาออนไลน์หลังรีบูต (เช็กทุก 15 วินาที) — ใช้ทุกครั้งหลังสั่งรีบูตก่อนไปตัวถัดไป',
+             'description' => 'รอจนอุปกรณ์ Omada กลับมาออนไลน์หลังรีบูต/อัปเดต/power-cycle (เช็กทุก 15 วินาที ดูจาก uptime ว่ารีบูตจริง) — ใช้ทุกครั้งหลังสั่งก่อนไปตัวถัดไป',
              'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'mac' => ['string', 'MAC ของอุปกรณ์', true],
                           'timeout_seconds' => ['integer', 'รอนานสุดกี่วินาที (ค่าเริ่มต้น 360, สูงสุด 900)', false],
                           'min_wait_seconds' => ['integer', 'รออย่างน้อยกี่วินาที (ค่าเริ่มต้น 45)', false]],
              'fn' => function ($a) {
                  $c = $this->pick($a); $sid = rawurlencode($this->siteId($c, $a)); $mac = self::mac((string)$a['mac']);
                  $timeout = max(60, min(900, (int)($a['timeout_seconds'] ?? 360)));
-                 return ['controller' => $c] + Progress::poll(max(0, (int)($a['min_wait_seconds'] ?? 45)), $timeout, 15, function () use ($c, $sid, $mac) {
+                 return ['controller' => $c] + Progress::poll(max(0, (int)($a['min_wait_seconds'] ?? 45)), $timeout, 15, function (int $el) use ($c, $sid, $mac, &$down) {
                      foreach ($this->list($c, "/sites/$sid/devices") as $d) {
                          if (strtoupper((string)($d['mac'] ?? '')) !== $mac) continue;
-                         $on = self::online((array)$d);
-                         return [$on, ($d['name'] ?? $mac) . ($on ? ' ออนไลน์' : ' ออฟไลน์'), self::pickKeys((array)$d, ['name', 'mac', 'ip', 'status', 'statusCategory', 'uptime'])];
+                         $down = $down || !self::online((array)$d);
+                         $on = self::rebooted((array)$d, $el, 900, $down);
+                         return [$on, ($d['name'] ?? $mac) . ' ' . self::stateText((array)$d) . (!$on && self::online((array)$d) ? ' (ออนไลน์อยู่แต่ยังไม่ได้รีบูต)' : ''), self::pickKeys((array)$d, ['name', 'mac', 'ip', 'status', 'statusCategory', 'uptime'])];
                      }
                      return [false, 'ไม่พบอุปกรณ์ในรายการ'];
                  });
@@ -224,22 +234,9 @@ final class Omada
                  $items = NetHosts::filter($r['items'] ?? $r, (string)$a['query']);
                  return ['found' => count($items), 'clients' => $items] + (isset($r['errors']) ? ['errors' => $r['errors']] : []);
              }],
-            ['name' => 'omada_wlans', 'write' => false, 'description' => 'WLAN group และ SSID ของ site (ไม่แสดงรหัสผ่าน WiFi)',
-             'params' => $one + ['site' => ['string', 'ชื่อ site', true]],
-             'fn' => function ($a) {
-                 $c = $this->pick($a); $sid = rawurlencode($this->siteId($c, $a)); $out = [];
-                 foreach ($this->list($c, "/sites/$sid/wireless-network/wlans") as $w) {
-                     $ssids = $this->list($c, "/sites/$sid/wireless-network/wlans/" . rawurlencode((string)($w['wlanId'] ?? $w['id'] ?? '')) . '/ssids');
-                     $out[] = ['wlan' => $w['name'] ?? '', 'ssids' => array_map(fn($x) => self::noSecrets((array)$x), $ssids)];
-                 }
-                 return $out;
-             }],
-            ['name' => 'omada_alerts', 'write' => false, 'description' => 'แจ้งเตือนล่าสุดของ site (AP หลุด, rogue AP, ฯลฯ)',
-             'params' => $one + ['site' => ['string', 'ชื่อ site', true]],
-             'fn' => function ($a) {
-                 $c = $this->pick($a);
-                 return array_slice($this->list($c, '/sites/' . rawurlencode($this->siteId($c, $a)) . '/logs/alerts'), 0, 200);
-             }],
+            ['name' => 'omada_wlans', 'write' => false, 'description' => 'SSID ทั้งหมดของ site Omada: WLAN group, ย่านความถี่, ความปลอดภัย, VLAN, ซ่อนชื่อ, 802.11r, min data rate (ไม่แสดงรหัสผ่าน WiFi)',
+             'params' => $one + ['site' => ['string', 'ชื่อ site (มี site เดียวไม่ต้องระบุ)', false]],
+             'fn' => fn($a) => $this->wlanList($a)],
             ['name' => 'omada_client_block', 'write' => true, 'description' => 'บล็อกเครื่องด้วย MAC ใน site (ต่อ WiFi ไม่ได้จนกว่าจะปลดบล็อก)',
              'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'mac' => ['string', 'MAC ของเครื่อง', true]],
              'fn' => fn($a) => $this->clientAction($a, 'block')],
@@ -249,7 +246,7 @@ final class Omada
             ['name' => 'omada_client_reconnect', 'write' => true, 'description' => 'เตะเครื่องให้ต่อ WiFi ใหม่ (หลุดไม่กี่วินาที)',
              'params' => $one + ['site' => ['string', 'ชื่อ site', true], 'mac' => ['string', 'MAC ของเครื่อง', true]],
              'fn' => fn($a) => $this->clientAction($a, 'reconnect')],
-        ], $this->extraTools($one), $this->radioTools($one));
+        ], $this->extraTools($one), $this->radioTools($one), $this->deviceTools($one), $this->wifiTools($one));
     }
 
     private function clientAction(array $a, string $act): array
@@ -280,6 +277,6 @@ final class OmadaError extends \RuntimeException
             $code === -1600 || $code === -1005 => ' (สิทธิ์ของ Open API app ไม่พอ)',
             default => '',
         };
-        parent::__construct("Omada error $code: $msg$hint", $code);
+        parent::__construct($code === -404 ? $msg : "Omada error $code: $msg$hint", $code);
     }
 }

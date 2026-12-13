@@ -2,6 +2,12 @@
 
 สถานะ: **มีโค้ดแล้ว (2026-12-06) — ยังไม่ได้ทดสอบกับ controller จริง** · ผังติดตั้ง AP ใช้ `aps/{mac}/radios` + `aps/{mac}/radio-config` (`src/Tools/OmadaRf.php`) · tool: omada_* 11 ตัว, หน้า admin › อุปกรณ์เครือข่าย
 
+**อัปเดต 2026-12-13 (tool เทียบเท่า UniFi):** เพิ่ม `src/Tools/OmadaDevices.php` (สุขภาพ, ออฟไลน์, adopt, firmware, รีบูตเป็นชุด, พอร์ตสวิตช์) และ `src/Tools/OmadaWifi.php` (ภาระ AP, คุณภาพสัญญาณ, AP ข้างเคียง, RF scan, แนะนำช่อง, ตั้งค่า SSID, mesh, guest)
+- ทดสอบกับ controller จำลองทั้งหมด · controller จริงรุ่นเก่าไม่มี API บางส่วน (เช่น `/logs/events`, `/logs/alerts`) → ตรวจด้วย `omada_api_check` แล้วอัปเดต controller
+- **adopt สวิตช์ที่ใช้งานอยู่จะเขียนทับ VLAN/พอร์ตที่ตั้งไว้ในตัวสวิตช์** — เตรียม LAN และ port profile ใน site ก่อน ทำทีละตัว
+- แก้ SSID ต้องส่งรหัสเดิมกลับไปทั้งชุด · `omada_wlan_set` จะไม่บันทึกถ้า controller ปิดบังรหัส และไม่แสดงรหัสในผลลัพธ์
+- ยังไม่มี: เปลี่ยนรหัส SSID, voucher, IGMP snooping, client isolation
+
 **อัปเดต 2026-12-13:** tool อ่านใช้กับ OC200 จริงได้แล้ว · เพิ่ม `omada_radio_settings` / `omada_radio_set` (`src/Tools/OmadaRadio.php`) ใช้ `aps/{mac}/radio-config` (GET/PATCH) และ `aps/{mac}/available-channel` — ทดสอบกับ controller จำลองเท่านั้น · `channel` ที่อ่านได้เป็นลำดับ ไม่ใช่เลขช่อง ให้ยึด `freq`
 · ทดสอบกับ fake server แล้ว (token หมดอายุ → ขอใหม่, ซ่อน psk, หลาย controller) · ขั้นถัดไป: ยืนยัน path กับ Online API Document ของ controller จริง
 
