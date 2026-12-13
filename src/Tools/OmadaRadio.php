@@ -28,15 +28,16 @@ trait OmadaRadio
                  foreach ($this->findAps($c, $s, (string)($a['ap'] ?? '')) as $d) {
                      $row = ['name' => $d['name'] ?? '', 'mac' => self::mac((string)$d['mac']), 'model' => $d['modelName'] ?? $d['model'] ?? '', 'online' => self::online($d)];
                      if ($users !== null) $row['clients'] = $users[self::key($row['mac'])] ?? 0;
-                     if ($row['online']) {
+                     if ((int)($d['status'] ?? 0) !== 2) {      // ออฟไลน์ก็อ่านค่าที่ตั้งไว้ใน controller ได้
                          try { $row['radios'] = $this->radioRead($c, $s, $row['mac']); } catch (\Throwable $e) { $row['error'] = $e->getMessage(); }
+                         try { $row['wlan_group'] = $this->apWlanGroup($c, $s, $row['mac'])[1]; } catch (\Throwable) {}
                      }
                      $out[] = $row;
                  }
                  return ['controller' => $c, 'aps' => $out];
              }],
             ['name' => 'omada_radio_set', 'write' => true,
-             'description' => 'ตั้งค่าวิทยุของ AP Omada (EAP) ทีละตัว: channel_2g/channel_5g, width_2g/width_5g (MHz หรือ auto), tx_power_2g/tx_power_5g (low/medium/high/auto หรือเลข dBm), enabled_2g/enabled_5g · ค่าที่ไม่ส่งมาคงเดิม · เรียกครั้งแรกโดยไม่ส่ง confirm จะได้แผนจาก → เป็น · client บน AP นั้นหลุดประมาณ 10–60 วินาที',
+             'description' => 'ตั้งค่าวิทยุของ AP Omada (EAP) ทีละตัว: channel_2g/channel_5g, width_2g/width_5g (MHz หรือ auto), tx_power_2g/tx_power_5g (low/medium/high/auto หรือเลข dBm), enabled_2g/enabled_5g · ค่าที่ไม่ส่งมาคงเดิม · AP ออฟไลน์ก็ตั้งไว้ล่วงหน้าได้ controller จะส่งให้เมื่อกลับมาออนไลน์ · เรียกครั้งแรกโดยไม่ส่ง confirm จะได้แผนจาก → เป็น · client บน AP นั้นหลุดประมาณ 10–60 วินาที',
              'params' => $one + $site + $ap + [
                  'channel_2g' => ['string', 'ช่อง 2.4 GHz (1, 6, 11 หรือ auto)', false], 'channel_5g' => ['string', 'ช่อง 5 GHz หรือ auto', false],
                  'width_2g' => ['string', '20, 40 หรือ auto', false], 'width_5g' => ['string', '20, 40, 80, 160 หรือ auto', false],
@@ -44,7 +45,31 @@ trait OmadaRadio
                  'enabled_2g' => ['boolean', 'false = ปิดคลื่น 2.4 GHz', false], 'enabled_5g' => ['boolean', 'false = ปิดคลื่น 5 GHz', false]],
              'preview' => fn($a) => $this->radioApply($a, false),
              'fn' => fn($a) => $this->radioApply($a, true)],
+            ['name' => 'omada_ap_wlan_group_set', 'write' => true, 'description' => 'ย้าย AP Omada ไปใช้ WLAN group อื่น (ชุด SSID ที่ AP ปล่อย) — ดูกลุ่มปัจจุบันจาก omada_radio_settings และ SSID ในกลุ่มจาก omada_wlans · client บน AP นั้นหลุดชั่วครู่',
+             'params' => $one + $site + $ap + ['wlan' => ['string', 'ชื่อ WLAN group ปลายทาง', true]],
+             'preview' => fn($a) => $this->wlanGroupSet($a, false), 'fn' => fn($a) => $this->wlanGroupSet($a, true)],
         ];
+    }
+
+    /** [id, ชื่อ] ของ WLAN group ที่ AP ใช้ */
+    private function apWlanGroup(string $c, string $s, string $mac): array
+    {
+        $r = (array)$this->req($c, 'GET', "$s/aps/$mac");
+        $id = (string)($r['wlanGroupId'] ?? $r['wlanId'] ?? $r['wlan group id'] ?? '');
+        foreach ($this->list($c, "$s/wireless-network/wlans") as $w) if ((string)($w['wlanId'] ?? $w['id'] ?? '') === $id) return [$id, (string)($w['name'] ?? $id)];
+        return [$id, $id !== '' ? $id : '?'];
+    }
+
+    private function wlanGroupSet(array $a, bool $apply): array
+    {
+        [$c, $s] = $this->ctx($a); $d = $this->device($c, $s, (string)$a['ap'], 'ap'); $mac = self::mac((string)$d['mac']); $q = trim((string)$a['wlan']);
+        $all = $this->list($c, "$s/wireless-network/wlans"); $f = array_values(array_filter($all, fn($w) => strcasecmp((string)($w['name'] ?? ''), $q) === 0));
+        if (count($f) !== 1) throw new \InvalidArgumentException('ไม่พบ WLAN group — มี: ' . implode(', ', array_column($all, 'name')));
+        [$id, $was] = $this->apWlanGroup($c, $s, $mac); $to = (string)($f[0]['wlanId'] ?? $f[0]['id']);
+        $ssid = fn(string $g) => array_column(array_filter($this->ssids($c, $s), fn($x) => $x['wlan_id'] === rawurlencode($g)), 'name');
+        $o = ['controller' => $c, 'ap' => $d['name'] ?? $mac, 'wlan_group' => $id === $to ? "$was (ใช้กลุ่มนี้อยู่แล้ว)" : "$was → {$f[0]['name']}", 'ssids_before' => $ssid($id), 'ssids_after' => $ssid($to)];
+        if ($apply && $id !== $to) $this->req($c, 'PATCH', "$s/aps/$mac/wlan-group", ['wlanGroupId' => $to]);
+        return $o;
     }
 
     /** AP ใน site ที่ตรงกับ MAC หรือส่วนของชื่อ (ว่าง = ทุกตัว) */
@@ -160,10 +185,18 @@ trait OmadaRadio
         $m = $this->findAps($c, $s, (string)$a['ap']);
         if (count($m) !== 1) throw new \InvalidArgumentException('ตรงกับ AP หลายตัว ระบุให้แคบลง: ' . implode(', ', array_column($m, 'name')));
         $d = $m[0]; $mac = self::mac((string)$d['mac']);
-        if (!self::online($d)) throw new \RuntimeException(($d['name'] ?? $mac) . ' ออฟไลน์ ตั้งค่าไม่ได้');
+        if ((int)($d['status'] ?? 0) === 2) throw new \RuntimeException(($d['name'] ?? $mac) . ' ยังไม่ได้รับเข้าระบบ ตั้งค่าไม่ได้');
+        $off = !self::online($d);
         $cfg = (array)$this->req($c, 'GET', "$s/aps/$mac/radio-config");
         $avail = [];
         try { $avail = $this->radioChannels($c, $s, $mac); } catch (OmadaError) {}
+        if (!$avail && $off) {      // AP ออฟไลน์บอกช่องไม่ได้ ใช้รายการของ AP รุ่นเดียวกันที่ออนไลน์
+            foreach ($this->findAps($c, $s, '') as $x) {
+                if (!self::online($x) || ($x['model'] ?? '') !== ($d['model'] ?? '-')) continue;
+                try { $avail = $this->radioChannels($c, $s, self::mac((string)$x['mac'])); } catch (OmadaError) {}
+                if ($avail) break;
+            }
+        }
         $body = []; $changes = []; $want = []; $has = [];
         foreach (self::RADIO as $k => [$band, $id]) {
             if (empty($cfg[$k]) || !is_array($cfg[$k])) continue;
@@ -175,6 +208,7 @@ trait OmadaRadio
             if (($a["{$p}_$b"] ?? '') !== '' && empty($has[$b])) throw new \InvalidArgumentException("AP นี้ไม่มีคลื่น $b");
         }
         $out = ['controller' => $c, 'ap' => $d['name'] ?? $mac, 'mac' => $mac, 'changes' => $changes ?: ['(ไม่มีอะไรเปลี่ยน)']];
+        if ($off) $out['offline'] = 'AP ออฟไลน์อยู่ ค่าจะถูกเก็บใน controller และส่งให้ AP เมื่อกลับมาออนไลน์ — ตรวจซ้ำด้วย omada_radio_settings หลังออนไลน์';
         if (!$apply) return $out + ['note' => 'แผนเท่านั้น ยังไม่ได้เปลี่ยน'];
         if (!$body) return $out;
         $this->req($c, 'PATCH', "$s/aps/$mac/radio-config", $body);
@@ -184,6 +218,6 @@ trait OmadaRadio
             $now = self::radioState((array)($after[$k] ?? []), $avail[self::RADIO[$k][1]] ?? []);
             foreach ($w as $f => $v) if ($now[$f] !== $v) $bad[] = self::RADIO[$k][0] . " $f: ต้องการ " . json_encode($v) . ' ได้ ' . json_encode($now[$f]);
         }
-        return $out + ['verified' => !$bad] + ($bad ? ['mismatch' => $bad] : []) + ['note' => 'client บน AP นี้หลุดประมาณ 10–60 วินาที'];
+        return $out + ['verified' => !$bad] + ($bad ? ['mismatch' => $bad] : []) + ($off ? [] : ['note' => 'client บน AP นี้หลุดประมาณ 10–60 วินาที']);
     }
 }

@@ -91,8 +91,8 @@ trait OmadaWifi
             ['name' => 'omada_rf_environment', 'write' => false, 'description' => 'สรุปสภาพคลื่นของ site Omada และช่องที่แนะนำต่อ AP (2.4/5 GHz) จากผล RF scan หรือ AP ข้างเคียงที่ได้ยิน — อ่านอย่างเดียว ไม่สั่งสแกน · ตั้งช่องด้วย omada_radio_set',
              'params' => $one + $site + $ap + $band, 'fn' => fn($a) => $this->rfPlan($a)],
             ['name' => 'omada_wlan_set', 'write' => true,
-             'description' => 'แก้ SSID ของ Omada: bands (2g/5g/both), min_rate_2g_mbps / min_rate_5g_mbps (ตัด rate ต่ำ, 0 = ปิด), hide_ssid, fast_roaming_enabled (802.11r) · ไม่แก้และไม่แสดงรหัสผ่าน · ไม่ส่ง confirm = แสดงแผน · client บน SSID นี้หลุดชั่วครู่',
-             'params' => $one + $site + ['ssid' => ['string', 'ชื่อ SSID', true], 'wlan' => ['string', 'ชื่อ WLAN group (เมื่อชื่อ SSID ซ้ำกันหลายกลุ่ม)', false], 'bands' => ['string', '2g, 5g หรือ both', false],
+             'description' => 'แก้ SSID ของ Omada: bands (2g/5g/both), min_rate_2g_mbps / min_rate_5g_mbps (ตัด rate ต่ำ, 0 = ปิด), hide_ssid, fast_roaming_enabled (802.11r), new_name (เปลี่ยนชื่อ SSID เช่นให้ตรงกับ UniFi — เครื่องที่จำชื่อเดิมต้องเลือกใหม่) · ไม่แก้และไม่แสดงรหัสผ่าน · ไม่ส่ง confirm = แสดงแผน · client บน SSID นี้หลุดชั่วครู่',
+             'params' => $one + $site + ['ssid' => ['string', 'ชื่อ SSID', true], 'wlan' => ['string', 'ชื่อ WLAN group (เมื่อชื่อ SSID ซ้ำกันหลายกลุ่ม)', false], 'new_name' => ['string', 'ชื่อ SSID ใหม่ (1–32 ไบต์)', false], 'bands' => ['string', '2g, 5g หรือ both', false],
                  'min_rate_2g_mbps' => ['number', '1, 2, 5.5, 6, 9, 11, 12, 18, 24 … (0 = ปิด)', false], 'min_rate_5g_mbps' => ['number', '6, 9, 12, 18, 24 … (0 = ปิด)', false],
                  'hide_ssid' => ['boolean', 'ซ่อนชื่อ SSID', false], 'fast_roaming_enabled' => ['boolean', '802.11r (อุปกรณ์เก่าบางรุ่นต่อไม่ได้)', false]],
              'preview' => fn($a) => $this->wlanSet($a, false), 'fn' => fn($a) => $this->wlanSet($a, true)],
@@ -155,6 +155,12 @@ trait OmadaWifi
         $path = "$s/wireless-network/wlans/{$f[0]['wlan_id']}/ssids/" . rawurlencode((string)$f[0]['ssidId']);
         $now = (array)$this->req($c, 'GET', $path); $was = self::ssidInfo($now);
         $body = array_filter(array_intersect_key($now, array_flip(self::SSID_BASIC)), fn($v) => $v !== null); $basic = false;
+        $name = trim((string)($a['new_name'] ?? ''));
+        if ($name !== '' && $name !== ($now['name'] ?? '')) {
+            if (strlen($name) > 32) throw new \InvalidArgumentException('ชื่อ SSID ยาวเกิน 32 ไบต์ (อักษรไทย 1 ตัว = 3 ไบต์)');
+            foreach ($all as $x) if (($x['name'] ?? '') === $name && $x['wlan_id'] === $f[0]['wlan_id']) throw new \InvalidArgumentException("กลุ่ม {$f[0]['wlan']} มี SSID \"$name\" อยู่แล้ว");
+            $body['name'] = $name; $basic = true;
+        }
         if (trim((string)($a['bands'] ?? '')) !== '') {
             $b = ['2g' => 1, '5g' => 2, 'both' => 3][strtolower(trim((string)$a['bands']))] ?? throw new \InvalidArgumentException('bands ต้องเป็น 2g, 5g หรือ both');
             $b |= (int)($now['band'] ?? 0) & 4;      // ไม่แตะ 6 GHz
