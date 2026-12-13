@@ -8,7 +8,7 @@ trait RadiusExtra
 {
     private function userExists(string $u): void
     {
-        if (!$this->q('SELECT 1 FROM radcheck WHERE username=? UNION SELECT 1 FROM radusergroup WHERE username=? LIMIT 1', [$u, $u])) throw new \InvalidArgumentException("ไม่พบผู้ใช้ $u");
+        if (!$this->q('SELECT 1 FROM radcheck WHERE username=? LIMIT 1', [$u]) && !$this->q('SELECT 1 FROM radusergroup WHERE username=? LIMIT 1', [$u])) throw new \InvalidArgumentException("ไม่พบผู้ใช้ $u");
     }
 
     /** ตั้ง/ลบ attribute ใน radcheck ของผู้ใช้ (value '' = ลบ) */
@@ -47,7 +47,7 @@ trait RadiusExtra
                  ROUND(SUM(acctsessiontime)/3600,1) hours FROM radacct WHERE acctstarttime >= NOW() - INTERVAL ? DAY GROUP BY username ORDER BY SUM(acctinputoctets+acctoutputoctets) DESC LIMIT ' . min(200, max(1, (int)($a['limit'] ?? 20))),
                  [max(1, min(365, (int)($a['days'] ?? 7)))])],
             ['name' => 'radius_nas', 'write' => false, 'description' => 'อุปกรณ์ NAS/ไคลเอนต์ที่ส่งคำขอมายัง RADIUS (ตาราง nas) — ไม่แสดง secret',
-             'fn' => function () { try { return $this->q('SELECT nasname, shortname, type, description FROM nas'); } catch (\Throwable) { return ['note' => 'ไม่มีตาราง nas (ใช้ clients.conf แทน)']; } }],
+             'fn' => function () { try { return $this->q('SELECT nasname, shortname, type, description FROM nas'); } catch (\PDOException $e) { if (($e->errorInfo[1] ?? 0) !== 1146) throw $e; return ['note' => 'ไม่มีตาราง nas (ใช้ clients.conf แทน)']; } }],
             ['name' => 'radius_set_group', 'write' => true, 'description' => 'ย้ายผู้ใช้ไปกลุ่มใหม่ (แทนกลุ่มเดิมทั้งหมด) — มีผลกับการล็อกอินครั้งถัดไป',
              'params' => $user + ['group' => ['string', 'ชื่อกลุ่ม (จาก radius_groups)', true]],
              'preview' => fn($a) => ['username' => $a['username'], 'groups_now' => array_column($this->q('SELECT groupname FROM radusergroup WHERE username=?', [$a['username']]), 'groupname'), 'new_group' => $a['group']],

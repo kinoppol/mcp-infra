@@ -102,14 +102,19 @@ final class GuestPass
     private function passes(): array
     {
         $out = [];
-        foreach ($this->q("SELECT g.username, g.groupname, p.value AS pass, e.value AS exp FROM radusergroup g
-                LEFT JOIN radcheck p ON p.username=g.username AND p.attribute='Cleartext-Password'
-                LEFT JOIN radcheck e ON e.username=g.username AND e.attribute='Expiration' WHERE g.groupname LIKE ?", [self::GROUP . '%']) as $r) {
-            $u = (string)$r['username'];
+        foreach ($this->q('SELECT username AS u, groupname AS g FROM radusergroup WHERE groupname LIKE ?', [self::GROUP . '%']) as $r) {
+            $u = (string)$r['u'];
             // ต้องเป็นชื่อแบบ MAC เท่านั้น — บัญชีคนที่ถูกใส่กลุ่มนี้เองจะไม่ถูกแตะ
             if (!preg_match('/^[0-9A-Fa-f]{2}([:-]?[0-9A-Fa-f]{2}){5}$|^[0-9A-Fa-f]{4}(\.[0-9A-Fa-f]{4}){2}$/', $u)) continue;
-            $out[strtolower($u)] = ['username' => $u, 'mac' => self::hex($u), 'profile' => substr((string)$r['groupname'], strlen(self::GROUP)), 'pass' => (string)$r['pass'], 'exp' => (int)strtotime((string)$r['exp'])];
+            $out[strtolower($u)] = ['username' => $u, 'mac' => self::hex($u), 'profile' => substr((string)$r['g'], strlen(self::GROUP)), 'pass' => '', 'exp' => 0];
         }
+        // แยกคำสั่งแทน JOIN: บางระบบ radcheck กับ radusergroup ใช้ collation ต่างกัน
+        foreach (array_chunk(array_column($out, 'username'), 500) as $us)
+            foreach ($this->q("SELECT username AS u, attribute AS a, value AS v FROM radcheck WHERE attribute IN ('Cleartext-Password','Expiration') AND username IN (" . implode(',', array_fill(0, count($us), '?')) . ')', $us) as $r) {
+                $k = strtolower((string)$r['u']);
+                if (!isset($out[$k])) continue;
+                if (strcasecmp((string)$r['a'], 'Expiration') === 0) $out[$k]['exp'] = (int)strtotime((string)$r['v']); else $out[$k]['pass'] = (string)$r['v'];
+            }
         return $out;
     }
 
@@ -136,7 +141,9 @@ final class GuestPass
     /** มีบัญชีชื่อนี้อยู่แล้วไหม (เรียกเฉพาะชื่อที่ไม่อยู่ใน passes = ไม่ได้สร้างจากระบบนี้) */
     private function foreign(string $user): bool
     {
-        return (bool)$this->q('SELECT 1 FROM radcheck WHERE username=? UNION SELECT 1 FROM radusergroup WHERE username=? LIMIT 1', [$user, $user]);
+        // แถวที่ใช้ MAC secret ของเราเป็นรหัส = ของเราเอง (เช่น ระบบอื่นล้าง radusergroup ไป) → สร้างใหม่ได้
+        if ($this->o['secret'] !== '' && $this->q("SELECT 1 FROM radcheck WHERE username=? AND attribute='Cleartext-Password' AND value=? LIMIT 1", [$user, $this->o['secret']])) return false;
+        return $this->q('SELECT 1 FROM radcheck WHERE username=? LIMIT 1', [$user]) || $this->q('SELECT 1 FROM radusergroup WHERE username=? LIMIT 1', [$user]);
     }
 
     // ---------------------------------------------------------------- UniFi
