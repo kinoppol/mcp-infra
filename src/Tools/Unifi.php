@@ -13,7 +13,7 @@ use Mcp\{Config, HttpClient};
  */
 final class Unifi
 {
-    use UnifiExtra, UnifiRf;
+    use UnifiExtra, UnifiRf, UnifiVlan;
 
     private const CLOUD = 'https://api.ui.com';
     private array $hosts;
@@ -822,14 +822,15 @@ final class Unifi
              'preview' => fn($a) => $this->radioApply($a, false),
              'fn' => fn($a) => $this->radioApply($a, true)],
             ['name' => 'unifi_wlans', 'write' => false,
-             'description' => 'SSID (WLAN) ทั้งหมดของ site UniFi: เปิดอยู่ไหม, คลื่น 2g/5g, ความปลอดภัย, AP group, min data rate, 802.11v/r, ซ่อน SSID',
+             'description' => 'SSID (WLAN) ทั้งหมดของ site UniFi: เครือข่าย/VLAN, เปิดอยู่ไหม, คลื่น 2g/5g, ความปลอดภัย, AP group, min data rate, 802.11v/r, ซ่อน SSID',
              'params' => $one + ['site' => ['string', 'ชื่อ site', true]],
              'fn' => function ($a) {
                  $c = $this->pick($a);
                  [$ref, $site] = $this->siteRef($c, $a);
                  $groups = [];
                  try { foreach ($this->legacy($c, 'GET', '/v2/api/site/' . rawurlencode($ref) . '/apgroups') as $g) if (is_array($g)) $groups[$g['_id'] ?? ''] = $g['name'] ?? ''; } catch (\Throwable) {}
-                 $rows = array_map(fn($w) => ['ssid' => $w['name'] ?? '', 'enabled' => (bool)($w['enabled'] ?? false), 'bands' => implode('+', (array)($w['wlan_bands'] ?? [$w['wlan_band'] ?? 'both'])),
+                 $nets = $this->vlanNets($c, $ref);
+                 $rows = array_map(fn($w) => ['ssid' => $w['name'] ?? '', 'network' => isset($nets[$w['networkconf_id'] ?? '']) ? self::vlanLabel($nets[$w['networkconf_id']]) : 'native', 'enabled' => (bool)($w['enabled'] ?? false), 'bands' => implode('+', (array)($w['wlan_bands'] ?? [$w['wlan_band'] ?? 'both'])),
                      'security' => $w['security'] ?? '', 'wpa_mode' => $w['wpa_mode'] ?? '', 'hidden' => (bool)($w['hide_ssid'] ?? false),
                      'ap_groups' => ($w['ap_group_mode'] ?? '') === 'all' ? 'ทุก AP' : implode(', ', array_map(fn($id) => $groups[$id] ?? $id, (array)($w['ap_group_ids'] ?? []))),
                      'min_rate_2g_mbps' => !empty($w['minrate_ng_enabled']) ? ($w['minrate_ng_data_rate_kbps'] ?? 0) / 1000 : 'off',
@@ -873,6 +874,6 @@ final class Unifi
                  return ['consoles' => $hosts, 'devices' => $devices,
                      'offline' => array_values(array_filter($devices, fn($d) => strtolower((string)$d['status']) !== 'online'))];
              }],
-        ], $this->extraTools($one), $this->rfTools());
+        ], $this->extraTools($one), $this->rfTools(), $this->vlanTools($one));
     }
 }

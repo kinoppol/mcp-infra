@@ -144,7 +144,7 @@ trait UnifiExtra
     }
 
     /** พอร์ตสวิตช์ที่อ่านง่าย */
-    private static function portView(array $p, array $profiles, array $nets): array
+    private static function portView(array $p, array $profiles, array $nets, array $dev = [], array $vnets = [], array $profRows = []): array
     {
         return array_filter([
             'port' => (int)($p['port_idx'] ?? 0), 'name' => $p['name'] ?? '', 'up' => (bool)($p['up'] ?? false),
@@ -152,6 +152,7 @@ trait UnifiExtra
             'poe_mode' => $p['poe_mode'] ?? null, 'poe_power_w' => isset($p['poe_power']) ? (float)$p['poe_power'] : null,
             'profile' => isset($p['portconf_id']) ? ($profiles[$p['portconf_id']] ?? $p['portconf_id']) : null,
             'native_network' => isset($p['native_networkconf_id']) ? ($nets[$p['native_networkconf_id']] ?? $p['native_networkconf_id']) : null,
+            'tagged_vlans' => $vnets ? self::vlanText(self::portVlans(self::portConf($dev, $p, $profRows), $vnets), $vnets) : null,
             'stp_state' => $p['stp_state'] ?? null, 'errors' => ((int)($p['rx_errors'] ?? 0) + (int)($p['tx_errors'] ?? 0)) ?: null,
             'neighbor' => $p['lldp_table'][0]['lldp_system_name'] ?? null,
         ], fn($v) => $v !== null && $v !== '');
@@ -185,7 +186,9 @@ trait UnifiExtra
         if (isset($a['name'])) $set('name', mb_substr(trim((string)$a['name']), 0, 64), 'ชื่อพอร์ต');
         if (isset($a['enabled'])) {
             if (!empty($port['is_uplink']) && !$a['enabled']) throw new \InvalidArgumentException("พอร์ต $idx เป็น uplink — ปิดแล้วสวิตช์จะหลุดจาก controller");
-            $set('forward', $a['enabled'] ? 'all' : 'disabled', 'การส่งข้อมูล');
+            // เปิดพอร์ตที่เปิดอยู่แล้วต้องไม่ไปทับค่า VLAN เดิม
+            if (!$a['enabled']) $set('forward', 'disabled', 'การส่งข้อมูล');
+            elseif (($new['forward'] ?? $port['forward'] ?? 'all') === 'disabled') $set('forward', ['block_all' => 'native', 'custom' => 'customize'][$new['tagged_vlan_mgmt'] ?? ''] ?? 'all', 'การส่งข้อมูล');
         }
         if (isset($a['profile'])) {
             $pid = null;
@@ -193,11 +196,31 @@ trait UnifiExtra
             if (!$pid) throw new \InvalidArgumentException('ไม่พบ port profile "' . $a['profile'] . '" (ดู unifi_port_profiles)');
             $set('portconf_id', $pid, 'port profile');
         }
-        if (!$changes) throw new \InvalidArgumentException('ไม่มีอะไรเปลี่ยน — ระบุ poe_mode, enabled, name หรือ profile ที่ต่างจากเดิม');
+        $vl = null; $nets = [];
+        if (trim((string)($a['native_vlan'] ?? '')) !== '' || trim((string)($a['tagged_vlans'] ?? '')) !== '') {
+            if (isset($a['profile'])) throw new \InvalidArgumentException('ตั้ง profile พร้อมกับ VLAN ไม่ได้ เพราะ VLAN มาจาก profile');
+            $nets = $this->vlanNets($c, $ref); $n = count($changes);
+            $vl = self::vlanMerge(self::portConf(['port_overrides' => [$new]], $port, []), $a, $nets, !empty($port['is_uplink']), $changes);
+            if (count($changes) > $n) $new = $vl + $new; else $vl = null;
+        }
+        if (!$changes) throw new \InvalidArgumentException('ไม่มีอะไรเปลี่ยน — ระบุ poe_mode, enabled, name, profile, native_vlan หรือ tagged_vlans ที่ต่างจากเดิม');
         $o = ['console' => $c, 'switch' => $dev['name'] ?? $dev['mac'], 'port' => $idx, 'port_name' => $port['name'] ?? '', 'changes' => $changes];
+        if ($vl) {
+            $down = [];
+            foreach ($this->ls($c, $ref, '/stat/device') as $x) if (strtolower((string)($x['uplink']['uplink_mac'] ?? '')) === strtolower((string)$dev['mac']) && (int)($x['uplink']['uplink_remote_port'] ?? 0) === $idx) $down[] = $x['name'] ?? $x['mac'];
+            if ($down) $o['connected'] = $down;
+            if (!empty($port['is_uplink'])) $o['warning'] = 'พอร์ตนี้เป็น uplink ของสวิตช์ มีผลกับทุกอุปกรณ์หลังสวิตช์ตัวนี้';
+            elseif ($down && str_contains(implode(' ', $changes), 'native VLAN')) $o['warning'] = 'เปลี่ยน native VLAN อาจทำให้ ' . implode(', ', $down) . ' หลุดจาก controller';
+        }
         if (!$apply) return $o + ['note' => 'แผนเท่านั้น ยังไม่ได้เปลี่ยน · ' . (!empty($port['up']) ? 'มีอุปกรณ์ต่ออยู่ที่พอร์ตนี้' : 'พอร์ตนี้ไม่มีอุปกรณ์ต่อ')];
         if ($i === null) $ov[] = $new; else $ov[$i] = $new;
         $this->legacy($c, 'PUT', '/api/s/' . rawurlencode($ref) . '/rest/device/' . rawurlencode((string)$dev['_id']), ['port_overrides' => $ov]);
+        if ($vl) {      // อ่านกลับมาเทียบ — controller อาจตัดค่าที่ไม่ยอมรับโดยไม่แจ้งผิดพลาด
+            [, $d2] = $this->legacyDevice($c, $a); $p2 = ['port_idx' => $idx];
+            $g = self::portVlans(self::portConf(['port_overrides' => $d2['port_overrides'] ?? []], $p2, []), $nets); $w = self::portVlans($vl, $nets);
+            sort($g['blocked']); sort($w['blocked']);
+            $o += ['verified' => $g === $w] + ($g === $w ? [] : ['now' => self::vlanText($g, $nets)]);
+        }
         return $o + ['done' => true];
     }
 
@@ -228,16 +251,17 @@ trait UnifiExtra
                      'subnet' => $n['ip_subnet'] ?? null, 'dhcp' => isset($n['dhcpd_enabled']) ? ($n['dhcpd_enabled'] ? ($n['dhcpd_start'] ?? '') . ' – ' . ($n['dhcpd_stop'] ?? '') : 'ปิด') : null,
                      'enabled' => $n['enabled'] ?? null, 'igmp_snooping' => $n['igmp_snooping'] ?? null], fn($v) => $v !== null && $v !== ''), $this->ls($c, $ref, '/rest/networkconf'))];
              }],
-            ['name' => 'unifi_switch_ports', 'write' => false, 'description' => 'พอร์ตของสวิตช์ UniFi: up/down, ความเร็ว, PoE (โหมด/วัตต์), port profile, native VLAN, STP, error, อุปกรณ์ข้างเคียง (LLDP) — ไม่ระบุ mac = ทุกสวิตช์ใน site',
+            ['name' => 'unifi_switch_ports', 'write' => false, 'description' => 'พอร์ตของสวิตช์ UniFi: up/down, ความเร็ว, PoE (โหมด/วัตต์), port profile, native VLAN, tagged VLAN (VLAN ที่พอร์ตกั้นไว้), STP, error, อุปกรณ์ข้างเคียง (LLDP) — ไม่ระบุ mac = ทุกสวิตช์ใน site',
              'params' => $one + $site + ['mac' => ['string', 'MAC ของสวิตช์ (ไม่บังคับ)', false], 'down_only' => ['boolean', 'แสดงเฉพาะพอร์ตที่ down', false]],
              'fn' => function ($a) use ($nameMaps) {
                  $c = $this->pick($a); [$ref, $s] = $this->siteRef($c, $a);
                  [$prof, $nets] = $nameMaps($c, $ref);
+                 $vnets = $this->vlanNets($c, $ref); $profRows = array_column($this->ls($c, $ref, '/rest/portconf'), null, '_id');
                  $want = empty($a['mac']) ? '' : str_replace(':', '', self::staMac((string)$a['mac']));
                  $out = [];
                  foreach ($this->ls($c, $ref, '/stat/device') as $d) {
                      if (($d['type'] ?? '') !== 'usw' || ($want !== '' && str_replace(':', '', strtolower((string)$d['mac'])) !== $want)) continue;
-                     $ports = array_map(fn($p) => self::portView((array)$p, $prof, $nets), (array)($d['port_table'] ?? []));
+                     $ports = array_map(fn($p) => self::portView((array)$p, $prof, $nets, $d, $vnets, $profRows), (array)($d['port_table'] ?? []));
                      if (!empty($a['down_only'])) $ports = array_values(array_filter($ports, fn($p) => empty($p['up'])));
                      $out[] = ['switch' => $d['name'] ?? $d['mac'], 'mac' => $d['mac'] ?? '', 'model' => self::modelName($d), 'online' => (int)($d['state'] ?? 0) === 1,
                          'poe_budget_w' => $d['total_max_power'] ?? null, 'ports' => $ports];
@@ -353,10 +377,12 @@ trait UnifiExtra
              'params' => $one + $site + $mac,
              'preview' => fn($a) => $this->staCmd($a, 'kick-sta', false), 'fn' => fn($a) => $this->staCmd($a, 'kick-sta', true)],
             ['name' => 'unifi_port_set', 'write' => true,
-             'description' => 'ตั้งค่าพอร์ตสวิตช์ UniFi หนึ่งพอร์ต: poe_mode (auto/off/pasv24/passthrough), enabled (เปิด/ปิดพอร์ต), name, profile (ชื่อ port profile) · เรียกครั้งแรกโดยไม่ส่ง confirm จะได้แผน · ปิดพอร์ต/PoE แล้วอุปกรณ์ที่ต่อจะดับ · ปิด uplink ไม่ได้',
+             'description' => 'ตั้งค่าพอร์ตสวิตช์ UniFi หนึ่งพอร์ต: poe_mode (auto/off/pasv24/passthrough), enabled (เปิด/ปิดพอร์ต), name, profile (ชื่อ port profile), native_vlan, tagged_vlans (VLAN ที่ให้ผ่านแบบ tagged) · เรียกครั้งแรกโดยไม่ส่ง confirm จะได้แผน · ปิดพอร์ต/PoE แล้วอุปกรณ์ที่ต่อจะดับ · ปิด uplink ไม่ได้',
              'params' => $one + $site + ['mac' => ['string', 'MAC ของสวิตช์', true], 'port' => ['integer', 'หมายเลขพอร์ต', true],
                  'poe_mode' => ['string', 'auto, off, pasv24, passthrough', false], 'enabled' => ['boolean', 'false = ปิดพอร์ต', false],
-                 'name' => ['string', 'ชื่อพอร์ต', false], 'profile' => ['string', 'ชื่อ port profile (unifi_port_profiles)', false]],
+                 'name' => ['string', 'ชื่อพอร์ต', false], 'profile' => ['string', 'ชื่อ port profile (unifi_port_profiles)', false],
+                 'native_vlan' => ['string', 'เลข VLAN หรือชื่อเครือข่ายที่ไม่ติด tag (1 = Default)', false],
+                 'tagged_vlans' => ['string', 'all = ทุก VLAN, none = กั้นหมด, "90,100" = เฉพาะรายการนี้, "+90" = เพิ่มให้ผ่าน, "-90" = กั้นเพิ่ม', false]],
              'preview' => fn($a) => $this->portApply($a, false), 'fn' => fn($a) => $this->portApply($a, true)],
             ['name' => 'unifi_device_rename', 'write' => true, 'description' => 'เปลี่ยนชื่ออุปกรณ์ UniFi (AP/สวิตช์) — ไม่กระทบผู้ใช้',
              'params' => $one + $site + $dev + ['name' => ['string', 'ชื่อใหม่', true]],

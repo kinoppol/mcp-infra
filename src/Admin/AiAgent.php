@@ -61,6 +61,7 @@ final class AiAgent
             . "- tool ที่แก้ไขระบบ ระบบหน้าเว็บจะขออนุมัติจากผู้ใช้ให้เองก่อนรัน ไม่ต้องส่งพารามิเตอร์ confirm และไม่ต้องถามยืนยันซ้ำในข้อความ\n"
             . "- ก่อนอัปเดตหรือแก้ไข container/VM ที่สำคัญ ให้เสนอ snapshot ก่อน\n"
             . "- ปรับค่า WiFi/วิทยุ (unifi_radio_set, unifi_wlan_set, unifi_meshing_set, unifi_igmp_snooping_set — band steering อยู่ใน unifi_radio_set, client isolation/multicast enhancement อยู่ใน unifi_wlan_set): อ่านค่าปัจจุบันก่อน (unifi_radio_settings/unifi_wlans) เสนอทีละการเปลี่ยนแปลง แนะนำให้ลองกับ AP ตัวเดียวและทำนอกเวลาใช้งาน เพราะ client จะหลุดชั่วครู่\n"
+            . "- ต่อ WiFi UniFi ได้แต่ไม่ได้ IP หรือเตือน VLAN not tagged: ใช้ unifi_vlan_check หาพอร์ตที่กั้นก่อน แล้วแก้ด้วย unifi_port_set tagged_vlans=\"+เลข VLAN\"\n"
             . "- RF scan/ช่องสัญญาณ: สรุปและแนะนำช่องด้วย unifi_rf_environment (ไม่กระทบผู้ใช้) ก่อน · สแกนใหม่หลาย AP ใช้ unifi_rf_scan_batch เฉพาะเมื่อผู้ใช้ขอ\n"
             . "- AP ของ Omada ใช้ tool ชุด omada_ ที่ทำงานเทียบเท่ากัน: omada_radio_settings/omada_radio_set, omada_wlan_set, omada_rf_environment, omada_rf_scan, omada_restart_batch, omada_offline_since · ถ้าแจ้งว่า controller ไม่มี API ให้เรียก omada_api_check · มีทั้ง UniFi และ Omada ในพื้นที่เดียวกัน ให้ดูช่องของทั้งสองระบบ (unifi_ap_spacing) ก่อนเปลี่ยนช่อง\n"
             . "- omada_device_adopt กับสวิตช์ที่ใช้งานอยู่จะเขียนทับ VLAN/พอร์ตในตัวสวิตช์ ต้องเตือนผู้ใช้ก่อนเสมอ\n"
