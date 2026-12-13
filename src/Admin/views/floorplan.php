@@ -10,7 +10,7 @@
 <?php if (!$sites): ?>
 <div class="card muted">ยังไม่มี UniFi console ที่ใช้งานได้ — เพิ่มที่แท็บ อุปกรณ์เครือข่าย</div>
 <?php else: ?>
-<div class="fp" data-fp data-edit="<?= $canEdit ? 1 : 0 ?>">
+<div class="fp loading" data-fp data-edit="<?= $canEdit ? 1 : 0 ?>">
   <div class="fp-bar">
     <select data-fp-site aria-label="site">
       <?php foreach ($sites as $s): ?><option value="<?= h($s['id']) ?>"><?= h($s['name']) ?></option><?php endforeach; ?>
@@ -28,6 +28,17 @@
     <button type="button" class="btn sm sec" data-fp-export title="บันทึกทุกแปลนของ site นี้เป็นไฟล์เดียว พร้อมห้องและตำแหน่ง AP">ส่งออก</button>
     <span class="small muted fp-status" data-fp-status role="status">กำลังโหลด…</span>
     <button type="button" class="btn sm sec" data-fp-refresh title="ดึงช่องและสัญญาณของ AP จาก controller ใหม่">โหลดใหม่</button>
+  </div>
+
+  <div class="fp-load card" data-fp-load>
+    <svg viewBox="0 0 320 180" aria-hidden="true">
+      <path class="fp-lw" pathLength="100" d="M20 20H300V160H20Z"/><path class="fp-lw" pathLength="100" d="M110 20V90M210 20V90M20 90H300M160 90V160"/>
+      <?php foreach (['65 55', '160 55', '255 55', '90 126', '230 126'] as $i => $at): ?><g transform="translate(<?= $at ?>)" style="--i:<?= $i ?>"><circle class="fp-lr" r="30"/><circle class="fp-lr b" r="30"/><circle class="fp-ld" r="4.5"/></g>
+      <?php endforeach; ?>
+    </svg>
+    <b data-fp-loadt role="status">กำลังโหลดแปลน…</b>
+    <p class="small muted" data-fp-loads></p>
+    <button type="button" class="btn sm" data-fp-retry hidden>ลองอีกครั้ง</button>
   </div>
 
   <div class="fp-empty card" data-fp-empty hidden>

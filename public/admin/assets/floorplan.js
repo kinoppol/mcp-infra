@@ -71,21 +71,45 @@
     for (const i of $$('[data-fp-crit]')) if (i.value) o[i.dataset.fpCrit] = i.value;
     return o;
   }
+  /** หน้ารอระหว่างเปลี่ยน site — ซ่อนแปลนเดิมไว้ก่อน จะได้ไม่เข้าใจผิดว่าเป็นของ site ใหม่ · on = true กำลังโหลด, ข้อความ = โหลดไม่ได้, false = เสร็จ */
+  let loadT = [];
+  function loading(on) {
+    const fp = siteSel.closest('[data-fp]'), name = siteSel.selectedOptions[0]?.text || '', t = $('[data-fp-loadt]'), s = $('[data-fp-loads]'), bad = typeof on === 'string';
+    loadT.forEach(clearTimeout); loadT = [];
+    fp.classList.toggle('loading', !!on); fp.classList.toggle('loadbad', bad); $('[data-fp-retry]').hidden = !bad;
+    for (const e of $$('.fp-bar > *')) if (e !== siteSel && e !== status) e.inert = !!on;      // ปุ่มพวกนี้ยังอ้างถึงแปลนของ site เดิม
+    if (!on) return;
+    planSel.replaceChildren(new Option(bad ? '—' : 'กำลังโหลดแปลน…'));
+    t.textContent = bad ? `โหลดแปลนของ ${name} ไม่ได้` : `กำลังโหลดแปลนของ ${name}…`;
+    s.textContent = bad ? on : 'กำลังอ่านแปลนและตำแหน่ง AP';
+    if (!bad) loadT = [[2500, 'กำลังดึงช่องและสัญญาณของ AP จาก controller'], [12000, 'controller ตอบช้ากว่าปกติ รออีกสักครู่']].map(([ms, m]) => setTimeout(() => { s.textContent = m; }, ms));
+  }
+  /** รอรูปแปลนโหลดเสร็จ (ไม่เกิน 15 วินาที) จะได้ไม่เห็นผังว่าง */
+  const imageReady = p => p?.image_type ? new Promise(ok => {
+    const i = new Image(); i.onload = i.onerror = ok; setTimeout(ok, 15000); i.src = `index.php?p=planimage&id=${p.id}&v=${p.ver}`;
+  }) : null;
   async function call(page, d, busy) {
     if (saveId) await flush();   // ห้องที่เพิ่งแก้ต้องถึงเซิร์ฟเวอร์ก่อน เพราะคำตอบจะมาแทนข้อมูลในหน้า
     const my = ++seq;
-    status.className = 'small muted fp-status'; status.textContent = busy;
+    status.className = 'small muted fp-status busy'; status.textContent = busy;
     let r;
     try { r = await post(page, { site: siteSel.value, ...crit(), ...d }); }
     catch (e) { r = { ok: false, message: e.message }; }
     if (my !== seq) return r;   // มีคำขอใหม่กว่าแล้ว — ใช้ผลของคำขอนั้นแทน
-    if (!r.ok) { status.className = 'small errtext fp-status'; status.textContent = r.message || 'ผิดพลาด'; return r; }
+    const wait = siteSel.closest('[data-fp]').classList.contains('loading');
+    if (!r.ok) {
+      status.className = 'small errtext fp-status'; status.textContent = wait ? '' : r.message || 'ผิดพลาด';
+      if (wait) loading(r.message || 'ผิดพลาด');
+      return r;
+    }
     const was = planId; data = r; rev++;
     if (Array.isArray(data.aps)) data.aps = {};
     if (r.id) planId = r.id;
     if (!plan()) planId = data.plans[0]?.id || 0;
     if (planId !== was) lvl = null;
     if (planId) store.set('plan.' + siteSel.value, planId);
+    if (wait) { await imageReady(plan()); if (my !== seq) return r; loading(false); }
+    status.className = 'small muted fp-status';
     const t = r.at ? new Date(r.at * 1000).toLocaleTimeString('th-TH', { hour: '2-digit', minute: '2-digit' }) : '';
     if (r.apError) { status.className = 'small errtext fp-status'; status.textContent = 'ดึงข้อมูล AP ไม่ครบ: ' + r.apError + (t ? ` (ใช้ข้อมูล ${t})` : ''); }
     else status.textContent = t ? 'ข้อมูล AP เวลา ' + t : '';
@@ -94,7 +118,7 @@
   }
   function loadSite(fresh) {
     if (ed) editRooms(false);
-    planId = +(store.get('plan.' + siteSel.value) || 0); sel = null; cut = null; setMode(null);
+    planId = +(store.get('plan.' + siteSel.value) || 0); sel = null; cut = null; setMode(null); loading(true);
     return call('plandata', fresh ? { fresh: 1 } : {}, 'กำลังโหลด…');
   }
   async function place(mac, x, y, how = {}, back = null) {      // back = สถานะก่อนลาก ใช้คืนเมื่อบันทึกไม่ได้
@@ -679,7 +703,7 @@
   /** วาดผังใหม่ทั้งหมด — ขนาดจุดและตัวอักษรคงที่ตามจอ (k = หน่วยผังต่อ 1 px) */
   function draw() {
     const p = plan();
-    if (!p || $('[data-fp-main]').hidden) return;
+    if (!p || !$('[data-fp-main]').getClientRects().length) return;
     if (tab === 'an') return;
     if (tab === 'sec') { section(); return; }
     if (v3) { draw3(); return; }
@@ -976,6 +1000,7 @@
   if (siteSel.selectedIndex < 0) siteSel.selectedIndex = 0;
   siteSel.addEventListener('change', () => { store.set('site', siteSel.value); loadSite(); });
   planSel.addEventListener('change', () => { if (saveId) flush(); if (ed) { ed.sel = null; ed.hist = []; } cut = null; planId = +planSel.value; store.set('plan.' + siteSel.value, planId); sel = null; zoom = 1; setMode(null); render(); });
+  $('[data-fp-retry]').addEventListener('click', () => loadSite());
   $('[data-fp-refresh]').addEventListener('click', () => call('plandata', { fresh: 1 }, 'กำลังดึงข้อมูลจาก controller…'));
   $('[data-fp-links]')?.addEventListener('click', () => { if (ed) editRooms(false); editRooms(true, 'link'); if (!links(plan()).length) autoLinks(); });
   $('[data-fp-cancel]').addEventListener('click', () => setMode(null));
