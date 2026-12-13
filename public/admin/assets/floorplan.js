@@ -137,13 +137,30 @@
     const on = new Map(data.placed.map(p => [p.mac, p])), q = $('[data-fp-search]').value.trim().toLowerCase();
     const all = Object.entries(data.aps).filter(([m]) => !on.has(m)).sort((a, b) => (b[1].online - a[1].online) || a[1].name.localeCompare(b[1].name, 'th', { numeric: true }));
     $('[data-fp-count]').textContent = all.length;
-    const items = all.filter(([m, a]) => !q || a.name.toLowerCase().includes(q) || m.includes(q)).map(([m, a]) => {
+    const hit = (m, a) => !q || a.name.toLowerCase().replace(/\s+/g, ' ').includes(q.replace(/\s+/g, ' ')) || m.includes(q);
+    const pick = m => { sel = null; if (mode?.mac === m) setMode(null); else { if (!mode && lastLv?.plan === planId) lvl = lastLv.f; setMode({ type: 'place', mac: m }); } side(); if (mode) stage().scrollIntoView({ block: 'nearest' }); };
+    const items = all.filter(([m, a]) => hit(m, a)).map(([m, a]) => {
       const b = h('button', 'fp-item' + (mode?.mac === m ? ' on' : '')); b.type = 'button'; b.disabled = !canEdit;
       b.append(h('span', 'dot ' + (a.online ? 'ok' : 'mut')), h('span', 'nm', a.name), ...(a.system === 'omada' ? [h('span', 'tag', 'Omada')] : []), h('span', 'small muted', a.online ? chans(a) : 'ออฟไลน์'));
-      b.onclick = () => { sel = null; if (mode?.mac === m) setMode(null); else { if (!mode && lastLv?.plan === planId) lvl = lastLv.f; setMode({ type: 'place', mac: m }); } side(); if (mode) stage().scrollIntoView({ block: 'nearest' }); };
+      b.onclick = () => pick(m);
       return b;
     });
-    $('[data-fp-list]').replaceChildren(...(items.length ? items : [h('p', 'small muted', all.length ? 'ไม่พบ AP ที่ค้นหา' : Object.keys(data.aps).length ? 'วางครบทุกตัวแล้ว' : 'ไม่มีข้อมูล AP')]));
+    // ตัวที่วางแล้ว: แสดงตัวที่อยู่แปลนอื่นเสมอ ส่วนตัวในแปลนนี้แสดงเมื่อค้นหา — คลิกเพื่อไปที่ตัวนั้น
+    const found = data.placed.filter(p => hit(p.mac, ap(p.mac))).sort((a, b) => ap(a.mac).name.localeCompare(ap(b.mac).name, 'th', { numeric: true }));
+    const row = p => {
+      const a = ap(p.mac), d = h('div', 'fp-row'), b = h('button', 'fp-item' + (mode?.mac === p.mac ? ' on' : '')), n = h('span', 'nm', a.name), other = p.plan_id !== planId;
+      b.type = 'button'; n.append(h('span', 'small muted', [other && data.plans.find(q => q.id === p.plan_id)?.name, (!other || p.floor !== null) && 'ชั้น ' + fno(p)].filter(Boolean).join(' · ')));
+      b.append(h('span', 'dot ' + (a.online ? 'ok' : 'mut')), n); b.title = 'ไปที่ AP ตัวนี้';
+      b.onclick = () => { if (mode) setMode(null); if (other) toPlan({ id: p.plan_id }); sel = p.mac; render(); side(); };
+      d.append(b);
+      if (other && canEdit) { const v = h('button', 'btn sm sec', mode?.mac === p.mac ? 'ยกเลิก' : 'ย้ายมา'); v.type = 'button'; v.title = 'ย้ายจากแปลนเดิมมาวางบนแปลนนี้'; v.onclick = () => pick(p.mac); d.append(v); }
+      return d;
+    };
+    const here = q ? found.filter(p => p.plan_id === planId) : [], away = found.filter(p => p.plan_id !== planId), out = [...items];
+    if (here.length) out.push(h('p', 'small muted fp-lh', `อยู่ในแปลนนี้ (${here.length})`), ...here.map(row));
+    if (away.length) out.push(h('p', 'small muted fp-lh', `วางไว้ในแปลนอื่น (${away.length})`), ...away.map(row));
+    if (!items.length && !(q && out.length)) out.unshift(h('p', 'small muted', q ? 'ไม่พบ AP ที่ค้นหา' : Object.keys(data.aps).length ? 'วางครบทุกตัวแล้ว' : 'ไม่มีข้อมูล AP'));
+    $('[data-fp-list]').replaceChildren(...out);
   }
 
   function side() {

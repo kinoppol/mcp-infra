@@ -773,6 +773,7 @@ details.alerts.has-warn .alertbadge{background:var(--warn)}
 .fp-item{display:flex;align-items:center;gap:8px;width:100%;padding:7px 8px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font:inherit;font-size:.86rem;text-align:left;cursor:pointer}
 .fp-item:hover:not(:disabled),.fp-item.on{background:var(--sigbg)}.fp-item:disabled{cursor:default}
 .fp .nm{flex:1;min-width:0;overflow-wrap:anywhere}
+.fp-row{display:flex;align-items:center;gap:6px}.fp-row .fp-item{flex:1;min-width:0}.fp-row .nm .small{display:block;font-size:.78rem}.fp-row .btn{flex:none;margin-right:6px}.fp-lh{margin:12px 8px 4px;font-weight:600}
 .fp-item .dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--mut)}.fp-item .dot.ok{background:var(--ok)}
 .fp-crit summary{cursor:pointer;font-weight:600;font-size:.9rem}.fp-crit label{margin:10px 0}
 .fp-issue{margin:3px 0;padding-left:10px;border-left:3px solid var(--warn);font-size:.86rem}.fp-issue.near{border-color:var(--bad)}.fp-issue.far{border-color:var(--sig)}

@@ -117,7 +117,7 @@
         </div>
         <div class="card" data-fp-unplaced data-fp-only="plan 3d">
           <b>ยังไม่ได้วาง <span class="muted" data-fp-count></span></b>
-          <input type="search" placeholder="ค้นหา AP…" data-fp-search aria-label="ค้นหา AP">
+          <input type="search" placeholder="ค้นหา AP ทุกแปลน…" data-fp-search aria-label="ค้นหา AP">
           <div class="fp-list" data-fp-list></div>
         </div>
         <details class="card fp-crit">
