@@ -572,7 +572,7 @@
   let cut = null;      // ตำแหน่งแนวตัด (เมตร) · null = กลางอาคาร · เลือก AP อยู่ = ตัดผ่าน AP ตัวนั้น
   function section() {
     const p = plan();
-    mini(null);
+    if (!p.width_m) mini(null);
     if (!p.width_m) { $('[data-fp-secsvg]').replaceChildren(); $('[data-fp-secsvg]').style.width = '0'; $('[data-fp-cross]').replaceChildren(h('p', 'muted', 'แปลนนี้ยังไม่ได้ตั้งสเกล จึงยังแสดงสัญญาณแนวตั้งไม่ได้ กดตั้งสเกลก่อน')); return; }
     const sv = $('[data-fp-secsvg]'), axis = set('axis'), o = opts(), sc = scene(), X = axis === 'x', D = X ? p.height_m : p.width_m;
     const pls = sc.floors.map(f => f.plan).filter(q => q?.width_m);
@@ -641,17 +641,39 @@
       for (const q of pairs.slice(0, 12)) { const li = h('li'); li.append(h('b', '', `${Math.round(q.s)} dBm`), ` ${ap(q.a.mac).name} (ชั้น ${q.a.f}) กับ ${ap(q.b.mac).name} (ชั้น ${q.b.f}) · ช่อง ${q.a.channel}${q.a.channel !== q.b.channel ? ' / ' + q.b.channel : ''} · ห่าง ${fmt(q.d)}`); ul.append(li); }
       cx.replaceChildren(h('p', '', `${wh}: ${pairs.length} คู่ต่างชั้นใช้ช่องทับกันและน่าจะได้ยินกัน (ยิ่งใกล้ 0 ยิ่งรบกวนมาก)` + (pairs.length > 12 ? ' แสดง 12 คู่แรก' : '')), ul);
     } else cx.replaceChildren(h('p', 'muted', sc.floors.length < 2 ? 'ตอนนี้ AP ทุกตัวอยู่ชั้นเดียวกัน ถ้าบางตัวอยู่ชั้นอื่น ให้คลิก AP แล้วเลือกชั้นที่ติดตั้ง หรือเพิ่มแปลนชั้นอื่นโดยใช้ชื่ออาคารเดียวกัน' : `${wh}: ไม่พบ AP ต่างชั้นที่ช่องทับกันและแรงพอจะรบกวนกัน`));
-    mini({ axis, v });
+    for (const [t, x, c] of [['A', 12 * k, 'start'], ['B', w - 12 * k, 'end']]) el('text', { x, y: 18 * k, 'font-size': 13 * k, class: 'fp-ab ' + c }, sv).textContent = t === 'A' ? 'A ◂' : '▸ B';
+    mini({ axis, v, u0, w });
   }
-  /** แปลนย่อบอกว่าตัดตรงไหน */
+  /** แปลนย่อบอกว่าตัดตรงไหนและกำลังเห็นช่วงไหน · c = { axis, v, u0, w } หรือ null = ไม่มีภาพตัด */
+  let miniAt = null;
   function mini(c) {
-    const m = $('[data-fp-mini]'), p = plan(), g = document.createDocumentFragment(), HH = H(p);
-    m.setAttribute('viewBox', `0 0 ${W} ${HH}`);
+    const box = $('[data-fp-minibox]'), m = $('[data-fp-mini]'), p = plan(), g = document.createDocumentFragment(), HH = H(p);
+    miniAt = c; box.hidden = !c || !opts().mini;
+    if (box.hidden) return;
+    const pw = Math.min((full() && innerHeight < 820 ? 90 : 150) * W / HH, box.clientWidth - 28, 460), k = W / pw, s = W / p.width_m, X = c.axis === 'x';
+    m.setAttribute('viewBox', `0 0 ${W} ${HH}`); m.style.width = pw + 'px'; m.style.height = pw * HH / W + 'px';
     if (p.image_type) el('image', { href: `index.php?p=planimage&id=${p.id}&v=${p.ver}`, width: W, height: HH, preserveAspectRatio: 'none', class: 'fp-img' }, g);
     for (const r of p.layout.rooms) el('polygon', { points: r.p.map(q => [q[0] * W, q[1] * HH].join()).join(' '), class: `fp-room ${r.k} m-${r.m}` }, g);
-    for (const a of shown()) if (a.plan_id === p.id) el('circle', { cx: a.x * W, cy: a.y * HH, r: a.mac === sel ? 20 : 12, class: 'fp-pt' }, g);
-    if (c) { const at = c.v * W / p.width_m; el('line', c.axis === 'x' ? { x1: 0, x2: W, y1: at, y2: at, class: 'fp-cutline' } : { y1: 0, y2: HH, x1: at, x2: at, class: 'fp-cutline' }, g); }
+    el('rect', { class: 'fp-view', 'data-fp-view': '' }, g);
+    el('line', X ? { x1: 0, x2: W, y1: c.v * s, y2: c.v * s, class: 'fp-cutline' } : { y1: 0, y2: HH, x1: c.v * s, x2: c.v * s, class: 'fp-cutline' }, g);
+    for (const a of shown()) if (a.plan_id === p.id) {
+      const near = Math.abs((X ? a.y * p.height_m : a.x * p.width_m) - c.v) <= 3 || a.mac === sel;
+      el('circle', { cx: a.x * W, cy: a.y * HH, r: (a.mac === sel ? 5.5 : near ? 4 : 2.5) * k, class: 'fp-pt' + (near ? '' : ' far') }, g);
+    }
+    for (const t of ['A', 'B']) { const e = el('g', { 'data-fp-end': t }, g); el('circle', { r: 8 * k }, e); el('text', { y: 3.8 * k, 'font-size': 11 * k }, e).textContent = t; }
     m.replaceChildren(g);
+    $('[data-fp-minititle]').textContent = `${p.name} · แนวตัดที่ ${fmt(c.v)}`;
+    miniView();
+  }
+  /** เลื่อนแถบบนแปลนย่อตามช่วงที่เห็นของภาพตัด (ภาพตัดซูมแล้วเลื่อนได้) */
+  function miniView() {
+    const m = $('[data-fp-mini]'), b = m.querySelector('[data-fp-view]'), c = miniAt, p = plan();
+    if (!c || !b || !p?.width_m) return;
+    const bx = $('[data-fp-secsvg]').parentElement, s = W / p.width_m, k = W / (parseFloat(m.style.width) || W), X = c.axis === 'x', end = (X ? p.width_m : p.height_m) * s, half = Math.max(3 * s, 4 * k);
+    const at = f => Math.min(end, Math.max(0, (c.u0 + c.w * f) * s)), a = at(bx.scrollLeft / bx.scrollWidth), z = at((bx.scrollLeft + bx.clientWidth) / bx.scrollWidth), r = X ? { x: a, y: c.v * s - half, width: z - a, height: 2 * half } : { y: a, x: c.v * s - half, height: z - a, width: 2 * half };
+    for (const n in r) b.setAttribute(n, r[n]);
+    const side = Math.min(H(p) - 9 * k, Math.max(9 * k, c.v * s)), sx = Math.min(W - 9 * k, Math.max(9 * k, c.v * s));
+    m.querySelectorAll('[data-fp-end]').forEach((e, i) => { const q = i ? z - 9 * k : a + 9 * k; e.setAttribute('transform', `translate(${X ? q : sx} ${X ? side : q})`); });
   }
 
   /** วาดผังใหม่ทั้งหมด — ขนาดจุดและตัวอักษรคงที่ตามจอ (k = หน่วยผังต่อ 1 px) */
@@ -901,12 +923,17 @@
     });
   }
   svg.addEventListener('pointerleave', () => { cancelAnimationFrame(probeT); $('[data-fp-probe]').textContent = ''; });
-  $('[data-fp-mini]').addEventListener('click', e => {
-    const p = plan(), r = e.currentTarget.getBoundingClientRect();
-    if (!p.width_m) return;
+  let miniT = 0;
+  const miniMove = e => {
+    const p = plan(), r = $('[data-fp-mini]').getBoundingClientRect();
+    if (!p?.width_m || !(e.buttons & 1)) return;
     cut = set('axis') === 'x' ? (e.clientY - r.top) / r.height * p.height_m : (e.clientX - r.left) / r.width * p.width_m;
-    sel = null; side(); draw();
-  });
+    if (sel) { sel = null; side(); }
+    cancelAnimationFrame(miniT); miniT = requestAnimationFrame(section);
+  };
+  $('[data-fp-mini]').addEventListener('pointerdown', e => { e.preventDefault(); try { e.currentTarget.setPointerCapture(e.pointerId); } catch {} miniMove(e); });
+  $('[data-fp-mini]').addEventListener('pointermove', miniMove);
+  $('[data-fp-secsvg]').parentElement.addEventListener('scroll', miniView, { passive: true });
   $('[data-fp-secsvg]').addEventListener('click', e => {
     const mac = e.target.closest('[data-smac]')?.dataset.smac, a = mac && data.placed.find(p => p.mac === mac);
     if (!a) { if (sel) { sel = null; draw(); side(); } return; }

@@ -91,9 +91,16 @@
             <select data-fp-set="axis" aria-label="แนวตัด"><option value="x">ตัดตามแนวซ้าย–ขวาของแปลน</option><option value="y">ตัดตามแนวบน–ล่างของแปลน</option></select>
             <label class="small fp-cut">แนวตัดที่ <input type="range" min="0" max="1" step="0.5" data-fp-cut> <span data-fp-cutval></span></label>
             <label class="check small"><input type="checkbox" data-fp-opt="slab" checked> ลดทอนผ่านพื้น/เพดาน</label>
+            <label class="check small"><input type="checkbox" data-fp-opt="mini" checked> ผังย่อ</label>
             <span class="fp-zoom"><span class="small muted" data-fp-vex></span>
               <button type="button" class="iconbtn" data-fp-sz="-1" aria-label="ย่อภาพตัด">−</button><span class="small muted" data-fp-szval>100%</span><button type="button" class="iconbtn" data-fp-sz="1" aria-label="ขยายภาพตัด">+</button>
             </span>
+          </div>
+          <div class="fp-mini" data-fp-minibox>
+            <svg data-fp-mini xmlns="http://www.w3.org/2000/svg" role="img" aria-label="แนวตัดบนแปลน"></svg>
+            <div class="small muted"><b data-fp-minititle></b>
+              <p>แถบสี = ส่วนที่เห็นในภาพด้านล่าง ปลาย A อยู่ซ้าย ปลาย B อยู่ขวา</p>
+              <p>จุดทึบ = AP ใกล้แนวตัดไม่เกิน 3 ม. · คลิกหรือลากบนผังเพื่อย้ายแนวตัด</p></div>
           </div>
           <div class="fp-scroll"><svg data-fp-secsvg xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ภาพตัดแนวตั้งของอาคารและรัศมีสัญญาณ"></svg></div>
           <div class="fp-cross" data-fp-cross></div>
@@ -114,11 +121,6 @@
       <aside class="fp-side">
         <div class="card fp-ed" data-fp-ed hidden></div>
         <div class="card fp-sel" data-fp-sel hidden></div>
-        <div class="card fp-mini" data-fp-only="sec" hidden>
-          <b>แนวตัดบนแปลน</b>
-          <svg data-fp-mini xmlns="http://www.w3.org/2000/svg" role="img" aria-label="แนวตัดบนแปลน"></svg>
-          <p class="small muted">คลิกบนแปลนเพื่อย้ายแนวตัด</p>
-        </div>
         <div class="card" data-fp-unplaced data-fp-only="plan 3d">
           <b>ยังไม่ได้วาง <span class="muted" data-fp-count></span></b>
           <input type="search" placeholder="ค้นหา AP ทุกแปลน…" data-fp-search aria-label="ค้นหา AP">

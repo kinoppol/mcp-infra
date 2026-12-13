@@ -801,7 +801,10 @@ details.alerts.has-warn .alertbadge{background:var(--warn)}
 .fp-tabs>div button{min-height:38px;padding:6px 16px;border:0;border-radius:var(--r-sm);background:none;color:var(--ink);font:inherit;font-weight:500;cursor:pointer}.fp-tabs>div button:hover{background:var(--sigbg)}.fp-tabs>div button[aria-pressed=true]{background:var(--sig);color:var(--paper);font-weight:600}
 .fp-tabs [data-fp-bad]{display:inline-block;min-width:22px;margin-left:4px;padding:0 6px;border-radius:99px;background:var(--warn);color:var(--paper);font-size:.78rem;line-height:20px;text-align:center}
 .fp-an .tablewrap{margin:0;border:0;box-shadow:none;border-radius:0}
-.fp-mini svg{display:block;width:100%;margin:8px 0 4px;background:#fff;border:1px solid var(--rule);cursor:crosshair}.fp-mini .fp-cutline{stroke-width:3;opacity:1}.fp-mini p{margin:0}
+.fp-mini{display:flex;flex-wrap:wrap;flex:none;gap:10px 16px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--rule)}.fp-mini[hidden]{display:none}.fp-mini>div{flex:1 1 220px}.fp-mini b{color:var(--ink)}.fp-mini p{margin:3px 0 0}
+.fp-sec .fp-mini svg{display:block;flex:none;margin:0;background:#fff;border:1px solid var(--rule);border-radius:var(--r-sm);cursor:crosshair;touch-action:none}.fp-mini .fp-cutline{stroke-width:2;opacity:1}.fp-mini .fp-pt.far{opacity:.45}
+.fp-view{fill:var(--sig);fill-opacity:.3;pointer-events:none}[data-fp-end]{pointer-events:none}[data-fp-end] circle{fill:var(--sig);stroke:#fff;stroke-width:1.5;vector-effect:non-scaling-stroke}[data-fp-end] text{fill:#fff;font-weight:700;text-anchor:middle}
+.fp-ab{fill:var(--sig);font-weight:700;pointer-events:none}.fp-ab.end{text-anchor:end}
 .fp-work{position:relative}.fp-work.noside{grid-template-columns:minmax(0,1fr)}.fp-work.noside .fp-side{position:absolute;right:12px;top:12px;z-index:4;width:290px;max-height:calc(100% - 24px);overflow:auto}.fp-work.noside .fp-side>:not(.fp-sel){display:none}.fp-work.noside .fp-sel{margin:0;box-shadow:var(--sh-lg)}
 /* เต็มหน้าจอ: เหลือแค่ตัวเลือกแปลน แท็บ และผัง */
 .fp.full{position:fixed;inset:0;z-index:70;display:flex;flex-direction:column;padding:8px 12px 10px;background:var(--bg);overflow:hidden}
@@ -809,6 +812,7 @@ details.alerts.has-warn .alertbadge{background:var(--warn)}
 .fp.full [data-fp-main]{flex:1;min-height:0;display:flex;flex-direction:column}.fp.full .fp-work{flex:1;min-height:0;align-items:stretch;grid-template-rows:minmax(0,1fr)}
 .fp.full .fp-stage,.fp.full .fp-pane{display:flex;flex-direction:column;min-height:0}.fp.full .fp-pane{flex:1}.fp.full .fp-an{overflow:auto;display:block}
 .fp.full .fp-scroll{flex:1;min-height:0;height:auto;max-height:none}.fp.full .fp-scroll>svg{margin:0 auto}.fp.full .fp-cross{max-height:22vh;overflow:auto}.fp.full .fp-side{overflow:auto}.fp.full .fp-legend{padding:5px 12px}
+@media (max-height:820px){.fp.full .fp-mini{padding:6px 14px}.fp.full .fp-cross{max-height:12vh}.fp.full .fp-mini p{display:none}}
 @media (max-width:760px){.fp-tabs>div{width:100%}.fp-tabs>div button{flex:1 1 40%;padding:6px 8px}.fp.full .fp-tools{flex-wrap:nowrap;overflow-x:auto}.fp.full .fp-tools>*{flex:none}.fp.full .fp-3tip,.fp.full .fp-legend,.fp.full .fp-status{display:none}.fp.full .fp-bar{flex-wrap:nowrap}.fp.full .fp-bar select{min-width:0}.fp.full .fp-work:not(.noside){overflow:auto;grid-template-rows:75% auto}.fp.full .fp-work:not(.noside) .fp-side{overflow:visible}.fp-work.noside .fp-side{width:min(290px,calc(100% - 24px));max-height:55%}}
 .fp-3d{position:relative;height:min(68vh,640px);max-height:none;overflow:hidden;background:linear-gradient(#f1f4f9,#fff)}.fp-3d canvas,.fp-3d svg{position:absolute;inset:0;width:100%;height:100%}
 .fp-3d svg{touch-action:none;cursor:grab}.fp-3d svg:active{cursor:grabbing}.fp-3d .fp-ap.far{opacity:.8}.fp-3tip{margin:0;padding:8px 12px;border-top:1px solid var(--rule)}
