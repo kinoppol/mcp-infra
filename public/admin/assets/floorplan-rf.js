@@ -30,7 +30,7 @@ const FpRf = (() => {
         const add = (a, b, m) => {
           if (!WALL[m] || m === 'none') return;
           const x1 = a[0] * p.width_m, y1 = a[1] * p.height_m, x2 = b[0] * p.width_m, y2 = b[1] * p.height_m, l = Math.hypot(x2 - x1, y2 - y1);
-          if (l > .05) walls.push({ x1, y1, dx: x2 - x1, dy: y2 - y1, nx: (y2 - y1) / l, ny: -(x2 - x1) / l, z0: z, z1: z + h, db: WALL[m], f });
+          if (l > .05) walls.push({ x1, y1, dx: x2 - x1, dy: y2 - y1, nx: (y2 - y1) / l, ny: -(x2 - x1) / l, z0: z, z1: z + h, db: WALL[m], m, f });
         };
         for (const r of p.layout.rooms) r.p.forEach((a, i) => add(a, r.p[(i + 1) % r.p.length], r.m));
         for (const w of p.layout.walls) add(w.p[0], w.p[1], w.m);

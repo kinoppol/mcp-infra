@@ -1,5 +1,6 @@
 <p class="help">วาง AP ลงบนแปลนอาคารเพื่อดูระยะห่างจริงระหว่าง AP · <b>ขั้นตอน:</b> เพิ่มแปลน (รูป หรือพื้นที่เปล่าตามขนาดจริง) → ตั้งสเกลโดยคลิกสองจุดที่รู้ระยะ → แก้ไขห้องเพื่อใส่ชื่อห้องและผนัง → เลือก AP จากรายการแล้วคลิกตำแหน่งบนแปลน
   · มี AP ของ Omada ในอาคารเดียวกัน กดเชื่อม Omada เพื่อวางบนผังเดียวกัน
+  · กด 3 มิติเพื่อดูทุกชั้นของอาคารซ้อนกันและลากย้าย AP ได้
   · มีแปลนหลายชั้นหรือไฟล์ชุดแปลน (.json) ใช้ปุ่มนำเข้าไฟล์
   · แปลนที่ใช้ชื่ออาคารเดียวกันจะคิดการรบกวนข้ามชั้นให้ด้วย โดยถือว่ามุมซ้ายบนของทุกชั้นตรงกัน · รัศมีสัญญาณเป็นค่าประมาณจากกำลังส่ง ระยะทาง ผนัง และพื้น ของจริงต่างได้หลายเมตร ให้ใช้เป็นแนวทางร่วมกับผลวัดจริง
   · ถามผู้ช่วย AI ได้ เช่น "วิเคราะห์ระยะห่าง AP อาคาร 5"</p>
@@ -38,6 +39,7 @@
     <div class="fp-work">
       <div class="fp-stage">
         <div class="fp-tools">
+          <div class="fp-seg fp-view" role="group" aria-label="มุมมอง"><button type="button" data-fp-view="2d" aria-pressed="true">แปลน</button><button type="button" data-fp-view="3d" aria-pressed="false">3 มิติ</button></div>
           <select data-fp-set="band" aria-label="คลื่นที่แสดง"><option value="5g">5 GHz</option><option value="2g">2.4 GHz</option></select>
           <select data-fp-set="thr" aria-label="ขอบรัศมีที่ระดับสัญญาณ">
             <option value="-60">แรงมาก (−60 dBm)</option><option value="-67" selected>ใช้งานลื่น (−67 dBm)</option><option value="-75">พอต่อได้ (−75 dBm)</option><option value="-82">ยังรบกวนกันได้ (−82 dBm)</option>
@@ -47,18 +49,33 @@
           <label class="check small"><input type="checkbox" data-fp-opt="wall"> ลดทอนผ่านผนัง</label>
           <label class="check small"><input type="checkbox" data-fp-opt="rooms" checked> ห้องและผนัง</label>
           <label class="check small"><input type="checkbox" data-fp-opt="pairs" checked> เส้นคู่ที่มีปัญหา</label>
-          <label class="check small"><input type="checkbox" data-fp-opt="ghost"> AP ชั้นอื่น</label>
+          <label class="check small" data-fp-only="2d"><input type="checkbox" data-fp-opt="ghost"> AP ชั้นอื่น</label>
           <span class="fp-zoom">
             <button type="button" class="iconbtn" data-fp-zoom="-1" aria-label="ย่อ">−</button>
             <span class="small muted" data-fp-zoomval>100%</span>
             <button type="button" class="iconbtn" data-fp-zoom="1" aria-label="ขยาย">+</button>
           </span>
         </div>
-        <div class="fp-scroll" data-fp-scroll><svg data-fp-svg xmlns="http://www.w3.org/2000/svg" role="group" aria-label="แปลนและตำแหน่ง AP"></svg></div>
+        <div class="fp-tools" data-fp-only="3d" hidden>
+          <select data-fp-set="show3" aria-label="ชั้นที่แสดง"><option value="all">ทุกชั้น</option><option value="below">ตั้งแต่ชั้นที่เลือกลงไป</option><option value="one">เฉพาะชั้นที่เลือก</option></select>
+          <label class="small fp-cut">แยกชั้น <input type="range" min="0" max="20" step="1" value="6" data-fp-gap></label>
+          <span class="fp-zoom">
+            <button type="button" class="btn sm sec" data-fp-cam="left" aria-label="หมุนซ้าย" title="หมุนซ้าย">↺</button>
+            <button type="button" class="btn sm sec" data-fp-cam="right" aria-label="หมุนขวา" title="หมุนขวา">↻</button>
+            <button type="button" class="btn sm sec" data-fp-cam="top">มุมบน</button>
+            <button type="button" class="btn sm sec" data-fp-cam="reset">คืนมุมเดิม</button>
+          </span>
+        </div>
+        <div data-fp-only="3d" hidden>
+          <div class="fp-scroll fp-3d" data-fp-3d><canvas aria-hidden="true"></canvas><svg xmlns="http://www.w3.org/2000/svg" role="group" aria-label="อาคาร 3 มิติและตำแหน่ง AP"></svg></div>
+          <p class="fp-3tip small muted" data-fp-3note hidden>แปลนนี้ยังไม่ได้ตั้งสเกล จึงยังสร้างภาพ 3 มิติไม่ได้ กดตั้งสเกลก่อน</p>
+          <p class="fp-3tip small muted">ลากพื้นที่ว่างเพื่อหมุน · Shift+ลากหรือปุ่มขวาเพื่อเลื่อน · Ctrl+ล้อเมาส์เพื่อซูม<?php if ($canEdit): ?> · ลาก AP เพื่อย้าย · เลือก AP แล้วลากปุ่มลูกศรเหนือ AP เพื่อปรับความสูงหรือย้ายชั้น<?php endif; ?></p>
+        </div>
+        <div class="fp-scroll" data-fp-scroll data-fp-only="2d"><svg data-fp-svg xmlns="http://www.w3.org/2000/svg" role="group" aria-label="แปลนและตำแหน่ง AP"></svg></div>
         <div class="fp-legend small" data-fp-chans></div>
         <div class="fp-legend small">
           <span><i style="background:var(--ok)"></i>ปกติ</span><span><i style="background:var(--bad)"></i>ใกล้กันเกินไป</span><span><i style="background:var(--warn)"></i>ช่องทับกัน / ควรตรวจ</span>
-          <span><i style="background:var(--sig)"></i>ห่างเกินไป</span><span><i style="background:var(--mut)"></i>ออฟไลน์</span>
+          <span><i style="background:var(--sig)"></i>ห่างเกินไป</span><span><i style="background:var(--mut)"></i>ออฟไลน์</span><span>รูปร่าง AP ตามรุ่น · ขีดดำและลูกศร = ติดผนัง</span>
           <span class="fp-probe" data-fp-probe></span>
         </div>
       </div>
@@ -153,5 +170,7 @@
   <?php endif; ?>
 </div>
 <script src="assets/floorplan-rf.js?v=<?= @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/floorplan-rf.js') ?>" defer></script>
+<script src="assets/floorplan-ap.js?v=<?= @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/floorplan-ap.js') ?>" defer></script>
+<script src="assets/floorplan-3d.js?v=<?= @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/floorplan-3d.js') ?>" defer></script>
 <script src="assets/floorplan.js?v=<?= @filemtime(dirname(__DIR__, 3) . '/public/admin/assets/floorplan.js') ?>" defer></script>
 <?php endif; ?>
