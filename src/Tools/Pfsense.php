@@ -219,12 +219,17 @@ final class Pfsense
                  return ['host' => $h, 'deleted' => $rule['descr']];
              }],
             ['name' => 'pf_service_restart', 'write' => true, 'description' => 'สั่ง start/stop/restart service บน pfSense (เช่น unbound, dhcpd) — บริการนั้นจะสะดุดสักครู่',
-             'params' => $one + ['service' => ['string', 'ชื่อ service (จาก pf_services)', true], 'action' => ['string', 'restart | start | stop (ค่าเริ่มต้น restart)', false]],
+             'params' => $one + ['service' => ['string', 'ชื่อ service (จาก pf_services)', true], 'action' => ['string', 'restart | start | stop (ค่าเริ่มต้น restart)', false],
+                 'id' => ['integer', 'id จาก pf_services — ใส่เฉพาะเมื่อมี service ชื่อซ้ำกัน (เช่น captive portal หลาย zone)', false]],
              'fn' => function ($a) {
                  $act = in_array($a['action'] ?? 'restart', ['restart', 'start', 'stop'], true) ? ($a['action'] ?? 'restart') : 'restart';
                  if (!preg_match('/^[A-Za-z0-9_.-]{1,64}$/', (string)$a['service'])) throw new \InvalidArgumentException('ชื่อ service ไม่ถูกต้อง');
                  $h = $this->pick($a);
-                 return ['host' => $h, 'result' => $this->api($h)->request('POST', '/status/service', ['name' => $a['service'], 'action' => $act])['data'] ?? 'ok'];
+                 // pfrest v2 ต้องการ id (ลำดับในรายการ) ซึ่งเปลี่ยนได้เมื่อเพิ่ม/ลบ service — หาใหม่จากชื่อทุกครั้ง
+                 $m = array_values(array_filter((array)$this->get($h, '/status/services'), fn($s) => ($s['name'] ?? '') === $a['service'] && (!isset($a['id']) || (int)$s['id'] === (int)$a['id'])));
+                 if (!$m) throw new \InvalidArgumentException("ไม่พบ service {$a['service']}" . (isset($a['id']) ? " id {$a['id']}" : '') . " บน $h — ดูชื่อจาก pf_services");
+                 if (count($m) > 1) throw new \InvalidArgumentException("มี service ชื่อ {$a['service']} หลายตัว ระบุ id ด้วย: " . implode(', ', array_map(fn($s) => "{$s['id']} = " . ($s['description'] ?? ''), $m)));
+                 return ['host' => $h, 'result' => $this->api($h)->request('POST', '/status/service', ['id' => (int)$m[0]['id'], 'action' => $act])['data'] ?? 'ok'];
              }],
             ['name' => 'pf_dhcp_add_static_mapping', 'write' => true, 'description' => 'fix IP ให้เครื่องตาม MAC ใน DHCP server ของ interface',
              'params' => $one + ['interface' => ['string', 'เช่น lan, opt1', true], 'mac' => ['string', 'MAC', true], 'ipaddr' => ['string', 'IP ที่จะ fix', true], 'descr' => ['string', 'คำอธิบาย', false]],
