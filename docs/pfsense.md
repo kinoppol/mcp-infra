@@ -37,7 +37,7 @@ pfrest ไม่มี endpoint ของ Captive Portal จึงรันส�
 - ต้องใช้ pfSense 2.7+ และ key ของผู้ใช้ที่มีสิทธิ์ Command Prompt — **สิทธิ์นี้เท่ากับ root บน firewall** จำกัด IP ที่เรียก API ให้เหลือเฉพาะเซิร์ฟเวอร์ MCP
 - `pf_captive_portal_page_set`: source=login สร้างหน้า error จากหน้า login และขึ้นข้อความเฉพาะตอนกรอกรหัสผิด · หน้าเดิมสำรองไว้ที่ `/conf/mcp-portal-<zone>-<หน้า>.b64` กลับด้วย source=restore (หรือ Diagnostics › Backup & Restore › Config History)
 - `pf_captive_portal_auth_set`: สลับ radmac / authserver — ไม่ยอมเปิด radmac ถ้าหน้า error ไม่มีช่องล็อกอิน
-- ทดสอบกับ pfSense จำลองแล้ว ยังไม่ได้ทดสอบกับเครื่องจริง
+- ทดสอบกับ pfSense 2.8.1 จริงแล้ว (2026-12-14): อ่านค่า, session, หน้า login/error และ page_set source=login · auth_set และ source=restore ทดสอบกับระบบจำลองเท่านั้น
 
 ## ปัญหาที่รู้แล้ว / ต้องแก้ก่อนใช้งานจริง
 - [ ] **ทดสอบกับ pfSense จริง** ด้วย key สิทธิ์อ่านก่อน — ตรวจว่า path และรูปแบบ `data` ตรงกับเวอร์ชัน pfrest ที่ติดตั้ง
