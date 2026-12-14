@@ -128,6 +128,7 @@ sudo ./deploy/install-debian.sh
 2. ตั้งงานทุกนาทีด้วยบัญชีเว็บเซิร์ฟเวอร์: `* * * * * www-data php /var/www/mcp-infra/bin/guest-pass.php --loop`
 3. pfSense › Services › Captive Portal › (zone) › Authentication Method = **Use RADIUS MAC Authentication**, เลือก RADIUS server เดิม, ใส่ **RADIUS MAC Secret**,
    เปิด **Login page Fallback** (สำคัญ: ไม่เปิด = ผู้ใช้ปกติล็อกอินไม่ได้) และไม่ติ๊ก Disable MAC filtering · ใช้ได้เฉพาะ zone ที่ล็อกอินด้วย RADIUS
+   · ถ้าใช้หน้าล็อกอินที่ทำเอง ต้องอัปโหลดหน้าเดียวกันเป็น **Auth error page contents** ด้วย เพราะ pfSense แสดงหน้า error (ไม่ใช่ Portal page) เมื่อ MAC ไม่ผ่าน
 4. ตรวจด้วย `radius_guest_pass_status` · ปล่อยเครื่องเดียวด้วย `radius_guest_pass_add`
 
 เลิกใช้: ปิดโปรไฟล์จากหน้าเดียวกันหรือ `radius_guest_pass_set` — MAC ของโปรไฟล์ถูกลบจาก RADIUS ทันที การตั้งค่ายังอยู่ เปิดใหม่ได้ ไม่ต้องแก้ cron หรือ pfSense

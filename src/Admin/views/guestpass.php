@@ -103,6 +103,7 @@ $p = $edit !== null ? ($o['profiles'][$edit] ?? GuestPass::PROFILE) : null;
     <li>RADIUS MAC Secret: <details><summary>แสดง secret</summary><code><?= h($o['secret']) ?></code></details></li>
     <li>MAC Address Format = <b><?= h(GuestPass::FORMATS[$o['mac_format']]) ?></b></li>
     <li>เปิด <b>Login page Fallback</b> — ถ้าไม่เปิด ผู้ใช้ปกติจะไม่มีหน้าล็อกอิน</li>
+    <li><b>ถ้าใช้หน้าล็อกอินที่ทำเอง:</b> เมื่อ MAC ไม่ผ่าน pfSense จะแสดง <b>Auth error page</b> ไม่ใช่ Portal page — หน้านี้จึงต้องมีฟอร์มล็อกอินด้วย วิธีง่ายสุดคือดาวน์โหลด Current Portal Page แล้วอัปโหลดไฟล์เดียวกันที่ช่อง Auth error page contents ไม่อย่างนั้นผู้ใช้ปกติจะวนอยู่ที่หน้าแจ้งข้อผิดพลาด</li>
     <li>ช่อง <b>Disable MAC filtering</b> ต้องไม่ติ๊ก (pfSense ไม่ให้ใช้ร่วมกัน) และแนะนำให้ติ๊ก <b>Session timeout</b> (Use RADIUS Session-Timeout) เพื่อให้แขกหลุดเองเมื่อหมดอายุ</li>
   </ol>
   <p class="help">เมื่อปิดทุกโปรไฟล์ ไม่ต้องแก้ pfSense กลับ: MAC จะไม่พบใน RADIUS และทุกคนเจอหน้าล็อกอินตามเดิม</p>
