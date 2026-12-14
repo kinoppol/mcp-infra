@@ -11,6 +11,7 @@ use Mcp\{Config, HttpClient};
 final class Pfsense
 {
     use PfsenseExtra;
+    use PfsensePortal;
 
     /** @var array<string, HttpClient> */
     private array $http = [];
@@ -125,7 +126,7 @@ final class Pfsense
                  $this->api($h)->request('POST', '/firewall/apply');
                  return ['host' => $h, 'result' => $r['data'] ?? $r];
              }],
-        ], $this->moreTools($one, $all), $this->extraTools($one, $all));
+        ], $this->moreTools($one, $all), $this->extraTools($one, $all), $this->portalTools($one));
     }
 
     /** หา alias ตามชื่อ */
