@@ -111,6 +111,65 @@ final class Omada
         return 'Open API ✔ · site ' . count($sites) . ' · อุปกรณ์ ' . $dev . ($off ? " (ออฟไลน์ $off)" : '');
     }
 
+    // ---------------------------------------------------------------- ผังเครือข่าย (หน้า admin › ผังเครือข่าย)
+    /** @return list<array{ref:string,name:string}> */
+    public function topologySites(string $c): array
+    {
+        if (!isset($this->hosts[$c])) throw new \InvalidArgumentException("ไม่พบ Omada controller \"$c\"");
+        return $this->layoutSites($c);
+    }
+
+    /**
+     * อุปกรณ์ของ site เดียว รูปแบบเดียวกับ Unifi::topologySite() — ต่อกันด้วย uplinkDeviceMac
+     * Open API ไม่ให้อัตรารับ/ส่งของ uplink จึงเป็น 0 (เส้นไม่มีตัวเลขปริมาณข้อมูล)
+     */
+    public function topologySite(string $c, string $siteId, string $name): array
+    {
+        if (!isset($this->hosts[$c])) throw new \InvalidArgumentException("ไม่พบ Omada controller \"$c\"");
+        $s = '/sites/' . rawurlencode($siteId);
+        $sta = [];
+        try {
+            foreach ($this->list($c, "$s/clients") as $x) {
+                if (empty($x['wireless']) || empty($x['apMac'])) continue;
+                $sta[self::key((string)$x['apMac'])][] = ['name' => (string)(($x['name'] ?? '') ?: ($x['hostName'] ?? '') ?: ($x['mac'] ?? '')), 'ip' => (string)($x['ip'] ?? ''),
+                    'ssid' => (string)($x['ssid'] ?? ''), 'band' => [0 => '2.4G', 1 => '5G', 2 => '5G', 3 => '6G'][(int)($x['radioId'] ?? -1)] ?? '',
+                    'signal' => isset($x['rssi']) && is_numeric($x['rssi']) ? (int)$x['rssi'] : null];
+            }
+        } catch (\Throwable) {}
+        $devs = [];
+        foreach ($this->list($c, "$s/devices") as $d) {
+            $d = (array)$d;
+            $mac = self::key((string)($d['mac'] ?? ''));
+            $type = strtolower((string)($d['type'] ?? ''));
+            $model = (string)(($d['modelName'] ?? '') ?: ($d['model'] ?? ''));
+            $on = self::online($d);
+            $up = self::key((string)($d['uplinkDeviceMac'] ?? ''));
+            $devs[] = [
+                'mac' => $mac, 'name' => (string)(($d['name'] ?? '') ?: $model ?: $mac), 'kind' => match ($type) { 'ap' => 'ap', 'switch' => 'switch', 'gateway' => 'gateway', default => 'other' },
+                'model' => $model, 'model_name' => $model, 'ip' => (string)($d['ip'] ?? ''),
+                'cap' => $type === 'ap' ? $this->apCap($model) : null,
+                'online' => $on, 'clients' => (int)($d['clientNum'] ?? count($sta[$mac] ?? [])), 'version' => (string)(($d['firmwareVersion'] ?? '') ?: ($d['version'] ?? '')),
+                'uptime' => $on ? (int)(self::upSecs($d['uptimeLong'] ?? $d['uptime'] ?? null) ?? 0) : 0, 'last_seen' => self::secs($d['lastSeen'] ?? 0),
+                'client_list' => $sta[$mac] ?? [], 'ports_up' => 0, 'ports' => 0,
+                'uplink' => ['mac' => preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/', $up) ? $up : '', 'port' => (int)($d['uplinkDevicePort'] ?? 0),
+                    'wireless' => !empty($d['wirelessLinked']) || !empty($d['wirelessUplink']) || strtolower((string)($d['uplinkDeviceType'] ?? '')) === 'ap',
+                    'speed' => 0, 'tx_bps' => 0, 'rx_bps' => 0],
+            ];
+        }
+        return ['name' => $name, 'ref' => $siteId, 'devices' => $devs];
+    }
+
+    /** จำนวนผู้ใช้ที่แนะนำต่อ AP — ตั้งเองได้ใน OMADA_AP_CAPACITY ['EAP650' => 80] ไม่งั้นเดาจากรุ่น */
+    private function apCap(string $model): int
+    {
+        foreach ((array)$this->c->get('OMADA_AP_CAPACITY', []) as $k => $v) if ((int)$v > 0 && stripos($model, (string)$k) === 0) return (int)$v;
+        return match (true) {
+            (bool)preg_match('/^EAP7\d\d/i', $model) => 120,
+            (bool)preg_match('/^EAP6\d\d/i', $model) => 70,
+            default => 40,
+        };
+    }
+
     private static function online(array $d): bool
     {
         // 0 = disconnected, 1 = connected, 2 = pending, 3 = heartbeat missed, 4 = isolated

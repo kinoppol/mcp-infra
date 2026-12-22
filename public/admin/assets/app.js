@@ -450,11 +450,11 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') document.bod
     document.querySelector('[data-topo-tabslot]').replaceChildren();
     root.innerHTML = bad.length
       ? '<div class="card errtext">ดึงข้อมูลผังเครือข่ายไม่ได้: ' + esc(bad.map(s => s.label + ' — ' + s.error).join(' · ')) + '</div>'
-      : '<div class="card muted">ยังไม่มีอุปกรณ์ที่ให้ข้อมูล topology ได้ (รองรับ UniFi, MikroTik, pfSense) — เพิ่มที่แท็บ อุปกรณ์เครือข่าย</div>';
+      : '<div class="card muted">ยังไม่มีอุปกรณ์ที่ให้ข้อมูล topology ได้ (รองรับ UniFi, Omada, MikroTik, pfSense) — เพิ่มที่แท็บ อุปกรณ์เครือข่าย</div>';
   }
   function summarize(r) {
     const warn = r.errors.length, stale = r.sources.filter(s => s.fails && !r.errors.some(e => e.startsWith(s.label + ':')));
-    const names = l => l.slice(0, 2).map(s => s.label.replace(/^(UniFi|MikroTik|pfSense) /, '')).join(', ') + (l.length > 2 ? ` +${l.length - 2}` : '');
+    const names = l => l.slice(0, 2).map(s => s.label.replace(/^(UniFi|Omada|MikroTik|pfSense) /, '')).join(', ') + (l.length > 2 ? ` +${l.length - 2}` : '');
     statusBase = (r.at ? 'อัปเดต ' + tm(r.at) : 'ยังไม่มีข้อมูล') + (warn ? ' · ⚠ ดึงไม่ได้ ' + warn + ' เครื่อง' : '') + (stale.length ? ' · ใช้ข้อมูลเดิม: ' + names(stale) : '');
     status.title = r.sources.filter(s => s.fails).map(s => `${s.label}: ${s.error} (พลาดติดกัน ${s.fails} รอบ` + (s.at ? ` · ข้อมูลล่าสุด ${tm(s.at)})` : ')')).join('\n');
     status.className = 'small ' + (warn ? 'errtext' : 'muted');

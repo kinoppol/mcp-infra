@@ -42,7 +42,7 @@ controller รุ่นนี้ไม่รองรับ `GET rest/device/{id
 เอกสารเพิ่มเติม: [docs/pfsense.md](docs/pfsense.md) (pfSense) · [docs/mikrotik.md](docs/mikrotik.md) (MikroTik) · [docs/TODO-omada.md](docs/TODO-omada.md) (TP-Link Omada) · [docs/TODO-unifi.md](docs/TODO-unifi.md) (UniFi)
 
 **pfSense / MikroTik / Omada / UniFi หลายเครื่อง:** เพิ่มที่หน้า admin › อุปกรณ์เครือข่าย — tool ใช้พารามิเตอร์ `host` (pfSense), `router` (MikroTik), `controller` (Omada), `console` (UniFi)
-tool อ่านของ UniFi, MikroTik และ pfSense ทดสอบกับอุปกรณ์จริงแล้ว · **tool แก้ไขชุดใหม่ (`*Extra.php`) และ tool แก้ไขของ Omada ทดสอบกับ controller จำลองเท่านั้น** — ลองกับอุปกรณ์ตัวเดียวก่อน · controller Omada รุ่นเก่ามี API ไม่ครบ ให้เรียก `omada_api_check` ก่อน · tool แก้ไขหลายตัวแสดง **แผนจริง** (จาก → เป็น) เมื่อเรียกโดยไม่ส่ง `confirm`
+tool อ่านของ UniFi, MikroTik และ pfSense ทดสอบกับอุปกรณ์จริงแล้ว · **หน้า admin › ผังเครือข่ายแสดง site ของ Omada ด้วยแล้ว** (ต่อกันด้วย uplink MAC, ยังไม่มีตัวเลขปริมาณข้อมูลบนเส้นเพราะ Open API ไม่ให้ · ทดสอบกับ controller จำลองเท่านั้น) · **tool แก้ไขชุดใหม่ (`*Extra.php`) และ tool แก้ไขของ Omada ทดสอบกับ controller จำลองเท่านั้น** — ลองกับอุปกรณ์ตัวเดียวก่อน · controller Omada รุ่นเก่ามี API ไม่ครบ ให้เรียก `omada_api_check` ก่อน · tool แก้ไขหลายตัวแสดง **แผนจริง** (จาก → เป็น) เมื่อเรียกโดยไม่ส่ง `confirm`
 
 **Proxmox หลายเครื่อง:** เพิ่มได้ที่หน้า admin > Proxmox (เก็บใน `PVE_HOSTS` ของ config.php) ทุก tool `pve_*` มีพารามิเตอร์ `host`
 — `pve_nodes` / `pve_list_guests` ไม่ระบุ host = ดึงจากทุกเครื่อง, tool ที่ระบุ VM ต้องระบุ host เมื่อมีมากกว่าหนึ่งเครื่อง

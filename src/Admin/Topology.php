@@ -3,13 +3,14 @@ namespace Mcp\Admin;
 
 use Mcp\Config;
 use Mcp\Tools\Mikrotik;
+use Mcp\Tools\Omada;
 use Mcp\Tools\Pfsense;
 use Mcp\Tools\Unifi;
 
 /**
  * รวมข้อมูลผังเครือข่ายจากทุกอุปกรณ์ที่เชื่อมต่อ แล้วแยกเป็น site
  *
- * - UniFi: site ตาม controller, ต่อกันด้วย uplink MAC (ข้อมูลจริงจาก controller)
+ * - UniFi / Omada: site ตาม controller, ต่อกันด้วย uplink MAC (ข้อมูลจริงจาก controller)
  * - pfSense / MikroTik: จัดเข้า site ที่มี MAC อุปกรณ์ UniFi อยู่ใน ARP/bridge table มากที่สุด
  *   ถ้าไม่พบ ใช้ชื่อเครื่องที่มีชื่อ site อยู่ (เช่น mikrotik-site2 → Site2) ไม่งั้นแยกเป็น site ของตัวเอง
  * - อุปกรณ์ UniFi ที่หาอุปกรณ์แม่ไม่เจอ (ต่อผ่านสวิตช์ที่ไม่ใช่ UniFi) จะโยงเข้า gateway ของ site แบบ "อนุมาน" (เส้นประ)
@@ -29,26 +30,26 @@ final class Topology
     public static function sources(Config $cfg, callable $allowed): array
     {
         $out = [];
-        // UniFi: แยกทีละ site (console ที่มีหลาย site จะได้ทยอยแสดง) — รายชื่อ site เก็บใน cache 10 นาที
-        $uni = Unifi::hosts($cfg);
-        if ($uni) {
-            $cache = self::load($cfg);
-            foreach (array_keys($uni) as $con) {
-                if (!$allowed('unifi', (string)$con)) continue;
-                $list = $cache["sites:unifi:$con"] ?? null;
+        // UniFi / Omada: แยกทีละ site (controller ที่มีหลาย site จะได้ทยอยแสดง) — รายชื่อ site เก็บใน cache 10 นาที
+        $cache = null;
+        foreach (['unifi' => [Unifi::hosts($cfg), 'UniFi', fn() => new Unifi($cfg)], 'omada' => [Omada::hosts($cfg), 'Omada', fn() => new Omada($cfg)]] as $t => [$hosts, $label, $make]) {
+            foreach (array_keys($hosts) as $con) {
+                if (!$allowed($t, (string)$con)) continue;
+                $cache ??= self::load($cfg);
+                $list = $cache["sites:$t:$con"] ?? null;
                 if (!$list || time() - (int)($list['at'] ?? 0) > 600) {
                     try {
-                        $sites = (new Unifi($cfg))->topologySites((string)$con);
-                        self::store($cfg, "sites:unifi:$con", fn($e) => ['at' => time(), 'sites' => $sites]);
+                        $sites = $make()->topologySites((string)$con);
+                        self::store($cfg, "sites:$t:$con", fn($e) => ['at' => time(), 'sites' => $sites]);
                         $list = ['sites' => $sites];
                     } catch (\Throwable) {
-                        // ใช้รายชื่อเดิม (ถ้าไม่มีเลยดึงทั้ง console ในครั้งเดียว) — จดเวลาไว้ ไม่ให้ทุกคำขอลองใหม่จนช้า
+                        // ใช้รายชื่อเดิม (ถ้าไม่มีเลยดึงทั้ง controller ในครั้งเดียว) — จดเวลาไว้ ไม่ให้ทุกคำขอลองใหม่จนช้า
                         $old = $list['sites'] ?? [];
-                        self::store($cfg, "sites:unifi:$con", fn($e) => ['at' => time() - 480, 'sites' => $old]);
+                        self::store($cfg, "sites:$t:$con", fn($e) => ['at' => time() - 480, 'sites' => $old]);
                     }
                 }
-                if (!empty($list['sites'])) foreach ($list['sites'] as $si) $out[] = ['id' => "unifi:$con:{$si['ref']}", 'label' => "UniFi $con · {$si['name']}", 'site' => "unifi:$con:{$si['ref']}", 'name' => $si['name']];
-                else $out[] = ['id' => "unifi:$con", 'label' => "UniFi $con"];
+                if (!empty($list['sites'])) foreach ($list['sites'] as $si) $out[] = ['id' => "$t:$con:{$si['ref']}", 'label' => "$label $con · {$si['name']}", 'site' => "$t:$con:{$si['ref']}", 'name' => $si['name']];
+                else $out[] = ['id' => "$t:$con", 'label' => "$label $con"];
             }
         }
         foreach (['mikrotik' => [Mikrotik::hosts($cfg), 'MikroTik'], 'pfsense' => [Pfsense::hosts($cfg), 'pfSense']] as $t => [$hosts, $label]) {
@@ -65,7 +66,8 @@ final class Topology
     {
         [$t, $n] = explode(':', $id, 2) + ['', ''];
         try {
-            $part = match ($t) { 'unifi' => str_contains($n, ':') ? self::fetchUnifi($cfg, ...explode(':', $n, 2)) : self::fetchUnifi($cfg, $n), 'mikrotik' => self::fetchMikrotik($cfg, $n), 'pfsense' => self::fetchPfsense($cfg, $n),
+            $part = match ($t) { 'unifi' => str_contains($n, ':') ? self::fetchUnifi($cfg, ...explode(':', $n, 2)) : self::fetchUnifi($cfg, $n),
+                'omada' => str_contains($n, ':') ? self::fetchOmada($cfg, ...explode(':', $n, 2)) : self::fetchOmada($cfg, $n), 'mikrotik' => self::fetchMikrotik($cfg, $n), 'pfsense' => self::fetchPfsense($cfg, $n),
                 default => throw new \InvalidArgumentException("ไม่รู้จักอุปกรณ์ $id") };
             self::store($cfg, $id, fn($e) => ['part' => $part, 'at' => time(), 'fails' => 0, 'error' => '']);
             return ['ok' => true, 'error' => ''];
@@ -90,7 +92,7 @@ final class Topology
                 if (!empty($e['fails'])) $part['stale'] = ['at' => (int)($e['at'] ?? 0), 'error' => (string)($e['error'] ?? ''), 'fails' => (int)$e['fails']];
                 $parts[$src['id']] = $part;
             }
-            elseif (!empty($e['fails']) && !str_starts_with($src['id'], 'unifi:')) {
+            elseif (!empty($e['fails']) && !str_starts_with($src['id'], 'unifi:') && !str_starts_with($src['id'], 'omada:')) {
                 // gateway ที่ยังไม่เคยดึงได้เลย → แสดงเป็นกล่องออฟไลน์
                 [$t, $n] = explode(':', $src['id'], 2);
                 $parts[$src['id']] = ['type' => 'gw', 'g' => ['id' => ($t === 'mikrotik' ? 'mt:' : 'pf:') . $n, 'name' => $n, 'label' => $t === 'mikrotik' ? 'MikroTik' : 'pfSense', 'down' => (string)$e['error']]];
@@ -159,6 +161,35 @@ final class Topology
         return ['type' => 'unifi', 'sites' => $sites];
     }
 
+    /** Omada: รูปแบบเดียวกับ UniFi (merge ใช้ต่อกันด้วย MAC และจัด gateway pfSense/MikroTik เข้า site ได้เหมือนกัน) */
+    private static function fetchOmada(Config $cfg, string $con, ?string $ref = null): array
+    {
+        $o = new Omada($cfg);
+        if ($ref !== null) {
+            $name = $ref;
+            foreach (self::load($cfg)["sites:omada:$con"]['sites'] ?? [] as $si) if ($si['ref'] === $ref) $name = $si['name'];
+            $list = [$o->topologySite($con, $ref, $name)];
+        } else $list = array_map(fn($si) => $o->topologySite($con, $si['ref'], $si['name']), $o->topologySites($con));
+        $sites = [];
+        foreach ($list as $s) {
+            $key = 'omada:' . $con . ':' . $s['ref'];
+            $nodes = [];
+            foreach ($s['devices'] as $d) {
+                if ($d['mac'] === '') continue;
+                $nodes[$d['mac']] = [
+                    'id' => $d['mac'], 'name' => $d['name'], 'kind' => $d['kind'], 'source' => 'Omada', 'model' => $d['model'], 'ip' => $d['ip'],
+                    'online' => $d['online'], 'clients' => $d['clients'], 'cap' => $d['cap'], 'client_list' => $d['client_list'], 'parent' => $d['uplink']['mac'] ?: null,
+                    'link' => ['port' => $d['uplink']['port'], 'speed' => 0, 'wireless' => $d['uplink']['wireless'], 'tx_bps' => 0, 'rx_bps' => 0, 'inferred' => false],
+                    'info' => array_filter(['เฟิร์มแวร์' => $d['version'], 'ต่อขึ้นที่พอร์ต' => $d['uplink']['port'] ?: '',
+                        'ออนไลน์มา' => $d['online'] && $d['uptime'] ? self::ago($d['uptime']) : '',
+                        'เห็นล่าสุด' => !$d['online'] && $d['last_seen'] ? date('Y-m-d H:i', $d['last_seen']) : '']),
+                ];
+            }
+            $sites[$key] = ['key' => $key, 'name' => $s['name'], 'source' => "Omada · $con", 'nodes' => $nodes, 'notes' => []];
+        }
+        return ['type' => 'unifi', 'sites' => $sites];
+    }
+
     private static function fetchMikrotik(Config $cfg, string $n): array
     {
         $t = (new Mikrotik($cfg))->topology($n);
@@ -221,8 +252,8 @@ final class Topology
         foreach ($sites as $k => &$s) {
             $gwIds = array_keys(array_filter($s['nodes'], fn($n) => $n['kind'] === 'gateway'));
             $byMac = [];
-            foreach ($gwIds as $gid) foreach ($s['nodes'][$gid]['macs'] as $mac) $byMac[$mac] = $gid;
-            usort($gwIds, fn($a, $b) => (int)$s['nodes'][$b]['arp'] <=> (int)$s['nodes'][$a]['arp']);   // gateway ที่มีหลักฐาน ARP ก่อน
+            foreach ($gwIds as $gid) foreach ($s['nodes'][$gid]['macs'] ?? [] as $mac) $byMac[$mac] = $gid;
+            usort($gwIds, fn($a, $b) => (int)($s['nodes'][$b]['arp'] ?? 0) <=> (int)($s['nodes'][$a]['arp'] ?? 0));   // gateway ที่มีหลักฐาน ARP ก่อน
             $orphans = 0;
             foreach ($s['nodes'] as $id => &$n) {
                 if (in_array($n['kind'], ['internet', 'gateway'], true) || $n['parent'] === null && !$gwIds) continue;
