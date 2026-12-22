@@ -838,12 +838,13 @@ final class Unifi
                  $grows = $this->apGroupRows($c, $ref, $gerr);
                  $byAp = self::groupsByAp($grows);
                  $wlans = $this->ls($c, $ref, '/rest/wlanconf');
-                 $aps = array_map(function ($d) use ($byAp, $wlans) {
+                 try { $offG = $this->wlanGroupInfo($c, $ref)[1]; } catch (\Throwable) { $offG = null; }
+                 $aps = array_map(function ($d) use ($byAp, $wlans, $offG) {
                      $v = self::radioView($d);
                      $v['ap_groups'] = $byAp[str_replace(':', '', strtolower((string)($d['mac'] ?? '')))] ?? [];
                      foreach ((array)($d['radio_table'] ?? []) as $x) {
                          $b = self::bandKey((string)($x['radio'] ?? ''));
-                         if (isset($v['radios'][$b])) $v['radios'][$b]['enabled'] = self::bandOverrideState($d, (string)$x['radio'], $wlans);
+                         if (isset($v['radios'][$b])) $v['radios'][$b]['enabled'] = self::bandState($d, (string)$x['radio'], $wlans, $offG);
                      }
                      $v['uplink'] = (string)($d['uplink']['type'] ?? '') === 'wireless' ? 'mesh (ไร้สาย)' : 'สาย';
                      return $v;
