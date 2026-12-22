@@ -24,6 +24,12 @@ trait OmadaRf
      * รูปแบบเดียวกับ Unifi::apLayoutInfo() · seen = BSSID ที่ AP ของ Omada ได้ยิน (ไว้จับคู่กับ AP ยี่ห้ออื่น)
      * @return array{aps:array<string,array>,seen:list<array{by:string,bssid:string,band:string,signal:int}>}
      */
+    /** apLayoutInfo ด้วยชื่อ site (ใช้ใน wifi_rf_overview) */
+    public function layoutBySiteName(string $c, string $site): array
+    {
+        return $this->apLayoutInfo($c, $this->siteId($c, ['site' => $site]));
+    }
+
     public function apLayoutInfo(string $c, string $siteId): array
     {
         if (!isset($this->hosts[$c])) throw new \InvalidArgumentException("ไม่พบ Omada controller \"$c\"");
@@ -79,7 +85,8 @@ trait OmadaRf
             $tx = $known ? (int)$w['txPower'] : ($mode === 'custom' && (int)($r['txPower'] ?? 0) > 0 ? (int)$r['txPower'] : max(1, $max - (['medium' => 5, 'low' => 11][$mode] ?? 0)));
             $full = $known && $mode === 'high';   // ตั้งไว้สูงสุดอยู่แล้ว ค่าที่รายงานคือค่าสูงสุดจริง
             $out[$band] = ['channel' => $ch, 'width' => $width, 'block' => $band === '5g' ? Unifi::chBlock($ch, $width) : [$ch],
-                'tx' => $tx, 'tx_max' => $full ? $tx : max($max, $tx), 'tx_max_est' => !$full, 'tx_mode' => $mode, 'tx_est' => !$known, 'gain' => $spec[$i + 2] ?: 3];
+                'tx' => $tx, 'tx_max' => $full ? $tx : max($max, $tx), 'tx_max_est' => !$full, 'tx_mode' => $mode, 'tx_est' => !$known, 'gain' => $spec[$i + 2] ?: 3]
+                + (isset($w['txUtil']) || isset($w['rxUtil']) || isset($w['interUtil']) ? ['util' => (int)min(100, (float)($w['txUtil'] ?? 0) + (float)($w['rxUtil'] ?? 0) + (float)($w['interUtil'] ?? 0))] : []);
         }
         return $out;
     }

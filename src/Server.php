@@ -74,7 +74,7 @@ final class Server
     /** tool นี้ใช้ได้ไหมเมื่อมีเครื่องตาม $have */
     private static function toolAllowed(string $name, array $have): bool
     {
-        if ($name === 'wifi_find_client') return (bool)($have['omada'] || $have['unifi']);
+        if ($name === 'wifi_find_client' || $name === 'wifi_rf_overview') return (bool)($have['omada'] || $have['unifi']);
         if ($name === 'diagnose_user') return (bool)$have['radius'];   // เริ่มจากบัญชีใน RADIUS
         foreach (self::DEVICE_TYPES as $t => [, $prefix]) if (str_starts_with($name, $prefix)) return (bool)$have[$t];
         return true;   // tool วินิจฉัยรวม ใช้เฉพาะระบบที่เข้าถึงได้อยู่แล้ว

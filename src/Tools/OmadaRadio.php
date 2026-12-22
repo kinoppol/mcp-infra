@@ -43,7 +43,7 @@ trait OmadaRadio
                  'channel_2g' => ['string', 'ช่อง 2.4 GHz (1, 6, 11 หรือ auto)', false], 'channel_5g' => ['string', 'ช่อง 5 GHz หรือ auto', false],
                  'width_2g' => ['string', '20, 40 หรือ auto', false], 'width_5g' => ['string', '20, 40, 80, 160 หรือ auto', false],
                  'tx_power_2g' => ['string', 'low, medium, high, auto หรือ dBm เช่น 14', false], 'tx_power_5g' => ['string', 'low, medium, high, auto หรือ dBm เช่น 20', false],
-                 'enabled_2g' => ['boolean', 'false = ปิดคลื่น 2.4 GHz', false], 'enabled_5g' => ['boolean', 'false = ปิดคลื่น 5 GHz', false]],
+                 'enabled_2g' => ['boolean', 'false = ปิดคลื่น 2.4 GHz (แผนเตือน client ที่อยู่บนคลื่นนั้นและ AP ที่จะไม่เหลือคลื่นไหนเปิด)', false], 'enabled_5g' => ['boolean', 'false = ปิดคลื่น 5 GHz', false]],
              'preview' => fn($a) => $this->radioApply($a, false),
              'fn' => fn($a) => $this->radioApply($a, true)],
             ['name' => 'omada_ap_wlan_group_set', 'write' => true, 'description' => 'ย้าย AP Omada ไปใช้ WLAN group อื่น (ชุด SSID ที่ AP ปล่อย) — ดูกลุ่มปัจจุบันจาก omada_radio_settings และ SSID ในกลุ่มจาก omada_wlans · client บน AP นั้นหลุดชั่วครู่',
@@ -211,6 +211,18 @@ trait OmadaRadio
             if (($a["{$p}_$b"] ?? '') !== '' && empty($has[$b])) throw new \InvalidArgumentException("AP นี้ไม่มีคลื่น $b");
         }
         $out = ['controller' => $c, 'ap' => $d['name'] ?? $mac, 'mac' => $mac, 'changes' => $changes ?: ['(ไม่มีอะไรเปลี่ยน)']];
+        // ปิดคลื่น: เตือน client ที่ยังอยู่บนคลื่นนั้น และ AP ที่จะไม่เหลือคลื่นไหนเปิด
+        $warn = []; $offNow = [];
+        foreach ($body + $cfg as $k => $r) if (isset(self::RADIO[$k]) && is_array($r)) $offNow[self::RADIO[$k][0]] = (($body[$k] ?? $r)['radioEnable'] ?? true) === false;
+        foreach (['2g' => 0, '5g' => 1] as $b => $rid) {
+            if (!isset($a["enabled_$b"]) || $a["enabled_$b"] === '' || filter_var($a["enabled_$b"], FILTER_VALIDATE_BOOL) || !str_contains(implode(' ', $changes), "$b enabled")) continue;
+            try {
+                $cl = array_values(array_filter($this->list($c, "$s/clients"), fn($x) => self::key((string)($x['apMac'] ?? '')) === self::key($mac) && (int)($x['radioId'] ?? -1) === $rid));
+                if ($cl) $warn[] = "มี client บน $b อยู่ " . count($cl) . ' เครื่อง จะหลุดและต้องย้ายไปคลื่น/AP อื่น: ' . implode(', ', array_slice(array_map(fn($x) => (string)(($x['name'] ?? '') ?: ($x['hostName'] ?? '') ?: ($x['mac'] ?? '?')), $cl), 0, 25));
+            } catch (\Throwable) { $warn[] = "อ่านรายชื่อ client บน $b ไม่ได้ — ตรวจเองก่อนปิด"; }
+        }
+        if ($offNow && !in_array(false, $offNow, true)) $warn[] = count($offNow) === 1 ? 'AP รุ่นนี้มีคลื่นเดียว — ปิดแล้วเท่ากับปิด WiFi ทั้งเครื่อง' : 'ทุกคลื่นของ AP นี้จะถูกปิด — เท่ากับปิด WiFi ทั้งเครื่อง';
+        if ($warn) $out['warnings'] = $warn;
         if ($off) $out['offline'] = 'AP ออฟไลน์อยู่ ค่าจะถูกเก็บใน controller และส่งให้ AP เมื่อกลับมาออนไลน์ — ตรวจซ้ำด้วย omada_radio_settings หลังออนไลน์';
         if (!$apply) return $out + ['note' => 'แผนเท่านั้น ยังไม่ได้เปลี่ยน'];
         if (!$body) return $out;

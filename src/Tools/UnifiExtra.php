@@ -70,7 +70,8 @@ trait UnifiExtra
         if ($type === 'site') {
             $body['attrs'] = ['time', 'bytes', 'wlan_bytes', 'wan-tx_bytes', 'wan-rx_bytes', 'num_sta', 'wlan-num_sta', 'lan-num_sta'];
         } elseif ($type === 'ap') {
-            $body['attrs'] = ['time', 'bytes', 'tx_bytes', 'rx_bytes', 'num_sta'];
+            // ng-/na- = ต่อคลื่น — controller บางรุ่นไม่มี field เหล่านี้ใน report (จะไม่แสดง)
+            $body['attrs'] = ['time', 'bytes', 'tx_bytes', 'rx_bytes', 'num_sta', 'ng-num_sta', 'na-num_sta', 'ng-cu_total', 'na-cu_total', 'ng-tx_retries', 'na-tx_retries', 'ng-tx_packets', 'na-tx_packets'];
             $q = mb_strtolower(trim((string)($a['ap'] ?? '')));
             if ($q !== '') {
                 $macs = array_keys(array_filter($names, fn($n, $m) => str_contains(mb_strtolower($n), $q) || str_replace(':', '', $m) === preg_replace('/[^0-9a-f]/', '', $q), ARRAY_FILTER_USE_BOTH));
@@ -99,6 +100,11 @@ trait UnifiExtra
                 $m = strtolower((string)($r['ap'] ?? ''));
                 if (isset($body['macs']) && !in_array($m, $body['macs'], true)) continue;
                 $row +=['ap' => $names[$m] ?? $m, 'clients' => isset($r['num_sta']) ? (int)$r['num_sta'] : null, 'traffic_mb' => $mb($r['bytes'] ?? (($r['tx_bytes'] ?? 0) + ($r['rx_bytes'] ?? 0)))];
+                foreach (['ng' => '2g', 'na' => '5g'] as $rk => $bk) {
+                    if (isset($r["$rk-num_sta"])) $row["clients_$bk"] = (int)$r["$rk-num_sta"];
+                    if (isset($r["$rk-cu_total"])) $row["util_$bk"] = round((float)$r["$rk-cu_total"]);
+                    if (!empty($r["$rk-tx_packets"]) && isset($r["$rk-tx_retries"])) $row["tx_retries_pct_$bk"] = round($r["$rk-tx_retries"] * 100 / $r["$rk-tx_packets"], 1);
+                }
             } else {
                 $row += ['client' => (string)($r['user'] ?? ''), 'download_mb' => $mb($r['rx_bytes'] ?? 0), 'upload_mb' => $mb($r['tx_bytes'] ?? 0),
                     'signal_dbm' => isset($r['signal']) ? round((float)$r['signal']) : null];
@@ -296,7 +302,7 @@ trait UnifiExtra
                  return ['console' => $c, 'site' => $s, 'profiles' => array_map(fn($p) => array_filter(['name' => $p['name'] ?? '', 'forward' => $p['forward'] ?? null, 'poe_mode' => $p['poe_mode'] ?? null,
                      'native_network' => isset($p['native_networkconf_id']) ? ($nets[$p['native_networkconf_id']] ?? '') : null, 'speed' => $p['speed'] ?? null], fn($v) => $v !== null && $v !== ''), $this->ls($c, $ref, '/rest/portconf'))];
              }],
-            ['name' => 'unifi_ap_load', 'write' => false, 'description' => 'ภาระของ AP แต่ละตัว: จำนวน client ต่อคลื่น, channel utilization (%), satisfaction, ช่องที่ใช้จริง — ใช้หา AP ที่แน่น/ช่องชนกัน',
+            ['name' => 'unifi_ap_load', 'write' => false, 'description' => 'ภาระของ AP แต่ละตัว: จำนวน client ต่อคลื่น, channel utilization (%), satisfaction, ช่องที่ใช้จริง — ใช้หา AP ที่แน่น/ช่องชนกัน · util_total ไม่เคยน้อยกว่า util_self_tx + util_self_rx (controller บางรุ่นส่งค่าจากคนละรอบการวัด — util_total_raw คือค่าดิบ และมีธง util_inconsistent) · satisfaction: 0–100, -1 = controller ยังไม่มีข้อมูล (เช่น ไม่มี client), ไม่มี field = controller ไม่ส่งมา',
              'params' => $one + $site + ['ap_group' => ['string', 'ชื่อ AP group', false], 'name_contains' => ['string', 'ส่วนของชื่อ AP', false]],
              'fn' => function ($a) {
                  $c = $this->pick($a); [$ref, $s] = $this->siteRef($c, $a);
@@ -305,8 +311,11 @@ trait UnifiExtra
                      $r = [];
                      foreach ((array)($d['radio_table_stats'] ?? []) as $x) {
                          $band = array_search($x['radio'] ?? '', self::BAND, true) ?: ($x['radio'] ?? '?');
-                         $r[$band] = array_filter(['channel' => $x['channel'] ?? null, 'clients' => $x['num_sta'] ?? null, 'util_total' => $x['cu_total'] ?? null,
-                             'util_self_tx' => $x['cu_self_tx'] ?? null, 'util_self_rx' => $x['cu_self_rx'] ?? null, 'satisfaction' => $x['satisfaction'] ?? null], fn($v) => $v !== null);
+                         $tot = $x['cu_total'] ?? null; $self = (float)($x['cu_self_tx'] ?? 0) + (float)($x['cu_self_rx'] ?? 0);
+                         $bad = is_numeric($tot) && $self > (float)$tot + 1;
+                         $r[$band] = array_filter(['channel' => $x['channel'] ?? null, 'clients' => $x['num_sta'] ?? null, 'util_total' => $bad ? round(min(100, $self)) : $tot,
+                             'util_self_tx' => $x['cu_self_tx'] ?? null, 'util_self_rx' => $x['cu_self_rx'] ?? null, 'util_total_raw' => $bad ? $tot : null, 'util_inconsistent' => $bad ?: null,
+                             'satisfaction' => $x['satisfaction'] ?? null], fn($v) => $v !== null);
                      }
                      $rows[] = ['ap' => $d['name'] ?? $d['mac'], 'online' => (int)($d['state'] ?? 0) === 1, 'clients' => (int)($d['num_sta'] ?? 0), 'satisfaction' => $d['satisfaction'] ?? null, 'radios' => $r];
                  }
@@ -314,7 +323,7 @@ trait UnifiExtra
                  return ['console' => $c, 'site' => $s, 'aps' => $rows];
              }],
             ['name' => 'unifi_stats_history', 'write' => false,
-             'description' => 'สถิติการใช้งานย้อนหลังของ UniFi แยกตามช่วงเวลา (ทุก 5 นาที/รายชั่วโมง/รายวัน): จำนวน client และปริมาณ traffic ของทั้ง site, ราย AP หรือราย client — ใช้ตอบ "ช่วง 07–09 น. ใช้งานเป็นอย่างไร", ช่วงพีค, AP ไหนแน่นช่วงไหน · ย้อนได้ตาม Data Retention ของ controller (ปกติ 5minutes ≈ 1 วัน, hourly ≈ 7 วัน, daily ≈ 1 ปี)',
+             'description' => 'สถิติการใช้งานย้อนหลังของ UniFi แยกตามช่วงเวลา (ทุก 5 นาที/รายชั่วโมง/รายวัน): จำนวน client และปริมาณ traffic ของทั้ง site, ราย AP หรือราย client — ใช้ตอบ "ช่วง 07–09 น. ใช้งานเป็นอย่างไร", ช่วงพีค, AP ไหนแน่นช่วงไหน · type=ap พยายามขอค่าต่อคลื่น (clients_2g/5g, util_2g/5g, tx_retries_pct_2g/5g) ด้วย ถ้า controller ไม่มีจะไม่แสดง — ใช้ unifi_change_snapshot/compare แทนได้ · ย้อนได้ตาม Data Retention ของ controller (ปกติ 5minutes ≈ 1 วัน, hourly ≈ 7 วัน, daily ≈ 1 ปี)',
              'params' => $one + $site + [
                  'interval' => ['string', '5minutes | hourly | daily (ค่าเริ่มต้น hourly)', false],
                  'type' => ['string', 'site = ภาพรวม | ap = ราย AP | user = ราย client (ค่าเริ่มต้น site)', false],
@@ -324,26 +333,37 @@ trait UnifiExtra
                  'mac' => ['string', 'type=user: MAC ของ client (คั่นด้วย , ได้)', false],
                  'limit' => ['integer', 'จำนวนแถวสูงสุด (ค่าเริ่มต้น 500)', false]],
              'fn' => fn($a) => $this->statsHistory($a)],
-            ['name' => 'unifi_wifi_clients', 'write' => false, 'description' => 'client WiFi พร้อมคุณภาพสัญญาณ: AP, SSID, คลื่น/ช่อง, RSSI/signal, tx/rx rate, satisfaction — เรียงจากสัญญาณแย่สุด (หาเครื่องที่สัญญาณอ่อน/ต่อ AP ไกล)',
-             'params' => $one + $site + ['ap' => ['string', 'กรองตามชื่อ AP (บางส่วน)', false], 'ssid' => ['string', 'กรองตาม SSID', false], 'limit' => ['integer', 'จำนวนสูงสุด (ค่าเริ่มต้น 100)', false]],
+            ['name' => 'unifi_wifi_clients', 'write' => false, 'description' => 'client WiFi พร้อมคุณภาพสัญญาณ: AP, SSID, คลื่น/ช่อง, RSSI/signal, tx/rx rate, satisfaction (-1 = ยังไม่มีข้อมูล, ไม่มี field = controller ไม่ส่ง), wifi_gen, supports_5g/supports_6g (true = เห็นบนคลื่นนั้นจริง, ไม่มีค่า = ไม่รู้) — เรียงจากสัญญาณแย่สุด · ส่งทีละหน้า (limit สูงสุด 150 ต่อครั้ง ใช้ offset/next_offset ดูหน้าถัดไป) · history_hours > 0 = เติมคลื่น/AP ที่เคยต่อในช่วงนั้นจาก event log',
+             'params' => $one + $site + ['ap' => ['string', 'กรองตามชื่อ AP (บางส่วน)', false], 'ssid' => ['string', 'กรองตาม SSID', false], 'band' => ['string', 'กรองตามคลื่น 2g/5g/6g', false],
+                 'limit' => ['integer', 'จำนวนต่อหน้า (ค่าเริ่มต้น 100, สูงสุด 150)', false], 'offset' => ['integer', 'เริ่มที่แถวที่ (ค่าเริ่มต้น 0)', false],
+                 'history_hours' => ['integer', 'ดูประวัติคลื่น/AP ย้อนหลังกี่ชั่วโมง (0 = ไม่ดู, สูงสุด 168)', false]],
              'fn' => function ($a) {
                  $c = $this->pick($a); [$ref, $s] = $this->siteRef($c, $a);
                  $apn = [];
                  foreach ($this->ls($c, $ref, '/stat/device') as $d) $apn[strtolower((string)($d['mac'] ?? ''))] = $d['name'] ?? $d['mac'];
+                 [$hist, $herr] = $this->bandHistory($c, $ref, max(0, min(168, (int)($a['history_hours'] ?? 0))), $apn);
                  $rows = [];
                  foreach ($this->ls($c, $ref, '/stat/sta') as $x) {
                      if (!empty($x['is_wired'])) continue;
+                     if (!empty($a['band']) && self::bandKey((string)($x['radio'] ?? '')) !== $a['band']) continue;
+                     $cap = self::clientCaps($x, $hist[strtolower((string)($x['mac'] ?? ''))] ?? []);
+                     if (empty($a['history_hours'])) unset($cap['aps_seen']);
                      $r = ['client' => $x['name'] ?? $x['hostname'] ?? $x['mac'], 'mac' => $x['mac'] ?? '', 'ip' => $x['ip'] ?? '', 'ap' => $apn[strtolower((string)($x['ap_mac'] ?? ''))] ?? ($x['ap_mac'] ?? ''),
                          'ssid' => $x['essid'] ?? '', 'band' => ['ng' => '2g', 'na' => '5g', '6e' => '6g'][$x['radio'] ?? ''] ?? ($x['radio'] ?? ''), 'channel' => $x['channel'] ?? null,
                          'signal_dbm' => $x['signal'] ?? null, 'rssi' => $x['rssi'] ?? null, 'tx_rate_mbps' => isset($x['tx_rate']) ? round($x['tx_rate'] / 1000) : null,
-                         'rx_rate_mbps' => isset($x['rx_rate']) ? round($x['rx_rate'] / 1000) : null, 'satisfaction' => $x['satisfaction'] ?? null, 'proto' => $x['radio_proto'] ?? null];
-                     if (!empty($a['ap']) && !str_contains(mb_strtolower((string)$r['ap']), mb_strtolower((string)$a['ap']))) continue;
-                     if (!empty($a['ssid']) && strcasecmp((string)$r['ssid'], (string)$a['ssid']) !== 0) continue;
+                         'rx_rate_mbps' => isset($x['rx_rate']) ? round($x['rx_rate'] / 1000) : null, 'satisfaction' => $x['satisfaction'] ?? null, 'proto' => $x['radio_proto'] ?? null] + $cap;
+                     $r = array_filter($r, fn($v) => $v !== null && $v !== [] && $v !== '');   // ผลเล็กลง — หน้าใหญ่เคยทำให้ได้ HTTP 503
+                     if (!empty($a['ap']) && !str_contains(mb_strtolower((string)($r['ap'] ?? '')), mb_strtolower((string)$a['ap']))) continue;
+                     if (!empty($a['ssid']) && strcasecmp((string)($r['ssid'] ?? ''), (string)$a['ssid']) !== 0) continue;
                      $rows[] = $r;
                  }
                  usort($rows, fn($x, $y) => ($x['signal_dbm'] ?? 0) <=> ($y['signal_dbm'] ?? 0));
                  $weak = count(array_filter($rows, fn($r) => ($r['signal_dbm'] ?? 0) < -75));
-                 return ['console' => $c, 'site' => $s, 'total' => count($rows), 'weak_below_-75dbm' => $weak, 'clients' => array_slice($rows, 0, max(1, min(1000, (int)($a['limit'] ?? 100))))];
+                 $lim = max(1, min(150, (int)($a['limit'] ?? 100))); $off = max(0, (int)($a['offset'] ?? 0));
+                 $bands = []; foreach ($rows as $r) if (isset($r['band'])) $bands[$r['band']] = ($bands[$r['band']] ?? 0) + 1;
+                 return ['console' => $c, 'site' => $s, 'total' => count($rows), 'per_band' => $bands, 'weak_below_-75dbm' => $weak, 'offset' => $off]
+                     + ($off + $lim < count($rows) ? ['next_offset' => $off + $lim] : []) + ($herr ? ['history_error' => $herr] : [])
+                     + ['clients' => array_slice($rows, $off, $lim)];
              }],
             ['name' => 'unifi_blocked_clients', 'write' => false, 'description' => 'client ที่ถูกบล็อกใน site UniFi',
              'params' => $one + $site,
@@ -367,6 +387,12 @@ trait UnifiExtra
                  $rows = array_values(array_filter(array_map(fn($r) => ['ssid' => $r['essid'] ?? '', 'bssid' => $r['bssid'] ?? '', 'band' => self::bandOf($r['radio'] ?? '', $r['channel'] ?? 0), 'channel' => $r['channel'] ?? null,
                      'signal_dbm' => $r['signal'] ?? null, 'heard_by' => $apn[strtolower((string)($r['ap_mac'] ?? ''))] ?? ($r['ap_mac'] ?? ''), 'is_ubnt' => $r['is_ubnt'] ?? null,
                      'is_rogue' => $r['is_rogue'] ?? null], $rows), fn($r) => ($band === '' || $r['band'] === $band) && !isset($own[strtolower((string)$r['bssid'])])));
+                 $ownAll = $this->ownBssids($c); $ours = [];   // AP ของเราใน site อื่น / BSSID ที่ไม่อยู่ใน vap_table → แยกออก
+                 $rows = array_values(array_filter($rows, function ($r) use ($ownAll, &$ours) {
+                     $m = self::ownMatch((string)$r['bssid'], $ownAll);
+                     if ($m) { $ours[$m['name'] . ($m['site'] ? " ({$m['site']})" : '')] = true; return false; }
+                     return true;
+                 }));
                  usort($rows, fn($x, $y) => ($y['signal_dbm'] ?? -200) <=> ($x['signal_dbm'] ?? -200));
                  $uniq = [];   // BSSID เดียวกันได้ยินจากหลาย AP → เก็บค่าที่แรงสุด
                  foreach ($rows as $r) $uniq[strtolower((string)$r['bssid'])] ??= $r;
@@ -374,7 +400,7 @@ trait UnifiExtra
                  $byCh = [];
                  foreach ($rows as $r) $byCh[(string)$r['channel']] = ($byCh[(string)$r['channel']] ?? 0) + 1;
                  ksort($byCh, SORT_NATURAL);
-                 return ['console' => $c, 'site' => $s, 'unique_bssids' => count($rows), 'per_channel' => $byCh, 'neighbors' => array_slice($rows, 0, max(1, min(1000, (int)($a['limit'] ?? 100))))];
+                 return ['console' => $c, 'site' => $s, 'unique_bssids' => count($rows), 'own_aps_excluded' => array_keys($ours) ?: null, 'per_channel' => $byCh, 'neighbors' => array_slice($rows, 0, max(1, min(1000, (int)($a['limit'] ?? 100))))];
              }],
             ['name' => 'unifi_firewall_rules', 'write' => false, 'description' => 'firewall rule และ port forward ที่ตั้งใน UniFi (ใช้ได้เมื่อ gateway เป็น UniFi)',
              'params' => $one + $site,

@@ -132,9 +132,11 @@ trait UnifiRf
 
         $sel = array_values(array_filter($this->targetAps($c, $ref, $a, false), fn($d) => (int)($d['state'] ?? 0) === 1));
         if (!$sel) throw new \InvalidArgumentException('ไม่มี AP ออนไลน์ตามเงื่อนไข');
-        $own = []; $now = [];   // bssid → MAC ของ AP เรา · MAC → คลื่น → ช่องปัจจุบัน
+        $own = []; $now = []; $apName = [];   // bssid → MAC ของ AP เรา · MAC → คลื่น → ช่องปัจจุบัน
+        $ownAll = $this->ownBssids($c);      // ทุก site + BSSID ที่สร้างจาก MAC ของ AP (ไม่อยู่ใน vap_table)
         foreach ($this->ls($c, $ref, '/stat/device') as $d) {
             if (($d['type'] ?? '') !== 'uap') continue;
+            $apName[$mac($d['mac'])] = (string)(($d['name'] ?? '') ?: $d['mac']);
             foreach ((array)($d['vap_table'] ?? []) as $v) $own[$mac($v['bssid'] ?? '')] = $mac($d['mac']);
             foreach ((array)($d['radio_table_stats'] ?? []) as $r) $now[$mac($d['mac'])][self::bandOf($r['radio'] ?? '', $r['channel'] ?? 0)] = $r;
         }
@@ -144,9 +146,14 @@ trait UnifiRf
             $b = self::bandOf($r['radio'] ?? '', $r['channel'] ?? 0); $ch = (int)($r['channel'] ?? 0); $sig = (int)($r['signal'] ?? -95);
             if (!in_array($b, $bands, true) || !$ch) continue;
             $by = $mac($r['ap_mac'] ?? ''); $bssid = $mac($r['bssid'] ?? '');
+            $label = '';
+            if (!isset($own[$bssid]) && ($om = self::ownMatch($bssid, $ownAll))) {
+                if ($om['site_ref'] === $ref && isset($apName[$om['mac']])) $own[$bssid] = $om['mac'];
+                else $label = "AP ของเรา: {$om['name']} (site {$om['site']})";
+            }
             if (isset($own[$bssid])) { if ($own[$bssid] !== $by) $peer[$by][$b][$own[$bssid]] = max($sig, $peer[$by][$b][$own[$bssid]] ?? -200); continue; }
             $old = $ext[$by][$b][$bssid] ?? null;   // AP เดียวกันอาจมีหลายแถว → เก็บที่แรงสุด
-            if (!$old || $sig > $old['signal']) $ext[$by][$b][$bssid] = ['ch' => $ch, 'signal' => $sig, 'ssid' => (string)($r['essid'] ?? '')];
+            if (!$old || $sig > $old['signal']) $ext[$by][$b][$bssid] = ['ch' => $ch, 'signal' => $sig, 'ssid' => $label !== '' ? $label . ' ' . (string)($r['essid'] ?? '') : (string)($r['essid'] ?? '')];
             if (!isset($seen["$b$bssid"])) { $seen["$b$bssid"] = true; $perCh[$b][$ch] = ($perCh[$b][$ch] ?? 0) + 1; }
         }
         // แรงกว่า -55 dBm = 1, อ่อนกว่า -90 = แทบไม่มีผล
@@ -193,6 +200,7 @@ trait UnifiRf
                 $row[$b] = array_filter(['channel' => $cur ?: null, 'configured' => $cfg['channel'] ?? 'auto', 'width' => $w, 'util_now' => $st['cu_total'] ?? null,
                     'neighbors' => count($near), 'strong_neighbors' => count(array_filter($near, fn($n) => $n['signal'] >= -70)),
                     'same_channel' => count(array_filter($near, fn($n) => $n['ch'] === $cur)), 'own_aps_heard' => count($mine) ?: null,
+                    'own_heard' => ($ph = $peer[$m][$b] ?? []) ? (function () use ($ph, $apName, $plan, $b) { arsort($ph); $o = []; foreach ($ph as $om => $sg) $o[$apName[$om] ?? $om] = "$sg dBm ช่อง " . ($plan[$om][$b] ?? '?'); return $o; })() : null,
                     'strongest' => ($t = reset($near)) ? (($t['ssid'] !== '' ? $t['ssid'] : '(ซ่อน)') . " ช่อง {$t['ch']} {$t['signal']} dBm") : null,
                     'score_by_channel' => $cand ?: null, 'basis' => $basis, 'suggest' => $move ? $best : null,
                     'why' => $offGrid ? "ช่อง $cur ทับหลายช่อง ควรใช้ 1/6/11" : null], fn($v) => $v !== null);
@@ -201,7 +209,10 @@ trait UnifiRf
         }
         foreach ($perCh as &$x) ksort($x);
         unset($x);
-        return ['console' => $c, 'site' => $site, 'hours' => $hours, 'aps_online' => count($sel), 'aps_with_scan_data' => $withScan, 'suggested_changes' => $changes,
+        $warn = [];
+        if (count($sel) >= 4 && $withScan < count($sel) * 0.5) $warn[] = "มีผล RF scan แค่ $withScan จาก " . count($sel) . ' AP — คำแนะนำส่วนใหญ่ประเมินจาก AP ข้างเคียง (ไม่เห็นการรบกวนที่ไม่ใช่ WiFi) · สั่ง unifi_rf_scan_batch นอกเวลาใช้งานเพื่อผลที่แม่นขึ้น';
+        return ['console' => $c, 'site' => $site, 'hours' => $hours, 'aps_online' => count($sel), 'aps_with_scan_data' => $withScan, 'scan_coverage_pct' => count($sel) ? round($withScan * 100 / count($sel)) : 0]
+            + ($warn ? ['warnings' => $warn] : []) + ['suggested_changes' => $changes,
             'neighbors_per_channel' => $perCh, 'aps' => $rows,
             'how_to_read' => 'score ยิ่งต่ำยิ่งโล่ง เทียบได้เฉพาะใน AP และคลื่นเดียวกัน · basis scan = ใช้ผล RF scan, neighbors = ประเมินจาก AP ข้างเคียง (ไม่เห็นการรบกวนที่ไม่ใช่ WiFi) · suggest มีเฉพาะเมื่อดีกว่าช่องเดิมชัดเจน · 5 GHz ไม่แนะนำช่อง DFS · ตั้งช่องด้วย unifi_radio_set'];
     }
@@ -276,9 +287,10 @@ trait UnifiRf
      * own = BSSID ของเรา → MAC ของ AP (ไว้จับคู่กับที่ AP ยี่ห้ออื่นได้ยิน)
      * @return array{aps:array<string,array>,heard:array<string,array>,own:array<string,string>}
      */
-    public function apLayoutInfo(string $c, string $ref): array
+    public function apLayoutInfo(string $c, string $ref, array $extraAps = []): array
     {
         $aps = []; $own = []; $heard = [];
+        try { $ownAll = $this->ownBssids($c, $extraAps); } catch (\Throwable) { $ownAll = ['exact' => [], 'idx' => []]; }
         foreach ($this->ls($c, $ref, '/stat/device') as $d) {
             if (($d['type'] ?? '') !== 'uap') continue;
             $m = strtolower((string)$d['mac']); $w = []; $radios = [];
@@ -289,13 +301,15 @@ trait UnifiRf
                 $ch = (int)($r['channel'] ?? 0); $b = self::bandOf($r['radio'] ?? '', $ch);
                 if (!$ch || !in_array($b, ['2g', '5g'], true)) continue;
                 $radios[$b] = ['channel' => $ch, 'width' => $w[$b] ?? 20, 'block' => $b === '5g' ? self::chBlock($ch, $w[$b] ?? 20) : [$ch]]
-                    + self::txInfo((string)($d['model'] ?? ''), $b, $cfg[$b] ?? [], $r);
+                    + self::txInfo((string)($d['model'] ?? ''), $b, $cfg[$b] ?? [], $r)
+                    + array_filter(['util' => isset($r['cu_total']) ? (int)$r['cu_total'] : null, 'clients' => isset($r['num_sta']) ? (int)$r['num_sta'] : null], fn($v) => $v !== null);
             }
             $aps[$m] = ['name' => (string)(($d['name'] ?? '') ?: $m), 'model' => self::modelName($d) ?: (string)($d['model'] ?? ''), 'system' => 'unifi', 'online' => (int)($d['state'] ?? 0) === 1, 'clients' => (int)($d['num_sta'] ?? 0), 'radios' => $radios];
         }
         try {   // ไม่มีก็วิเคราะห์ระยะได้ แค่ไม่มีสัญญาณจริงมาเทียบ
             foreach ((array)($this->legacy($c, 'POST', '/api/s/' . rawurlencode($ref) . '/stat/rogueap', ['within' => 24])['data'] ?? []) as $r) {
-                $to = $own[strtolower((string)($r['bssid'] ?? ''))] ?? null; $by = strtolower((string)($r['ap_mac'] ?? ''));
+                $bs = strtolower((string)($r['bssid'] ?? ''));
+                $to = $own[$bs] ?? (self::ownMatch($bs, $ownAll)['mac'] ?? null); $by = strtolower((string)($r['ap_mac'] ?? ''));
                 if (!$to || $to === $by || !isset($r['signal'])) continue;
                 $b = self::bandOf($r['radio'] ?? '', $r['channel'] ?? 0);
                 $heard[$by][$to][$b] = max((int)$r['signal'], $heard[$by][$to][$b] ?? -200);
@@ -328,8 +342,15 @@ trait UnifiRf
         $r = \Mcp\Floorplan::analyze($plans, $placed, $info['aps'], $info['heard'], ['near' => $a['near_m'] ?? 0, 'far' => $a['far_m'] ?? 0, 'radius' => $a['radius_m'] ?? 0]);
         foreach ($r['aps'] as $i => $x) { unset($x['plan_id']); $x['issues'] = array_column($x['issues'], 'text'); $r['aps'][$i] = $x; }
         foreach ($r['problem_pairs'] as $i => $x) { unset($x['a_mac'], $x['b_mac']); $x['issues'] = array_values($x['issues']); $r['problem_pairs'][$i] = $x; }
+        // เมทริกซ์สัญญาณที่ AP ได้ยินกันจริง (จาก AP ข้างเคียงที่ controller เก็บไว้) ต่อคลื่น: ผู้ได้ยิน → AP ที่ได้ยิน → dBm
+        $matrix = [];
+        foreach ($info['heard'] as $by => $tos) foreach ($tos as $to => $bands) foreach ($bands as $b => $sg) {
+            if (isset($info['aps'][$by], $info['aps'][$to])) $matrix[$b][$info['aps'][$by]['name']][$info['aps'][$to]['name']] = $sg;
+        }
+        ksort($matrix);
+        $r['signal_matrix'] = $matrix ?: ['note' => 'ไม่มีข้อมูลที่ AP ได้ยินกันเอง (controller ไม่ได้เก็บ AP ของเราในรายการ AP ข้างเคียง) — สั่ง unifi_rf_scan_batch / omada_rogue_scan แล้วเรียกใหม่'];
         return ['console' => $c, 'site' => $site] + ($miss ? ['omada_errors' => $miss] : []) + $r + ['not_placed' => array_column(array_diff_key($info['aps'], $on), 'name'),
-            'note' => 'ระยะคิดจากสเกลของแปลน ไม่คิดผนังหรือวัสดุ · เกณฑ์ใกล้/ไกลเป็นค่าประมาณทั่วไป · coverage_pct คิดจากพื้นที่ทั้งแปลน (รวมนอกห้อง) · ดูการรบกวนจริงด้วย unifi_rf_environment'];
+            'note' => 'signal_matrix = สัญญาณที่ AP แถวได้ยิน AP คอลัมน์ (dBm, ยิ่งใกล้ 0 ยิ่งแรง) · ระยะคิดจากสเกลของแปลน ไม่คิดผนังหรือวัสดุ · เกณฑ์ใกล้/ไกลเป็นค่าประมาณทั่วไป · coverage_pct คิดจากพื้นที่ทั้งแปลน (รวมนอกห้อง) · ดูการรบกวนจริงด้วย unifi_rf_environment'];
     }
 
     private function rfTools(): array
