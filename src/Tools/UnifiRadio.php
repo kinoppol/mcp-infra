@@ -222,10 +222,29 @@ trait UnifiRadio
     }
 
     /** ค่าที่ตั้งไว้ของอุปกรณ์ (rest/device/{id}) — stat/device อาจไม่มี wlan_overrides */
-    private function devConfig(string $c, string $ref, string $id): array
+    /**
+     * ค่าตั้งของอุปกรณ์ — controller บางรุ่นไม่รองรับ GET rest/device/{id} (404)
+     * ลำดับ: rest/device/{id} → rest/device (ทั้งหมด กรอง _id) → stat/device/{mac} → stat/device (ทั้งหมด)
+     * คืน ['_source' => path ที่ใช้ได้] ด้วย
+     */
+    private function devConfig(string $c, string $ref, string $id, string $mac = ''): array
     {
-        $r = $this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/rest/device/' . rawurlencode($id));
-        return (array)(($r['data'] ?? [])[0] ?? []);
+        $base = '/api/s/' . rawurlencode($ref);
+        $mac = strtolower($mac); $errs = [];
+        $find = function (array $rows) use ($id, $mac): ?array {
+            foreach ($rows as $d) if ((string)($d['_id'] ?? '') === $id || ($mac !== '' && strtolower((string)($d['mac'] ?? '')) === $mac)) return (array)$d;
+            return null;
+        };
+        $tries = ["/rest/device/" . rawurlencode($id), '/rest/device'];
+        if ($mac !== '') $tries[] = '/stat/device/' . rawurlencode($mac);
+        $tries[] = '/stat/device';
+        foreach ($tries as $t) {
+            try {
+                $d = $find((array)($this->legacy($c, 'GET', $base . $t)['data'] ?? []));
+                if ($d !== null) return $d + ['_source' => $t];
+            } catch (\Throwable $e) { $errs[] = "$t: " . mb_substr($e->getMessage(), 0, 60); }
+        }
+        throw new \RuntimeException('อ่านค่าตั้งของอุปกรณ์ไม่ได้ (' . implode(' · ', $errs) . ')');
     }
 
     private function radioEnableApply(array $a, bool $apply): array
@@ -244,7 +263,7 @@ trait UnifiRadio
             $m = strtolower((string)$d['mac']);
             $radios = array_column((array)($d['radio_table'] ?? []), 'radio');
             $row = ['ap' => $d['name'] ?? $m, 'mac' => $m, 'model' => self::modelName($d), 'online' => (int)($d['state'] ?? 0) === 1, 'changes' => [], 'warnings' => []];
-            try { $cfgDev = $this->devConfig($c, $ref, (string)$d['_id']); } catch (\Throwable) { $cfgDev = []; }
+            try { $cfgDev = $this->devConfig($c, $ref, (string)$d['_id'], $m); } catch (\Throwable) { $cfgDev = []; }
             if (array_key_exists('wlan_overrides', $cfgDev)) $d['wlan_overrides'] = (array)$cfgDev['wlan_overrides'];
             $new = $d; $changed = false; $offAfter = [];
             foreach ($radios as $rd) $offAfter[$rd] = self::bandOverrideState($d, $rd, $wlans) === 'off';
@@ -274,24 +293,30 @@ trait UnifiRadio
             if ($apply && $changed && empty($row['blocked'])) {
                 $path = '/api/s/' . rawurlencode($ref) . '/rest/device/' . rawurlencode((string)$d['_id']);
                 $before = array_values((array)($d['wlan_overrides'] ?? []));
-                try {
-                    $this->legacy($c, 'PUT', $path, ['wlan_overrides' => $new['wlan_overrides']]);
-                    // อ่านกลับจาก rest/device ว่า controller เก็บค่าไว้จริง — ไม่ตรง = ถือว่าไม่สำเร็จ คืนค่าเดิม ไม่บันทึก change
-                    $now = $this->devConfig($c, $ref, (string)$d['_id']);
-                    $ok = array_key_exists('wlan_overrides', $now);
-                    foreach ($want as $rd => $en) if ($ok && in_array($rd, $radios, true)) $ok = self::bandOverrideState(['wlan_overrides' => (array)$now['wlan_overrides']], $rd, $wlans) === ($en ? 'on' : 'off');
-                    if ($ok) {
-                        $row['result'] = 'ok (controller เก็บค่าแล้ว — ตรวจ VAP ที่ปล่อยจริงด้วย unifi_ap_radio_status หลัง 1–2 นาที)';
-                        $items[] = ['kind' => 'device', '_id' => (string)$d['_id'], 'mac' => $m, 'name' => $d['name'] ?? $m, 'before' => ['wlan_overrides' => $before], 'after' => ['wlan_overrides' => $new['wlan_overrides']]];
-                    } else {
-                        $row['failed'] = true;
-                        $row['result'] = 'ไม่สำเร็จ: controller ไม่เก็บ wlan_overrides ที่ส่งไป (อ่านกลับแล้วยังเป็นค่าเดิม)';
-                        if (json_encode((array)($now['wlan_overrides'] ?? [])) !== json_encode($before)) {
-                            try { $this->legacy($c, 'PUT', $path, ['wlan_overrides' => $before]); $row['result'] .= ' — คืนค่าเดิมแล้ว'; }
-                            catch (\Throwable $e) { $row['result'] .= ' — คืนค่าเดิมไม่ได้: ' . mb_substr($e->getMessage(), 0, 120); }
-                        }
+                $item = ['kind' => 'device', '_id' => (string)$d['_id'], 'mac' => $m, 'name' => $d['name'] ?? $m, 'before' => ['wlan_overrides' => $before], 'after' => ['wlan_overrides' => $new['wlan_overrides']]];
+                try { $this->legacy($c, 'PUT', $path, ['wlan_overrides' => $new['wlan_overrides']]); }
+                catch (\Throwable $e) { $row['failed'] = true; $row['result'] = 'ส่งค่าไม่สำเร็จ (PUT): ' . mb_substr($e->getMessage(), 0, 200); $rows[] = $row; continue; }
+                // ส่งแล้ว → อ่านกลับว่า controller เก็บค่าไว้จริง · ไม่ตรง = คืนค่าเดิม ไม่บันทึก change
+                try { $now = $this->devConfig($c, $ref, (string)$d['_id'], $m); }
+                catch (\Throwable $e) {
+                    // อ่านกลับไม่ได้ = ไม่รู้ผล — บันทึก change ไว้เพื่อย้อนได้ และแจ้งให้ตรวจเอง
+                    $row['unverified'] = true;
+                    $row['result'] = 'ส่งค่าแล้ว แต่อ่านกลับมาตรวจไม่ได้: ' . mb_substr($e->getMessage(), 0, 150) . ' — ตรวจด้วย unifi_ap_radio_status (บันทึก change ไว้ให้ย้อนได้)';
+                    $items[] = $item; $rows[] = $row; continue;
+                }
+                $ok = array_key_exists('wlan_overrides', $now);
+                foreach ($want as $rd => $en) if ($ok && in_array($rd, $radios, true)) $ok = self::bandOverrideState(['wlan_overrides' => (array)$now['wlan_overrides']], $rd, $wlans) === ($en ? 'on' : 'off');
+                if ($ok) {
+                    $row['result'] = 'ok (controller เก็บค่าแล้ว อ่านกลับจาก ' . ($now['_source'] ?? '?') . ' — ตรวจ VAP ที่ปล่อยจริงด้วย unifi_ap_radio_status หลัง 1–2 นาที)';
+                    $items[] = $item;
+                } else {
+                    $row['failed'] = true;
+                    $row['result'] = 'ไม่สำเร็จ: controller ไม่เก็บ wlan_overrides ที่ส่งไป (อ่านกลับจาก ' . ($now['_source'] ?? '?') . ' แล้วยังเป็นค่าเดิม)';
+                    if (json_encode(array_values((array)($now['wlan_overrides'] ?? []))) !== json_encode($before)) {
+                        try { $this->legacy($c, 'PUT', $path, ['wlan_overrides' => $before]); $row['result'] .= ' — คืนค่าเดิมแล้ว'; }
+                        catch (\Throwable $e) { $row['result'] .= ' — คืนค่าเดิมไม่ได้: ' . mb_substr($e->getMessage(), 0, 120); }
                     }
-                } catch (\Throwable $e) { $row['failed'] = true; $row['result'] = 'error: ' . mb_substr($e->getMessage(), 0, 200); }
+                }
             }
             $rows[] = $row;
         }
@@ -666,7 +691,7 @@ trait UnifiRadio
         $plan = []; $done = [];
         foreach (array_reverse((array)$rec['items']) as $it) {
             $id = (string)$it['_id'];
-            if ($it['kind'] === 'device' && isset($devs[$id])) { try { $devs[$id] = $this->devConfig($c, $ref, $id) + $devs[$id]; } catch (\Throwable) {} }
+            if ($it['kind'] === 'device' && isset($devs[$id])) { try { $x = $this->devConfig($c, $ref, $id, (string)($devs[$id]['mac'] ?? '')); unset($x['_source']); $devs[$id] = $x + $devs[$id]; } catch (\Throwable) {} }
             $cur = match ($it['kind']) { 'device' => $devs[$id] ?? null, 'wlan' => $wl[$id] ?? null, 'apgroup' => $grp[$id] ?? null, default => null };
             $what = "{$it['kind']} " . ($it['name'] ?? $id);
             if ($cur === null) { $plan[] = "$what: ไม่พบแล้ว — ข้าม"; continue; }
@@ -736,10 +761,12 @@ trait UnifiRadio
     private function deviceConfig(array $a): array
     {
         $c = $this->pick($a); [$ref, $d] = $this->legacyDevice($c, $a);
-        $cfg = self::noSecret($this->devConfig($c, $ref, (string)$d['_id']));
+        $cfg = $this->devConfig($c, $ref, (string)$d['_id'], (string)$d['mac']);
+        $src = $cfg['_source'] ?? ''; unset($cfg['_source']);
+        $cfg = self::noSecret($cfg);
         $stat = self::noSecret($d);
         $file = $this->store('unifi-devcfg') . '/' . str_replace(':', '', strtolower((string)$d['mac'])) . '.json';
-        $o = ['console' => $c, 'device' => $d['name'] ?? $d['mac'], 'mac' => $d['mac']];
+        $o = ['console' => $c, 'device' => $d['name'] ?? $d['mac'], 'mac' => $d['mac'], 'config_source' => $src];
         if (!empty($a['compare'])) {
             if (!is_file($file)) throw new \InvalidArgumentException('ยังไม่ได้บันทึกค่าของอุปกรณ์นี้ — เรียกด้วย save=true ก่อน');
             $old = (array)json_decode((string)file_get_contents($file), true);

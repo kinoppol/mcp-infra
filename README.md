@@ -34,7 +34,7 @@ mcp-infra/
 **ผลทดสอบกับ controller จริง (2026-12-22, Site1):** `unifi_radio_enable` รุ่นแรกส่ง `wlan_overrides` แบบมีแค่ `enabled=false` แล้ว controller ไม่เก็บค่า (VAP 2.4 GHz ยัง up) —
 ตอนนี้ส่ง entry แบบเต็มเหมือนหน้าเว็บ (ชื่อ SSID/รหัส/VLAN), อ่านกลับจาก `rest/device` ถ้าไม่ตรงจะคืนค่าเดิมและตอบ error โดยไม่บันทึก change · ถ้ายังไม่ได้ผล ให้หา field ที่หน้าเว็บใช้ด้วย
 `unifi_device_config save=true` → ปิดคลื่นในหน้าเว็บ (AP › Settings › Radios) → `unifi_device_config compare=true` · `unifi_ap_radio_status` เดิมผสมตัวนับจาก radio_table_stats กับ vap_table (tx/rx ดูสลับกัน, retries เกิน 100%) — ตอนนี้ใช้ vap_table อย่างเดียว ·
-controller รุ่นนี้ไม่มี `stat/event` (404) — ประวัติคลื่นของ client อ่านจาก v2 system-log (event CLIENT_CONNECTED/ROAMED ที่มี "Ch. N (x GHz)") แทน
+controller รุ่นนี้ไม่รองรับ `GET rest/device/{id}` (404) — อ่านค่าตั้งจาก `rest/device` ทั้งรายการแทน (สำรอง: stat/device) · controller รุ่นนี้ไม่มี `stat/event` (404) — ประวัติคลื่นของ client อ่านจาก v2 system-log (event CLIENT_CONNECTED/ROAMED ที่มี "Ch. N (x GHz)") แทน
 แก้บั๊ก: `unifi_radio_settings` ไม่ซ่อนข้อผิดพลาดของ AP group แล้ว (เดิมคืน `[]`), `unifi_ap_load` util_total ไม่น้อยกว่า self tx+rx, legacy API อ่านซ้ำเมื่อได้ HTTP 502/503/504
 
 ตั้ง `READ_ONLY => true` ใน config.php เพื่อซ่อน tool ที่แก้ไขระบบทั้งหมด · เปิด/ปิดทีละตัวได้ที่หน้า admin › **เปิด/ปิด tool** (`DISABLED_TOOLS`)
