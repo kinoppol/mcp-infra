@@ -137,13 +137,16 @@ final class Omada
             }
         } catch (\Throwable) {}
         $devs = [];
-        foreach ($this->list($c, "$s/devices") as $d) {
-            $d = (array)$d;
+        $rows = array_map(fn($d) => (array)$d, $this->list($c, "$s/devices"));
+        // บาง controller ส่ง uplink มาแค่ชื่อ (uplinkDeviceName) ไม่มี MAC — แปลงชื่อ → MAC จากรายการเดียวกัน
+        $byName = [];
+        foreach ($rows as $d) if (($d['name'] ?? '') !== '' && !empty($d['mac'])) $byName[(string)$d['name']] = (string)$d['mac'];
+        foreach ($rows as $d) {
             $mac = self::key((string)($d['mac'] ?? ''));
             $type = strtolower((string)($d['type'] ?? ''));
             $model = (string)(($d['modelName'] ?? '') ?: ($d['model'] ?? ''));
             $on = self::online($d);
-            $up = self::key((string)($d['uplinkDeviceMac'] ?? ''));
+            $up = self::key((string)(($d['uplinkDeviceMac'] ?? '') ?: ($byName[(string)($d['uplinkDeviceName'] ?? '')] ?? '')));
             $devs[] = [
                 'mac' => $mac, 'name' => (string)(($d['name'] ?? '') ?: $model ?: $mac), 'kind' => match ($type) { 'ap' => 'ap', 'switch' => 'switch', 'gateway' => 'gateway', default => 'other' },
                 'model' => $model, 'model_name' => $model, 'ip' => (string)($d['ip'] ?? ''),

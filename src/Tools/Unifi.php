@@ -555,9 +555,11 @@ final class Unifi
         {
             $devs = [];
             // client WiFi ต่อ AP (ชื่อ, SSID, คลื่น, สัญญาณ) — แสดงใน tooltip ของ AP บนผัง
-            $sta = [];
+            $sta = []; $wired = [];
             try {
                 foreach ((array)($this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/stat/sta')['data'] ?? []) as $x) {
+                    // เครื่องที่เสียบสายกับสวิตช์ UniFi: MAC → [สวิตช์, พอร์ต] — ใช้โยงอุปกรณ์ยี่ห้ออื่น (เช่น AP/สวิตช์ Omada) เข้าผัง
+                    if (!empty($x['is_wired']) && !empty($x['sw_mac']) && !empty($x['mac'])) $wired[strtolower((string)$x['mac'])] = [strtolower((string)$x['sw_mac']), (int)($x['sw_port'] ?? 0)];
                     if (!empty($x['is_wired']) || empty($x['ap_mac'])) continue;
                     $sta[strtolower((string)$x['ap_mac'])][] = ['name' => (string)(($x['name'] ?? '') ?: ($x['hostname'] ?? '') ?: ($x['mac'] ?? '')), 'ip' => (string)($x['ip'] ?? ''),
                         'ssid' => (string)($x['essid'] ?? ''), 'band' => ['ng' => '2.4G', 'na' => '5G', '6e' => '6G'][$x['radio'] ?? ''] ?? (string)($x['radio'] ?? ''),
@@ -582,7 +584,7 @@ final class Unifi
                     ],
                 ];
             }
-            return ['name' => $name, 'ref' => $ref, 'devices' => $devs];
+            return ['name' => $name, 'ref' => $ref, 'devices' => $devs, 'wired' => $wired];
         }
     }
 

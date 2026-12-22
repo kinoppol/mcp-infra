@@ -156,7 +156,7 @@ final class Topology
                         'เห็นล่าสุด' => !$d['online'] && $d['last_seen'] ? date('Y-m-d H:i', $d['last_seen']) : '']),
                 ];
             }
-            $sites[$key] = ['key' => $key, 'name' => $s['name'], 'source' => "UniFi · $con", 'nodes' => $nodes, 'notes' => []];
+            $sites[$key] = ['key' => $key, 'name' => $s['name'], 'source' => "UniFi · $con", 'nodes' => $nodes, 'notes' => [], 'wired' => $s['wired'] ?? []];
         }
         return ['type' => 'unifi', 'sites' => $sites];
     }
@@ -185,7 +185,7 @@ final class Topology
                         'เห็นล่าสุด' => !$d['online'] && $d['last_seen'] ? date('Y-m-d H:i', $d['last_seen']) : '']),
                 ];
             }
-            $sites[$key] = ['key' => $key, 'name' => $s['name'], 'source' => "Omada · $con", 'nodes' => $nodes, 'notes' => []];
+            $sites[$key] = ['key' => $key, 'name' => $s['name'], 'source' => "Omada · $con", 'nodes' => $nodes, 'notes' => [], 'guest' => true];
         }
         return ['type' => 'unifi', 'sites' => $sites];
     }
@@ -223,6 +223,37 @@ final class Topology
             } elseif (($part['type'] ?? '') === 'gw') $gws[] = $part['g'] + (!empty($part['stale']) ? ['stale' => $part['stale']] : []);
         }
 
+        // ---------- site ของ controller อื่น (Omada) → รวมเข้า site ที่เห็น MAC ของอุปกรณ์มัน
+        // หลักฐาน: (1) เสียบสายกับสวิตช์ UniFi ของ site นั้น (2) อยู่ในตาราง ARP/MAC ของ gateway ที่ถูกจัดเข้า site นั้น
+        $gwHome = function (array $g) use (&$macSite) {
+            $h = [];
+            foreach ($g['seen'] ?? [] as $mac) if (isset($macSite[$mac])) $h[$macSite[$mac]] = ($h[$macSite[$mac]] ?? 0) + 1;
+            arsort($h);
+            return array_key_first($h);
+        };
+        foreach (array_keys(array_filter($sites, fn($s) => !empty($s['guest']))) as $gk) {
+            $g0 = $sites[$gk]; $macs = array_keys($g0['nodes']);
+            $hits = []; $why = [];
+            foreach ($sites as $k => $s) {
+                if (!empty($s['guest'])) continue;
+                $n = count(array_intersect_key($s['wired'] ?? [], array_flip($macs)));
+                if ($n) { $hits[$k] = ($hits[$k] ?? 0) + $n * 10; $why[$k][] = "เสียบสายกับสวิตช์ของ site นี้ $n ตัว"; }
+            }
+            foreach ($gws as $g) {
+                $n = count(array_intersect($g['seen'] ?? [], $macs));
+                if ($n && ($home = $gwHome($g)) !== null && empty($sites[$home]['guest'])) { $hits[$home] = ($hits[$home] ?? 0) + $n; $why[$home][] = "{$g['label']} {$g['name']} เห็น MAC $n ตัว"; }
+            }
+            if (!$hits) continue;
+            arsort($hits); $to = array_key_first($hits);
+            foreach ($g0['nodes'] as $mac => $n) {
+                $n['info']['รวมเข้าผังเพราะ'] = implode(', ', $why[$to]);
+                $sites[$to]['nodes'][$mac] = $n; $macSite[$mac] = $to;
+            }
+            $sites[$to]['source'] .= ' + ' . $g0['source'];
+            $sites[$to]['notes'][] = "{$g0['source']} · {$g0['name']}: " . count($g0['nodes']) . ' ตัว รวมเข้าผังนี้ (' . implode(', ', $why[$to]) . ')';
+            unset($sites[$gk]);
+        }
+
         foreach ($gws as $g) {
             // จัดเข้า site: นับ MAC อุปกรณ์ UniFi ที่ gateway เห็น
             $hits = [];
@@ -256,9 +287,16 @@ final class Topology
             usort($gwIds, fn($a, $b) => (int)($s['nodes'][$b]['arp'] ?? 0) <=> (int)($s['nodes'][$a]['arp'] ?? 0));   // gateway ที่มีหลักฐาน ARP ก่อน
             $orphans = 0;
             foreach ($s['nodes'] as $id => &$n) {
-                if (in_array($n['kind'], ['internet', 'gateway'], true) || $n['parent'] === null && !$gwIds) continue;
+                if (in_array($n['kind'], ['internet', 'gateway'], true)) continue;
                 if ($n['parent'] !== null && isset($s['nodes'][$n['parent']])) continue;
                 if ($n['parent'] !== null && isset($byMac[$n['parent']])) { $n['parent'] = $byMac[$n['parent']]; continue; }
+                // เสียบสายกับสวิตช์ UniFi ใน site นี้ (เห็นจากตาราง client ของ UniFi) — โยงด้วย MAC จริง
+                [$sw, $port] = $s['wired'][$id] ?? [null, 0];
+                if ($sw !== null && $sw !== $id && isset($s['nodes'][$sw])) {
+                    $n['parent'] = $sw; $n['link'] = ['port' => $port, 'speed' => 0, 'wireless' => false, 'tx_bps' => 0, 'rx_bps' => 0, 'inferred' => false, 'label' => 'จาก MAC table'];
+                    continue;
+                }
+                if ($n['parent'] === null && !$gwIds) continue;
                 $orphans++;
                 if ($gwIds) { $n['parent'] = $gwIds[0]; $n['link']['inferred'] = true; }
                 else $n['parent'] = null;
@@ -266,7 +304,7 @@ final class Topology
             unset($n);
             if ($orphans && $gwIds) $s['notes'][] = "อุปกรณ์ $orphans ตัวต่อผ่านอุปกรณ์ที่ระบบไม่ได้เชื่อมต่อ — เส้นประคือการเชื่อมโยงที่อนุมาน";
             foreach ($s['nodes'] as &$n) unset($n['macs'], $n['arp']);
-            unset($n);
+            unset($n, $s['wired'], $s['guest']);
             $s['nodes'] = array_values($s['nodes']);
         }
         unset($s);
