@@ -103,7 +103,7 @@ trait UnifiExtra
                 foreach (['ng' => '2g', 'na' => '5g'] as $rk => $bk) {
                     if (isset($r["$rk-num_sta"])) $row["clients_$bk"] = (int)$r["$rk-num_sta"];
                     if (isset($r["$rk-cu_total"])) $row["util_$bk"] = round((float)$r["$rk-cu_total"]);
-                    if (!empty($r["$rk-tx_packets"]) && isset($r["$rk-tx_retries"])) $row["tx_retries_pct_$bk"] = round($r["$rk-tx_retries"] * 100 / $r["$rk-tx_packets"], 1);
+                    if (!empty($r["$rk-tx_packets"]) && isset($r["$rk-tx_retries"])) $row["tx_retries_pct_$bk"] = self::retryPct($r["$rk-tx_packets"], $r["$rk-tx_retries"]);
                 }
             } else {
                 $row += ['client' => (string)($r['user'] ?? ''), 'download_mb' => $mb($r['rx_bytes'] ?? 0), 'upload_mb' => $mb($r['tx_bytes'] ?? 0),

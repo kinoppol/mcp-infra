@@ -106,27 +106,71 @@ trait UnifiRadio
     }
 
     /**
-     * คลื่น/AP ที่ client แต่ละเครื่องเคยต่อใน N ชั่วโมง จาก stat/event (EVT_WU_Connected / Roam / RoamRadio)
-     * @return array{0: array<string, array{bands: array, aps: array}>, 1: ?string} [mac → ประวัติ, ข้อผิดพลาด]
+     * คลื่น/AP ที่ client แต่ละเครื่องเคยต่อใน N ชั่วโมง
+     * ลำดับ: stat/event (controller รุ่นเก่า: EVT_WU_Connected / Roam / RoamRadio) → v2 system-log/client-alert (Network รุ่นใหม่ที่ stat/event ตอบ 404)
+     * @return array{0: array<string, array{bands: array, aps: array}>, 1: ?string} [mac → ประวัติ, ข้อผิดพลาด/หมายเหตุ]
      */
     private function bandHistory(string $c, string $ref, int $hours, array $apNames): array
     {
         if ($hours <= 0) return [[], null];
+        $out = []; $errs = [];
         try {
             $ev = (array)($this->legacy($c, 'POST', '/api/s/' . rawurlencode($ref) . '/stat/event', ['within' => $hours, '_limit' => 3000, '_sort' => '-time'])['data'] ?? []);
-        } catch (\Throwable $e) { return [[], 'อ่าน stat/event ไม่ได้: ' . mb_substr($e->getMessage(), 0, 150)]; }
-        $out = [];
-        foreach ($ev as $e) {
-            $m = strtolower((string)($e['user'] ?? $e['client'] ?? ''));
-            if ($m === '' || !str_starts_with((string)($e['key'] ?? ''), 'EVT_WU_')) continue;
-            foreach ([['channel', 'radio'], ['channel_from', 'radio_from'], ['channel_to', 'radio_to']] as [$ck, $rk]) {
-                if (!isset($e[$ck]) && !isset($e[$rk])) continue;
-                $b = self::chBand($e[$ck] ?? 0, $e[$rk] ?? '');
-                if ($b) $out[$m]['bands'][$b] = true;
+            foreach ($ev as $e) {
+                $m = strtolower((string)($e['user'] ?? $e['client'] ?? ''));
+                if ($m === '' || !str_starts_with((string)($e['key'] ?? ''), 'EVT_WU_')) continue;
+                foreach ([['channel', 'radio'], ['channel_from', 'radio_from'], ['channel_to', 'radio_to']] as [$ck, $rk]) {
+                    if (!isset($e[$ck]) && !isset($e[$rk])) continue;
+                    $b = self::chBand($e[$ck] ?? 0, $e[$rk] ?? '');
+                    if ($b) $out[$m]['bands'][$b] = true;
+                }
+                foreach (['ap', 'ap_from', 'ap_to'] as $k) if (!empty($e[$k])) { $am = strtolower((string)$e[$k]); $out[$m]['aps'][$apNames[$am] ?? $am] = true; }
             }
-            foreach (['ap', 'ap_from', 'ap_to'] as $k) if (!empty($e[$k])) { $am = strtolower((string)$e[$k]); $out[$m]['aps'][$apNames[$am] ?? $am] = true; }
+            if ($ev) return [$out, null];
+        } catch (\Throwable $e) { $errs[] = 'stat/event: ' . mb_substr($e->getMessage(), 0, 100); }
+        // v2 system-log: แต่ละรายการมี parameters (CLIENT/DEVICE/…: {id, name}) และข้อความ — หา MAC ของ client, AP และคลื่น/ช่องจากทั้งสองส่วน
+        // event การต่อ/roam ของ client อยู่ใน type "all" (category CLIENT_DEVICES) — client-alert มีแค่การแจ้งเตือน
+        $n = 0; $oldest = null; $full = true;
+        foreach (['client-alert', 'all'] as $type) {
+            try {
+                for ($page = 0; ; $page++) {
+                    if ($page >= 20) { $full = false; break; }   // ไม่เกิน 10,000 รายการ — site ใหญ่อาจย้อนไม่ครบช่วงที่ขอ
+                    $r = $this->legacy($c, 'POST', '/v2/api/site/' . rawurlencode($ref) . "/system-log/$type",
+                        ['pageNumber' => $page, 'pageSize' => 500, 'timestampFrom' => (time() - $hours * 3600) * 1000, 'timestampTo' => time() * 1000]);
+                    $data = (array)($r['data'] ?? (array_is_list($r) ? $r : []));
+                    foreach ($data as $e) {
+                        $e = (array)$e; $n++;
+                        if (($e['category'] ?? 'CLIENT_DEVICES') !== 'CLIENT_DEVICES') continue;
+                        self::histFromLog($e, $apNames, $out);
+                        $ts = (int)($e['timestamp'] ?? $e['time'] ?? 0); if ($ts) $oldest = min($oldest ?? PHP_INT_MAX, $ts > 1e11 ? intdiv($ts, 1000) : $ts);
+                    }
+                    if (count($data) < 500) break;
+                }
+            } catch (\Throwable $e) { $errs[] = "system-log/$type: " . mb_substr($e->getMessage(), 0, 100); }
+            if ($out) break;
         }
-        return [$out, null];
+        if ($out) return [$out, $full ? null : 'ประวัติย้อนได้ถึง ' . date('Y-m-d H:i', (int)$oldest) . ' เท่านั้น (event เยอะเกิน 10,000 รายการ)'];
+        return [[], $errs ? 'อ่านประวัติ client ไม่ได้ (' . implode(' · ', $errs) . ')' : "อ่าน system-log ได้ $n รายการแต่ไม่พบข้อมูลคลื่น/ช่องของ client"];
+    }
+
+    /** ดึง client MAC / AP / คลื่นจากรายการ system-log v2 หนึ่งรายการ */
+    private static function histFromLog(array $e, array $apNames, array &$out): void
+    {
+        $params = (array)($e['parameters'] ?? []);
+        $mac = ''; $aps = []; $text = (string)($e['message'] ?? '') . ' ' . (string)($e['message_raw'] ?? '') . ' ' . (string)($e['key'] ?? '') . ' ' . (string)($e['event'] ?? '');
+        $isMac = fn($v) => is_string($v) && preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i', $v);
+        foreach ($params as $k => $p) {
+            $id = is_array($p) ? ($p['id'] ?? $p['mac'] ?? '') : $p; $name = is_array($p) ? (string)($p['name'] ?? '') : '';
+            $K = strtoupper((string)$k);
+            if ($K === 'CLIENT' || $K === 'USER') { if ($isMac($id)) $mac = strtolower($id); continue; }
+            if (str_contains($K, 'DEVICE') || $K === 'AP' || str_contains($K, 'AP_')) { if ($isMac($id)) $aps[] = $apNames[strtolower($id)] ?? ($name ?: strtolower($id)); continue; }
+            $text .= ' ' . $K . '=' . (is_scalar($id) ? $id : '') . ' ' . $name;
+        }
+        if ($mac === '') return;
+        foreach ($aps as $ap) $out[$mac]['aps'][$ap] = true;
+        if (preg_match_all('/\b(2\.4|5|6)\s*GHz\b/i', $text, $g)) foreach ($g[1] as $x) $out[$mac]['bands'][$x === '2.4' ? '2g' : $x . 'g'] = true;
+        if (preg_match_all('/(?:CHANNEL\w*=|channel\s*|\bCh\.\s*)(\d{1,3})\b/i', $text, $ch)) foreach ($ch[1] as $x) if ($b = self::chBand((int)$x)) $out[$mac]['bands'][$b] = true;
+        if (preg_match_all('/RADIO\w*=(ng|na|6e)\b/i', $text, $rd)) foreach ($rd[1] as $x) $out[$mac]['bands'][self::bandKey(strtolower($x))] = true;
     }
 
     /** ความสามารถของ client: เห็นบนคลื่นนั้นจริง (ตอนนี้หรือในประวัติ) = true · ไม่เคยเห็น = null (ไม่รู้) */
@@ -158,7 +202,7 @@ trait UnifiRadio
         $rname = '';
         foreach ((array)($d['radio_table'] ?? []) as $r) if (($r['radio'] ?? '') === $radio) $rname = (string)($r['name'] ?? '');
         $bandW = array_filter($wlans, fn($w) => self::wlanOnBand($w, self::bandKey($radio)));
-        $mine = ['radio', 'radio_name', 'wlan_id', 'enabled'];
+        $mine = ['radio', 'radio_name', 'wlan_id', 'enabled', 'name', 'x_passphrase', 'vlan_enabled', 'vlan'];
         foreach ($bandW as $w) {
             $i = null;
             foreach ($ov as $k => $o) if (($o['radio'] ?? '') === $radio && ($o['wlan_id'] ?? '') === $w['_id']) $i = $k;
@@ -167,11 +211,21 @@ trait UnifiRadio
                 if (!array_diff(array_keys($ov[$i]), $mine)) unset($ov[$i]);   // override ที่มีแค่เปิด/ปิด → ลบทิ้ง
                 else $ov[$i]['enabled'] = true;
             } else {
-                if ($i === null) $ov[] = array_filter(['radio' => $radio, 'radio_name' => $rname, 'wlan_id' => (string)$w['_id'], 'enabled' => false], fn($v) => $v !== '');
+                // หน้าเว็บบันทึก override พร้อมชื่อ SSID / รหัส / VLAN ของ SSID นั้นเสมอ — entry ที่มีแค่ enabled ถูก controller บางรุ่นทิ้ง
+                $full = ['radio' => $radio, 'radio_name' => $rname, 'wlan_id' => (string)$w['_id'], 'enabled' => false, 'name' => (string)($w['name'] ?? '')];
+                foreach (['x_passphrase', 'vlan_enabled', 'vlan'] as $k) if (array_key_exists($k, $w)) $full[$k] = $w[$k];
+                if ($i === null) $ov[] = array_filter($full, fn($v) => $v !== '' && $v !== null);
                 else $ov[$i]['enabled'] = false;
             }
         }
         return array_values($ov);
+    }
+
+    /** ค่าที่ตั้งไว้ของอุปกรณ์ (rest/device/{id}) — stat/device อาจไม่มี wlan_overrides */
+    private function devConfig(string $c, string $ref, string $id): array
+    {
+        $r = $this->legacy($c, 'GET', '/api/s/' . rawurlencode($ref) . '/rest/device/' . rawurlencode($id));
+        return (array)(($r['data'] ?? [])[0] ?? []);
     }
 
     private function radioEnableApply(array $a, bool $apply): array
@@ -190,6 +244,8 @@ trait UnifiRadio
             $m = strtolower((string)$d['mac']);
             $radios = array_column((array)($d['radio_table'] ?? []), 'radio');
             $row = ['ap' => $d['name'] ?? $m, 'mac' => $m, 'model' => self::modelName($d), 'online' => (int)($d['state'] ?? 0) === 1, 'changes' => [], 'warnings' => []];
+            try { $cfgDev = $this->devConfig($c, $ref, (string)$d['_id']); } catch (\Throwable) { $cfgDev = []; }
+            if (array_key_exists('wlan_overrides', $cfgDev)) $d['wlan_overrides'] = (array)$cfgDev['wlan_overrides'];
             $new = $d; $changed = false; $offAfter = [];
             foreach ($radios as $rd) $offAfter[$rd] = self::bandOverrideState($d, $rd, $wlans) === 'off';
             foreach ($want as $rd => $en) {
@@ -216,23 +272,38 @@ trait UnifiRadio
             if (!empty($row['blocked'])) { $blocked++; $row['blocked'] = 'จะไม่ทำ AP นี้' . (empty($a['allow_all_radios_off']) && !in_array(false, $offAfter, true) ? ' (ส่ง allow_all_radios_off=true ถ้าตั้งใจปิดทั้งเครื่อง)' : ' (ต้องแก้ mesh ก่อน)'); }
             if (!$row['warnings']) unset($row['warnings']);
             if ($apply && $changed && empty($row['blocked'])) {
+                $path = '/api/s/' . rawurlencode($ref) . '/rest/device/' . rawurlencode((string)$d['_id']);
+                $before = array_values((array)($d['wlan_overrides'] ?? []));
                 try {
-                    $this->legacy($c, 'PUT', '/api/s/' . rawurlencode($ref) . '/rest/device/' . rawurlencode((string)$d['_id']), ['wlan_overrides' => $new['wlan_overrides']]);
-                    $items[] = ['kind' => 'device', '_id' => (string)$d['_id'], 'mac' => $m, 'name' => $d['name'] ?? $m, 'before' => ['wlan_overrides' => array_values((array)($d['wlan_overrides'] ?? []))], 'after' => ['wlan_overrides' => $new['wlan_overrides']]];
-                    // อ่านกลับมาเทียบว่า controller เก็บค่าไว้จริง
-                    $now = null; foreach ($this->ls($c, $ref, '/stat/device') as $x) if (strtolower((string)($x['mac'] ?? '')) === $m) $now = $x;
-                    $ok = $now !== null;
-                    foreach ($want as $rd => $en) if ($ok && in_array($rd, $radios, true)) $ok = self::bandOverrideState($now, $rd, $wlans) === ($en ? 'on' : 'off');
-                    $row['result'] = $ok ? 'ok' : 'ส่งแล้วแต่อ่านกลับมาไม่ตรง — controller อาจไม่รองรับ wlan_overrides แบบนี้ ตรวจด้วย unifi_ap_radio_status';
-                } catch (\Throwable $e) { $row['result'] = 'error: ' . mb_substr($e->getMessage(), 0, 200); }
+                    $this->legacy($c, 'PUT', $path, ['wlan_overrides' => $new['wlan_overrides']]);
+                    // อ่านกลับจาก rest/device ว่า controller เก็บค่าไว้จริง — ไม่ตรง = ถือว่าไม่สำเร็จ คืนค่าเดิม ไม่บันทึก change
+                    $now = $this->devConfig($c, $ref, (string)$d['_id']);
+                    $ok = array_key_exists('wlan_overrides', $now);
+                    foreach ($want as $rd => $en) if ($ok && in_array($rd, $radios, true)) $ok = self::bandOverrideState(['wlan_overrides' => (array)$now['wlan_overrides']], $rd, $wlans) === ($en ? 'on' : 'off');
+                    if ($ok) {
+                        $row['result'] = 'ok (controller เก็บค่าแล้ว — ตรวจ VAP ที่ปล่อยจริงด้วย unifi_ap_radio_status หลัง 1–2 นาที)';
+                        $items[] = ['kind' => 'device', '_id' => (string)$d['_id'], 'mac' => $m, 'name' => $d['name'] ?? $m, 'before' => ['wlan_overrides' => $before], 'after' => ['wlan_overrides' => $new['wlan_overrides']]];
+                    } else {
+                        $row['failed'] = true;
+                        $row['result'] = 'ไม่สำเร็จ: controller ไม่เก็บ wlan_overrides ที่ส่งไป (อ่านกลับแล้วยังเป็นค่าเดิม)';
+                        if (json_encode((array)($now['wlan_overrides'] ?? [])) !== json_encode($before)) {
+                            try { $this->legacy($c, 'PUT', $path, ['wlan_overrides' => $before]); $row['result'] .= ' — คืนค่าเดิมแล้ว'; }
+                            catch (\Throwable $e) { $row['result'] .= ' — คืนค่าเดิมไม่ได้: ' . mb_substr($e->getMessage(), 0, 120); }
+                        }
+                    }
+                } catch (\Throwable $e) { $row['failed'] = true; $row['result'] = 'error: ' . mb_substr($e->getMessage(), 0, 200); }
             }
             $rows[] = $row;
         }
         $o = ['console' => $c, 'site' => $site, 'ap_count' => count($rows), 'blocked' => $blocked, 'aps' => $rows,
             'method' => 'wlan_overrides ของ AP: ทุก SSID บนคลื่นที่ปิด enabled=false (SSID ที่เพิ่มภายหลังจะยังปล่อยบนคลื่นนั้น ต้องสั่งปิดซ้ำ)'];
         if (!$apply) return $o + ['note' => 'แผนเท่านั้น ยังไม่ได้เปลี่ยน · แนะนำ unifi_change_snapshot ก่อน เพื่อเทียบผลด้วย unifi_change_compare'];
+        $failed = array_values(array_filter($rows, fn($r) => !empty($r['failed'])));
+        $how = 'ให้หาว่า controller รุ่นนี้เก็บการปิดคลื่นไว้ที่ field ไหน: เรียก unifi_device_config ของ AP หนึ่งตัวด้วย save=true → ปิดคลื่นในหน้าเว็บ UniFi (AP › Settings › Radios) → เรียก unifi_device_config ซ้ำด้วย compare=true จะเห็น field ที่เปลี่ยน';
+        if ($failed && !$items) throw new \RuntimeException('ปิด/เปิดคลื่นไม่สำเร็จทุก AP (' . count($failed) . ' ตัว): controller ไม่เก็บ wlan_overrides ที่ส่งไป จึงคืนค่าเดิมและไม่ได้บันทึก change · ' . $how);
         $id = $this->recordChange('unifi_radio_enable', $c, $ref, $site, $items, ['want' => $want]);
-        return $o + ['change_id' => $id, 'note' => 'AP ที่เปลี่ยนจะ provision ใหม่ client บน AP นั้นหลุดสั้น ๆ · ตรวจ VAP ที่ปล่อยจริงด้วย unifi_ap_radio_status หลัง 1–2 นาที · ย้อนกลับด้วย unifi_change_revert'];
+        return $o + ($failed ? ['failed' => count($failed), 'failed_aps' => array_column($failed, 'ap'), 'how_to_find_payload' => $how] : [])
+            + ['change_id' => $id, 'change_covers' => array_column($items, 'name'), 'note' => 'AP ที่เปลี่ยนจะ provision ใหม่ client บน AP นั้นหลุดสั้น ๆ · ตรวจ VAP ที่ปล่อยจริงด้วย unifi_ap_radio_status หลัง 1–2 นาที · ย้อนกลับด้วย unifi_change_revert'];
     }
 
     // ------------------------------------------------------------ AP group
@@ -373,9 +444,8 @@ trait UnifiRadio
             foreach ((array)($d['radio_table'] ?? []) as $cfg) {
                 $rd = (string)($cfg['radio'] ?? ''); $b = self::bandKey($rd); $s = $stats[$rd] ?? []; $vs = $vaps[$rd] ?? [];
                 $ov = self::bandOverrideState($d, $rd, $wlans);
-                $txp = (int)($s['tx_packets'] ?? 0) ?: array_sum(array_map(fn($v) => (int)($v['tx_packets'] ?? 0), $vs));
-                $txr = (int)($s['tx_retries'] ?? 0) ?: array_sum(array_map(fn($v) => (int)($v['tx_retries'] ?? 0), $vs));
-                $rxp = array_sum(array_map(fn($v) => (int)($v['rx_packets'] ?? 0), $vs));
+                // ตัวนับทั้งหมดจาก vap_table (ที่เดียวกัน) — radio_table_stats.tx_packets เป็นคนละตัวนับ (หลักร้อย) ใช้หารกันแล้วได้ % เกิน 100
+                [$txp, $txr, $rxp] = self::vapCounters($vs);
                 $upV = array_values(array_filter($vs, fn($v) => ($v['up'] ?? true) !== false));
                 $status = !$online ? 'offline' : ($ov === 'off' ? 'disabled' : ($s || $upV ? 'up' : 'down'));
                 $set = $cfg['channel'] ?? 'auto';
@@ -387,14 +457,29 @@ trait UnifiRadio
                 if ($flags) $flagged++;
                 $r[$b] = array_filter(['status' => $status, 'channel_set' => $set, 'channel_now' => $s['channel'] ?? null, 'width_mhz' => isset($cfg['ht']) ? (int)$cfg['ht'] : null,
                     'tx_power_mode' => $cfg['tx_power_mode'] ?? null, 'tx_power_dbm' => $s['tx_power'] ?? null, 'clients' => $s['num_sta'] ?? array_sum(array_map(fn($v) => (int)($v['num_sta'] ?? 0), $vs)),
-                    'util_total' => $s['cu_total'] ?? null, 'tx_packets' => $txp ?: null, 'rx_packets' => $rxp ?: null, 'tx_retries_pct' => $txp > 0 ? round($txr * 100 / $txp, 1) : null,
+                    'util_total' => $s['cu_total'] ?? null, 'tx_packets' => $txp ?: null, 'rx_packets' => $rxp ?: null, 'tx_retries' => $txr ?: null, 'tx_retries_pct' => self::retryPct($txp, $txr),
+                    'radio_stats_raw' => array_filter(['tx_packets' => $s['tx_packets'] ?? null, 'tx_retries' => $s['tx_retries'] ?? null], fn($v) => $v !== null) ?: null,
                     'vaps' => array_map(fn($v) => array_filter(['ssid' => $v['essid'] ?? '', 'bssid' => $v['bssid'] ?? '', 'up' => $v['up'] ?? null, 'clients' => $v['num_sta'] ?? null], fn($x) => $x !== null), $vs),
                     'flags' => $flags ?: null], fn($v) => $v !== null && $v !== '');
             }
             $rows[] = ['ap' => $d['name'] ?? $d['mac'], 'mac' => $d['mac'] ?? '', 'model' => self::modelName($d), 'online' => $online, 'radios' => $r];
         }
         return ['console' => $c, 'site' => $site, 'aps' => $rows, 'aps_flagged' => $flagged,
-            'note' => 'tx_packets/tx_retries เป็นตัวนับสะสมตั้งแต่ AP บูต · controller ไม่ส่งจำนวน beacon ผ่าน API นี้ · status disabled = ทุก SSID บนคลื่นถูกปิดด้วย wlan_overrides'];
+            'note' => 'tx/rx packets และ tx_retries รวมจาก vap_table (มุมของ AP: tx = AP ส่งไปหา client) เป็นตัวนับสะสมตั้งแต่ AP บูต · tx_retries_pct = retries ÷ (packets + retries) · radio_stats_raw = ค่าจาก radio_table_stats ซึ่งเป็นคนละตัวนับ (แสดงไว้เทียบเท่านั้น) · controller ไม่ส่งจำนวน beacon ผ่าน API นี้ · status disabled = ทุก SSID บนคลื่นถูกปิดด้วย wlan_overrides'];
+    }
+
+    /** [tx_packets, tx_retries, rx_packets] รวมทุก VAP ของคลื่นหนึ่ง */
+    private static function vapCounters(array $vs): array
+    {
+        $sum = fn(string $k) => array_sum(array_map(fn($v) => (int)($v[$k] ?? 0), $vs));
+        return [$sum('tx_packets'), $sum('tx_retries'), $sum('rx_packets')];
+    }
+
+    /** % การส่งซ้ำ: retries ÷ (ส่งสำเร็จ + ส่งซ้ำ) — ไม่เกิน 100 */
+    private static function retryPct(int|float|null $packets, int|float|null $retries): ?float
+    {
+        $p = (float)$packets; $r = (float)$retries;
+        return $p + $r > 0 && $r >= 0 ? round($r * 100 / ($p + $r), 1) : null;
     }
 
     // ------------------------------------------------------------ ผลกระทบถ้าปิดคลื่น
@@ -504,13 +589,14 @@ trait UnifiRadio
         $out = [];
         foreach ($sel as $d) {
             $m = strtolower((string)$d['mac']); $r = [];
+            $vaps = []; foreach ((array)($d['vap_table'] ?? []) as $v) $vaps[self::bandKey((string)($v['radio'] ?? ''))][] = $v;
             foreach ((array)($d['radio_table_stats'] ?? []) as $s) {
                 $b = self::bandKey((string)($s['radio'] ?? '')); $cl = $sta[$m][$b] ?? [];
                 $sat = array_filter(array_map(fn($x) => $x['satisfaction'] ?? null, $cl), fn($v) => is_numeric($v) && $v >= 0);
                 $sig = array_filter(array_map(fn($x) => $x['signal'] ?? null, $cl), 'is_numeric');
                 $r[$b] = ['channel' => $s['channel'] ?? null, 'util_total' => $s['cu_total'] ?? null, 'util_self_tx' => $s['cu_self_tx'] ?? null, 'util_self_rx' => $s['cu_self_rx'] ?? null,
                     'clients' => count($cl), 'satisfaction_avg' => $sat ? round(array_sum($sat) / count($sat)) : null, 'signal_avg' => $sig ? round(array_sum($sig) / count($sig)) : null,
-                    'tx_packets' => $s['tx_packets'] ?? null, 'tx_retries' => $s['tx_retries'] ?? null];
+                    'tx_packets' => self::vapCounters($vaps[$b] ?? [])[0], 'tx_retries' => self::vapCounters($vaps[$b] ?? [])[1]];
             }
             $out[$m] = ['name' => (string)(($d['name'] ?? '') ?: $m), 'online' => (int)($d['state'] ?? 0) === 1, 'uptime' => (int)($d['uptime'] ?? 0), 'clients' => (int)($d['num_sta'] ?? 0),
                 'satisfaction' => $d['satisfaction'] ?? null, 'radios' => $r];
@@ -555,7 +641,7 @@ trait UnifiRadio
                 }
                 // retries ช่วงระหว่าง snapshot (ตัวนับสะสม — ถ้า AP รีบูตจะคำนวณไม่ได้)
                 $dp = $num($n['tx_packets'] ?? null) - $num($o['tx_packets'] ?? null); $dr = $num($n['tx_retries'] ?? null) - $num($o['tx_retries'] ?? null);
-                if (isset($o['tx_packets'], $n['tx_packets']) && $dp > 0 && $dr >= 0) $x['tx_retries_pct_between'] = round($dr * 100 / $dp, 1);
+                if (isset($o['tx_packets'], $n['tx_packets']) && $dp > 0 && $dr >= 0) $x['tx_retries_pct_between'] = self::retryPct($dp, $dr);
                 if (!$n) $x['status'] = 'ไม่มีคลื่นนี้แล้ว (ปิด/ไม่ได้รายงาน)';
                 $row[$b] = $x;
             }
@@ -580,6 +666,7 @@ trait UnifiRadio
         $plan = []; $done = [];
         foreach (array_reverse((array)$rec['items']) as $it) {
             $id = (string)$it['_id'];
+            if ($it['kind'] === 'device' && isset($devs[$id])) { try { $devs[$id] = $this->devConfig($c, $ref, $id) + $devs[$id]; } catch (\Throwable) {} }
             $cur = match ($it['kind']) { 'device' => $devs[$id] ?? null, 'wlan' => $wl[$id] ?? null, 'apgroup' => $grp[$id] ?? null, default => null };
             $what = "{$it['kind']} " . ($it['name'] ?? $id);
             if ($cur === null) { $plan[] = "$what: ไม่พบแล้ว — ข้าม"; continue; }
@@ -633,6 +720,45 @@ trait UnifiRadio
         return [$c, $ref, $name, $this->apLayoutInfo($c, $ref, $extraAps)];
     }
 
+    // ------------------------------------------------------------ ค่าตั้งดิบของอุปกรณ์ + diff (ใช้หา payload ที่ controller รุ่นนี้ใช้จริง)
+    private static function flat(mixed $v, string $p = '', array &$o = []): array
+    {
+        if (is_array($v) && $v !== []) {
+            // list ของวิทยุ/override: ใช้ radio/wlan_id เป็นชื่อ แทนลำดับ (ลำดับเปลี่ยนได้)
+            foreach ($v as $k => $x) {
+                $key = is_int($k) && is_array($x) ? (isset($x['radio']) ? 'radio=' . $x['radio'] . (isset($x['wlan_id']) ? ',wlan=' . $x['wlan_id'] : '') : (isset($x['port_idx']) ? 'port=' . $x['port_idx'] : $k)) : $k;
+                self::flat($x, $p === '' ? (string)$key : "$p.$key", $o);
+            }
+        } else $o[$p] = $v;
+        return $o;
+    }
+
+    private function deviceConfig(array $a): array
+    {
+        $c = $this->pick($a); [$ref, $d] = $this->legacyDevice($c, $a);
+        $cfg = self::noSecret($this->devConfig($c, $ref, (string)$d['_id']));
+        $stat = self::noSecret($d);
+        $file = $this->store('unifi-devcfg') . '/' . str_replace(':', '', strtolower((string)$d['mac'])) . '.json';
+        $o = ['console' => $c, 'device' => $d['name'] ?? $d['mac'], 'mac' => $d['mac']];
+        if (!empty($a['compare'])) {
+            if (!is_file($file)) throw new \InvalidArgumentException('ยังไม่ได้บันทึกค่าของอุปกรณ์นี้ — เรียกด้วย save=true ก่อน');
+            $old = (array)json_decode((string)file_get_contents($file), true);
+            $diff = [];
+            foreach (['config' => [$old['config'] ?? [], $cfg], 'stat' => [$old['stat'] ?? [], $stat]] as $src => [$x, $y]) {
+                $fx = self::flat($x); $fy = self::flat($y);
+                foreach (array_unique(array_merge(array_keys($fx), array_keys($fy))) as $k) {
+                    if (preg_match('/(^|\.)(uptime|last_seen|_uptime|bytes|packets|retries|num_sta|satisfaction|cu_|.*-r$|stat|system-stats|sys_stats|temperatures|time|next_|rx_|tx_(?!power)|uplink\.(?!type))/', $k)) continue;
+                    if (json_encode($fx[$k] ?? null) !== json_encode($fy[$k] ?? null)) $diff[$src][] = "$k: " . json_encode($fx[$k] ?? null, JSON_UNESCAPED_UNICODE) . ' → ' . json_encode($fy[$k] ?? null, JSON_UNESCAPED_UNICODE);
+                }
+            }
+            return $o + ['saved_at' => $old['time'] ?? null, 'diff' => $diff ?: '(ไม่มีค่าตั้งที่เปลี่ยน)',
+                'note' => 'config = rest/device (ค่าที่ตั้ง), stat = stat/device (สถานะ) · ตัวนับ/สถิติถูกตัดออก · ส่งผลนี้ให้ผู้พัฒนาเพื่อให้ unifi_radio_enable ใช้ payload เดียวกับหน้าเว็บ'];
+        }
+        if (!empty($a['save'])) file_put_contents($file, json_encode(['time' => date('Y-m-d H:i:s'), 'config' => $cfg, 'stat' => $stat], JSON_UNESCAPED_UNICODE));
+        $keys = fn(array $r) => array_filter($r, fn($k) => (bool)preg_match('/radio|wlan|vap|band|mesh|power|override|disabled/i', (string)$k), ARRAY_FILTER_USE_KEY);
+        return $o + ['config' => $keys($cfg), 'config_keys' => array_keys($cfg)] + (!empty($a['save']) ? ['saved' => true, 'next' => 'เปลี่ยนค่าในหน้าเว็บ UniFi (เช่น ปิด 2.4 GHz ของ AP นี้) แล้วเรียกซ้ำด้วย compare=true'] : []);
+    }
+
     // ------------------------------------------------------------ tools
     private function radioTools(array $one): array
     {
@@ -641,11 +767,15 @@ trait UnifiRadio
         $untested = ' (ยังไม่ได้ทดสอบกับ controller จริง)';
         return [
             ['name' => 'unifi_radio_enable', 'write' => true,
-             'description' => 'เปิด/ปิดวิทยุของ AP UniFi ทีละคลื่น (radio_2g_enabled / radio_5g_enabled) เลือก AP ด้วย macs / name_contains / ap_group หรือ all=true — ปิดด้วย wlan_overrides (ทุก SSID บนคลื่นนั้น enabled=false) · แผนบอก จาก → เป็น ต่อ AP, เตือนเมื่อยังมี client บนคลื่นที่จะปิด (จำนวน + รายชื่อ), รุ่นคลื่นเดียว (เช่น U2Lv2) หรือทุกคลื่นถูกปิด = ปิดทั้งเครื่อง (ต้องส่ง allow_all_radios_off=true) และไม่ยอมปิด 5 GHz ของ AP ที่เกี่ยวกับ mesh · คืน change_id ใช้ย้อนด้วย unifi_change_revert · แนะนำ unifi_change_snapshot ก่อน' . $untested,
+             'description' => 'เปิด/ปิดวิทยุของ AP UniFi ทีละคลื่น (radio_2g_enabled / radio_5g_enabled) เลือก AP ด้วย macs / name_contains / ap_group หรือ all=true — ปิดด้วย wlan_overrides (ทุก SSID บนคลื่นนั้น enabled=false) · แผนบอก จาก → เป็น ต่อ AP, เตือนเมื่อยังมี client บนคลื่นที่จะปิด (จำนวน + รายชื่อ), รุ่นคลื่นเดียว (เช่น U2Lv2) หรือทุกคลื่นถูกปิด = ปิดทั้งเครื่อง (ต้องส่ง allow_all_radios_off=true) และไม่ยอมปิด 5 GHz ของ AP ที่เกี่ยวกับ mesh · อ่านค่ากลับจาก rest/device — ถ้า controller ไม่เก็บค่าจะคืนค่าเดิมและตอบ error (ไม่บันทึก change) แล้วให้ใช้ unifi_device_config หา payload ที่ controller รุ่นนี้ใช้ · คืน change_id เฉพาะ AP ที่สำเร็จ ใช้ย้อนด้วย unifi_change_revert · แนะนำ unifi_change_snapshot ก่อน' . $untested,
              'params' => $one + $site + $sel + ['all' => ['boolean', 'true = ทุก AP ใน site', false],
                  'radio_2g_enabled' => ['boolean', 'false = ปิด 2.4 GHz, true = เปิด', false], 'radio_5g_enabled' => ['boolean', 'false = ปิด 5 GHz, true = เปิด', false],
                  'allow_all_radios_off' => ['boolean', 'ยอมให้ AP ที่ไม่เหลือคลื่นไหนเปิดอยู่ (ปิดทั้งเครื่อง) ค่าเริ่มต้น false', false]],
              'preview' => fn($a) => $this->radioEnableApply($a, false), 'fn' => fn($a) => $this->radioEnableApply($a, true)],
+            ['name' => 'unifi_device_config', 'write' => false,
+             'description' => 'ค่าตั้งดิบของอุปกรณ์ UniFi จาก rest/device (radio_table, wlan_overrides และ field ที่เกี่ยวกับวิทยุ/WLAN — ซ่อนรหัสผ่าน) · save=true เก็บค่าไว้ แล้วเปลี่ยนค่าในหน้าเว็บ UniFi แล้วเรียกด้วย compare=true จะเห็น field ที่เปลี่ยน (ใช้หา payload ที่ controller รุ่นนี้ใช้จริง เช่น การปิดคลื่นราย AP) — อ่านอย่างเดียว ไม่แก้ controller',
+             'params' => $one + $site + ['mac' => ['string', 'MAC ของ AP', true], 'save' => ['boolean', 'เก็บค่าปัจจุบันไว้เทียบ', false], 'compare' => ['boolean', 'เทียบกับค่าที่เก็บไว้', false]],
+             'fn' => fn($a) => $this->deviceConfig($a)],
             ['name' => 'unifi_ap_groups', 'write' => false,
              'description' => 'AP group ของ site UniFi: AP สมาชิกแต่ละ group (ชื่อ, ออฟไลน์), SSID ที่ผูกกับ group และ AP ที่ไม่อยู่ใน group ไหน — ถ้าอ่านไม่ได้จะบอกสาเหตุ (ไม่คืนค่าว่างเงียบ ๆ)' . $untested,
              'params' => $one + $site, 'fn' => fn($a) => $this->apGroupsView($a)],
@@ -656,10 +786,10 @@ trait UnifiRadio
                  'bind_ssids' => ['string', 'SSID ที่จะผูกกับ group นี้ (คั่นด้วย ,)', false], 'unbind_ssids' => ['string', 'SSID ที่จะถอดออกจาก group นี้', false]],
              'preview' => fn($a) => $this->apGroupSetApply($a, false), 'fn' => fn($a) => $this->apGroupSetApply($a, true)],
             ['name' => 'unifi_ap_radio_status', 'write' => false,
-             'description' => 'สถานะวิทยุจริงต่อ AP ต่อคลื่น: up/down/disabled/offline, ช่องจริงเทียบช่องที่ตั้ง, tx power จริง (dBm), VAP ที่ปล่อยจริง (SSID + BSSID), จำนวน client, tx/rx packets, tx retries %, util — ตั้งธงเมื่อวิทยุเปิดแต่ไม่มี VAP หรือ tx_packets = 0 หรือช่องไม่ตรง · ใช้ตรวจ AP ที่มี client 5 GHz = 0' . $untested,
+             'description' => 'สถานะวิทยุจริงต่อ AP ต่อคลื่น: up/down/disabled/offline, ช่องจริงเทียบช่องที่ตั้ง, tx power จริง (dBm), VAP ที่ปล่อยจริง (SSID + BSSID), จำนวน client, tx/rx packets และ tx retries จาก vap_table (tx retries % = retries ÷ (packets + retries) ไม่เกิน 100), util — ตั้งธงเมื่อวิทยุเปิดแต่ไม่มี VAP หรือ tx_packets = 0 หรือช่องไม่ตรง · ใช้ตรวจ AP ที่มี client 5 GHz = 0' . $untested,
              'params' => $one + $site + $sel, 'fn' => fn($a) => $this->radioStatus($a)],
             ['name' => 'unifi_band_disable_impact', 'write' => false,
-             'description' => 'ประเมินก่อนปิดคลื่น (band = 2g/5g) บน AP ที่เลือก: client ที่อยู่บนคลื่นนั้น, รองรับอีกคลื่นไหม (เห็นจริงตอนนี้/ในประวัติ history_hours จาก event log), รุ่น WiFi, AP อื่นของเราที่ได้ยินบนคลื่นเดียวกัน (ที่ client น่าจะย้ายไป), เตือน AP คลื่นเดียว — อ่านอย่างเดียว ใช้ก่อน unifi_radio_enable' . $untested,
+             'description' => 'ประเมินก่อนปิดคลื่น (band = 2g/5g) บน AP ที่เลือก: client ที่อยู่บนคลื่นนั้น, รองรับอีกคลื่นไหม (เห็นจริงตอนนี้/ในประวัติ history_hours จาก stat/event หรือ v2 system-log ของ controller รุ่นใหม่), รุ่น WiFi, AP อื่นของเราที่ได้ยินบนคลื่นเดียวกัน (ที่ client น่าจะย้ายไป), เตือน AP คลื่นเดียว — อ่านอย่างเดียว ใช้ก่อน unifi_radio_enable' . $untested,
              'params' => $one + $site + $sel + ['all' => ['boolean', 'true = ทุก AP ใน site', false], 'band' => ['string', '2g หรือ 5g (คลื่นที่จะปิด)', true],
                  'history_hours' => ['integer', 'ดูประวัติคลื่นที่ client เคยต่อย้อนหลังกี่ชั่วโมง (ค่าเริ่มต้น 24, สูงสุด 168, 0 = ไม่ดู)', false]],
              'fn' => fn($a) => $this->bandImpact($a)],
