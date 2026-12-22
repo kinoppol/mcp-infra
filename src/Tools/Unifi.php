@@ -376,7 +376,9 @@ final class Unifi
             };
             if (isset($a['tx_power_mode']) && $a['tx_power_mode'] !== '') {
                 $m = strtolower((string)$a['tx_power_mode']);
-                if (!in_array($m, ['auto', 'high', 'medium', 'low'], true)) throw new \InvalidArgumentException('tx_power_mode ต้องเป็น auto, high, medium หรือ low');
+                if ($m === 'disabled') throw new \InvalidArgumentException('ปิดคลื่นให้ใช้ unifi_radio_enable (radio_2g_enabled/radio_5g_enabled=false) — มีคำเตือน client/mesh/รุ่นคลื่นเดียว และเก็บ tx power เดิมไว้เปิดคืน');
+                if (!in_array($m, ['auto', 'high', 'medium', 'low'], true)) throw new \InvalidArgumentException('tx_power_mode ต้องเป็น auto, high, medium หรือ low (ปิดคลื่นใช้ unifi_radio_enable)');
+                if (($x['tx_power_mode'] ?? '') === 'disabled') $changes[] = "$label: คลื่นนี้ถูกปิดอยู่ (disabled) — ตั้ง tx power จะเปิดคลื่นนี้กลับมา";
                 $set('tx_power_mode', $m, 'tx power');
             }
             if (isset($a['width']) && $a['width'] !== '') {
@@ -838,13 +840,12 @@ final class Unifi
                  $grows = $this->apGroupRows($c, $ref, $gerr);
                  $byAp = self::groupsByAp($grows);
                  $wlans = $this->ls($c, $ref, '/rest/wlanconf');
-                 try { $offG = $this->wlanGroupInfo($c, $ref)[1]; } catch (\Throwable) { $offG = null; }
-                 $aps = array_map(function ($d) use ($byAp, $wlans, $offG) {
+                 $aps = array_map(function ($d) use ($byAp, $wlans) {
                      $v = self::radioView($d);
                      $v['ap_groups'] = $byAp[str_replace(':', '', strtolower((string)($d['mac'] ?? '')))] ?? [];
                      foreach ((array)($d['radio_table'] ?? []) as $x) {
                          $b = self::bandKey((string)($x['radio'] ?? ''));
-                         if (isset($v['radios'][$b])) $v['radios'][$b]['enabled'] = self::bandState($d, (string)$x['radio'], $wlans, $offG);
+                         if (isset($v['radios'][$b])) $v['radios'][$b]['enabled'] = self::bandState($d, (string)$x['radio'], $wlans);
                      }
                      $v['uplink'] = (string)($d['uplink']['type'] ?? '') === 'wireless' ? 'mesh (ไร้สาย)' : 'สาย';
                      return $v;

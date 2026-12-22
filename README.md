@@ -26,15 +26,15 @@ mcp-infra/
 | วินิจฉัย | diagnose_user, wifi_find_client, **wifi_rf_overview** (UniFi + Omada: ช่อง, util, client ต่อคลื่น, คู่ช่องทับ, แผนช่องที่แนะนำ)† | — |
 
 † **ยังไม่ได้ทดสอบกับอุปกรณ์จริง** — ทดสอบกับ controller จำลอง (fake server) ตามโครงสร้าง UniFi Network legacy/v2 API และ Omada Open API เท่านั้น:
-`unifi_radio_enable` (ปิดคลื่นด้วย `wlan_overrides` ของ AP — controller บางรุ่นอาจเก็บแบบอื่น tool จะอ่านค่ากลับมาเทียบและบอกถ้าไม่ตรง), `unifi_ap_groups`, `unifi_ap_group_set` (`/v2/api/site/{site}/apgroups`),
+`unifi_radio_enable` (ปิดคลื่นด้วย `radio_table[].tx_power_mode = "disabled"` แบบเดียวกับหน้าเว็บ, เปิดคืนด้วย tx power เดิมจาก change log, ตรวจว่า VAP หายจริง), `unifi_ap_groups`, `unifi_ap_group_set` (`/v2/api/site/{site}/apgroups`),
 `unifi_ap_radio_status`, `unifi_band_disable_impact` (ประวัติคลื่นจาก `stat/event` — Network รุ่นใหม่บางรุ่นอาจไม่มี จะแสดง history_error), `unifi_change_snapshot` / `unifi_change_compare`, `unifi_change_revert`, `wifi_rf_overview`
 และส่วนที่เพิ่มใน tool เดิม: AP group ต่อ AP + สถานะเปิด/ปิดคลื่นใน `unifi_radio_settings`, client capability (`wifi_gen`, `supports_5g`/`supports_6g`, `bands_seen`) และการแบ่งหน้า (`offset`/`next_offset`) ใน `unifi_wifi_clients` / `unifi_client_find`,
 `change_id` ใน `unifi_radio_set` / `unifi_wlan_set`, BSSID ของเราที่ไม่อยู่ใน vap_table (เดาจาก MAC ของ AP และรวมทุก site) ใน `unifi_rf_environment` / `unifi_rogue_aps` / `unifi_ap_spacing`, ค่าต่อคลื่นใน `unifi_stats_history type=ap`,
 คำเตือน client บนคลื่นที่จะปิดใน `omada_radio_set` · ประวัติการเปลี่ยนแปลงและ snapshot เก็บที่ `logs/unifi-changes/`, `logs/unifi-snapshots/`
-**ผลทดสอบกับ controller จริง (2026-12-22, Site1):** `unifi_radio_enable` รุ่นแรกส่ง `wlan_overrides` แบบมีแค่ `enabled=false` แล้ว controller ไม่เก็บค่า (VAP 2.4 GHz ยัง up) —
-ตอนนี้ส่ง entry แบบเต็มเหมือนหน้าเว็บ (ชื่อ SSID/รหัส/VLAN), อ่านกลับจาก `rest/device` ถ้าไม่ตรงจะคืนค่าเดิมและตอบ error โดยไม่บันทึก change · ถ้ายังไม่ได้ผล ให้หา field ที่หน้าเว็บใช้ด้วย
-`unifi_device_config save=true` → ปิดคลื่นในหน้าเว็บ (AP › Settings › Radios) → `unifi_device_config compare=true` · `unifi_ap_radio_status` เดิมผสมตัวนับจาก radio_table_stats กับ vap_table (tx/rx ดูสลับกัน, retries เกิน 100%) — ตอนนี้ใช้ vap_table อย่างเดียว ·
-controller รุ่นนี้ไม่มี `wlan_overrides` บน AP แต่ใช้ `wlangroup_id_ng`/`wlangroup_id_na` — `unifi_radio_enable` จึงปิดคลื่นด้วยการผูกคลื่นนั้นกับ WLAN group ว่าง "MCP radio off" (สร้างให้ครั้งแรก, revert คืน group เดิม; ยังไม่ได้ยืนยันกับ controller จริงว่า VAP หายจริง) · controller รุ่นนี้ไม่รองรับ `GET rest/device/{id}` (404) — อ่านค่าตั้งจาก `rest/device` ทั้งรายการแทน (สำรอง: stat/device) · controller รุ่นนี้ไม่มี `stat/event` (404) — ประวัติคลื่นของ client อ่านจาก v2 system-log (event CLIENT_CONNECTED/ROAMED ที่มี "Ch. N (x GHz)") แทน
+**ผลทดสอบกับ controller จริง (2026-12-22, Site1):** การปิดคลื่นราย AP ในหน้าเว็บ (Settings › Radios › Transmit Power = Disabled) เปลี่ยนแค่ `radio_table[radio].tx_power_mode` เป็น `"disabled"`
+(หาได้ด้วย `unifi_device_config save=true` → ปิดในหน้าเว็บ → `compare=true`) — VAP ของคลื่นนั้นหายจาก vap_table · `unifi_radio_enable` จึงใช้วิธีนี้ (เลิกใช้ `wlan_overrides` / WLAN group ซึ่ง controller รุ่นนี้ไม่เก็บ/ไม่ให้สร้าง)
+อ่านค่ากลับ ถ้าไม่ตรงจะคืนค่าเดิมและตอบ error โดยไม่บันทึก change · `unifi_radio_set` ไม่รับ `disabled` (ชี้ไป `unifi_radio_enable`) · `unifi_ap_radio_status` ใช้ตัวนับจาก vap_table อย่างเดียว (เดิมผสมกับ radio_table_stats ทำให้ tx/rx ดูสลับ, retries เกิน 100%) ·
+controller รุ่นนี้ไม่รองรับ `GET rest/device/{id}` และ `GET rest/device` (404) — อ่านค่าตั้งจาก `stat/device/{mac}` · ไม่มี `stat/event` (404) — ประวัติคลื่นของ client อ่านจาก v2 system-log (event CLIENT_CONNECTED/ROAMED ที่มี "Ch. N (x GHz)") แทน
 แก้บั๊ก: `unifi_radio_settings` ไม่ซ่อนข้อผิดพลาดของ AP group แล้ว (เดิมคืน `[]`), `unifi_ap_load` util_total ไม่น้อยกว่า self tx+rx, legacy API อ่านซ้ำเมื่อได้ HTTP 502/503/504
 
 ตั้ง `READ_ONLY => true` ใน config.php เพื่อซ่อน tool ที่แก้ไขระบบทั้งหมด · เปิด/ปิดทีละตัวได้ที่หน้า admin › **เปิด/ปิด tool** (`DISABLED_TOOLS`)
