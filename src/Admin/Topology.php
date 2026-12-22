@@ -156,7 +156,7 @@ final class Topology
                         'เห็นล่าสุด' => !$d['online'] && $d['last_seen'] ? date('Y-m-d H:i', $d['last_seen']) : '']),
                 ];
             }
-            $sites[$key] = ['key' => $key, 'name' => $s['name'], 'source' => "UniFi · $con", 'nodes' => $nodes, 'notes' => [], 'wired' => $s['wired'] ?? []];
+            $sites[$key] = ['key' => $key, 'name' => $s['name'], 'source' => "UniFi · $con", 'nodes' => $nodes, 'notes' => [], 'at' => self::at($s['wired'] ?? [], 'UniFi')];
         }
         return ['type' => 'unifi', 'sites' => $sites];
     }
@@ -180,12 +180,12 @@ final class Topology
                     'id' => $d['mac'], 'name' => $d['name'], 'kind' => $d['kind'], 'source' => 'Omada', 'model' => $d['model'], 'ip' => $d['ip'],
                     'online' => $d['online'], 'clients' => $d['clients'], 'cap' => $d['cap'], 'client_list' => $d['client_list'], 'parent' => $d['uplink']['mac'] ?: null,
                     'link' => ['port' => $d['uplink']['port'], 'speed' => 0, 'wireless' => $d['uplink']['wireless'], 'tx_bps' => 0, 'rx_bps' => 0, 'inferred' => false],
-                    'info' => array_filter(['เฟิร์มแวร์' => $d['version'], 'ต่อขึ้นที่พอร์ต' => $d['uplink']['port'] ?: '',
+                    'info' => array_filter(['สถานะใน Omada' => $d['state'] ?? '', 'เฟิร์มแวร์' => $d['version'], 'ต่อขึ้นที่พอร์ต' => $d['uplink']['port'] ?: '', 'uplink ที่ Omada รายงาน' => $d['uplink_note'] ?? '',
                         'ออนไลน์มา' => $d['online'] && $d['uptime'] ? self::ago($d['uptime']) : '',
                         'เห็นล่าสุด' => !$d['online'] && $d['last_seen'] ? date('Y-m-d H:i', $d['last_seen']) : '']),
                 ];
             }
-            $sites[$key] = ['key' => $key, 'name' => $s['name'], 'source' => "Omada · $con", 'nodes' => $nodes, 'notes' => [], 'guest' => true];
+            $sites[$key] = ['key' => $key, 'name' => $s['name'], 'source' => "Omada · $con", 'nodes' => $nodes, 'notes' => [], 'guest' => true, 'at' => self::at($s['wired'] ?? [], 'Omada')];
         }
         return ['type' => 'unifi', 'sites' => $sites];
     }
@@ -236,7 +236,7 @@ final class Topology
             $hits = []; $why = [];
             foreach ($sites as $k => $s) {
                 if (!empty($s['guest'])) continue;
-                $n = count(array_intersect_key($s['wired'] ?? [], array_flip($macs)));
+                $n = count(array_intersect_key($s['at'] ?? [], array_flip($macs)));
                 if ($n) { $hits[$k] = ($hits[$k] ?? 0) + $n * 10; $why[$k][] = "เสียบสายกับสวิตช์ของ site นี้ $n ตัว"; }
             }
             foreach ($gws as $g) {
@@ -249,6 +249,7 @@ final class Topology
                 $n['info']['รวมเข้าผังเพราะ'] = implode(', ', $why[$to]);
                 $sites[$to]['nodes'][$mac] = $n; $macSite[$mac] = $to;
             }
+            foreach ($g0['at'] ?? [] as $mac => $l) $sites[$to]['at'][$mac] = array_merge($sites[$to]['at'][$mac] ?? [], $l);
             $sites[$to]['source'] .= ' + ' . $g0['source'];
             $sites[$to]['notes'][] = "{$g0['source']} · {$g0['name']}: " . count($g0['nodes']) . ' ตัว รวมเข้าผังนี้ (' . implode(', ', $why[$to]) . ')';
             unset($sites[$gk]);
@@ -281,6 +282,7 @@ final class Topology
 
         // ---------- โยงอุปกรณ์ที่หาแม่ไม่เจอเข้า gateway ของ site (อนุมาน)
         foreach ($sites as $k => &$s) {
+            self::place($s);
             $gwIds = array_keys(array_filter($s['nodes'], fn($n) => $n['kind'] === 'gateway'));
             $byMac = [];
             foreach ($gwIds as $gid) foreach ($s['nodes'][$gid]['macs'] ?? [] as $mac) $byMac[$mac] = $gid;
@@ -290,12 +292,6 @@ final class Topology
                 if (in_array($n['kind'], ['internet', 'gateway'], true)) continue;
                 if ($n['parent'] !== null && isset($s['nodes'][$n['parent']])) continue;
                 if ($n['parent'] !== null && isset($byMac[$n['parent']])) { $n['parent'] = $byMac[$n['parent']]; continue; }
-                // เสียบสายกับสวิตช์ UniFi ใน site นี้ (เห็นจากตาราง client ของ UniFi) — โยงด้วย MAC จริง
-                [$sw, $port] = $s['wired'][$id] ?? [null, 0];
-                if ($sw !== null && $sw !== $id && isset($s['nodes'][$sw])) {
-                    $n['parent'] = $sw; $n['link'] = ['port' => $port, 'speed' => 0, 'wireless' => false, 'tx_bps' => 0, 'rx_bps' => 0, 'inferred' => false, 'label' => 'จาก MAC table'];
-                    continue;
-                }
                 if ($n['parent'] === null && !$gwIds) continue;
                 $orphans++;
                 if ($gwIds) { $n['parent'] = $gwIds[0]; $n['link']['inferred'] = true; }
@@ -304,12 +300,62 @@ final class Topology
             unset($n);
             if ($orphans && $gwIds) $s['notes'][] = "อุปกรณ์ $orphans ตัวต่อผ่านอุปกรณ์ที่ระบบไม่ได้เชื่อมต่อ — เส้นประคือการเชื่อมโยงที่อนุมาน";
             foreach ($s['nodes'] as &$n) unset($n['macs'], $n['arp']);
-            unset($n, $s['wired'], $s['guest']);
+            unset($n, $s['at'], $s['guest']);
             $s['nodes'] = array_values($s['nodes']);
         }
         unset($s);
         uasort($sites, fn($a, $b) => strnatcasecmp($a['name'], $b['name']));
         return array_values($sites);
+    }
+
+    /** @param array<string,array{0:string,1:int}> $m MAC → [สวิตช์, พอร์ต] @return array<string,list<array{0:string,1:int,2:string}>> */
+    private static function at(array $m, string $src): array
+    {
+        return array_map(fn($v) => [[(string)$v[0], (int)$v[1], $src]], $m);
+    }
+
+    /**
+     * วางอุปกรณ์ที่สวิตช์ "ลึกที่สุด" ที่เห็น MAC ของมัน (รวมทุกยี่ห้อ)
+     * ผู้สมัคร = uplink ที่ controller บอก + สวิตช์ที่เห็น MAC บนพอร์ตปลายทาง (ตาราง MAC ของ UniFi/Omada)
+     * ตัดผู้สมัคร Y ทิ้งเมื่อผู้สมัครอีกตัว X ก็อยู่หลังพอร์ตเดียวกันของ Y (X อยู่ลึกกว่า) · ทำให้เกิดวงวน = คงค่าเดิม
+     */
+    private static function place(array &$s): void
+    {
+        $nodes = &$s['nodes']; $at = $s['at'] ?? [];
+        if (!$at) return;
+        $orig = array_map(fn($n) => $n['parent'], $nodes);
+        $locs = function (string $id) use (&$nodes, $at, $orig): array {
+            $l = $at[$id] ?? [];
+            if (($p = $orig[$id] ?? null) !== null) $l[] = [$p, (int)($nodes[$id]['link']['port'] ?? 0), 'controller'];
+            return $l;
+        };
+        $samePort = fn(int $a, int $b) => $a === 0 || $b === 0 || $a === $b;
+        $new = [];
+        foreach ($nodes as $id => $n) {
+            if (in_array($n['kind'], ['internet', 'gateway'], true) || !empty($n['link']['wireless'])) continue;
+            $cand = [];
+            foreach ($locs((string)$id) as [$sw, $p, $src]) if ($sw !== $id && isset($nodes[$sw])) $cand[$sw] ??= [$p, $src];
+            if (count($cand) < 2 && (!$cand || isset($cand[$orig[$id] ?? '']))) continue;
+            foreach (array_keys($cand) as $y) {
+                foreach ($cand as $x => $_) {
+                    if ($x === $y) continue;
+                    foreach ($locs((string)$x) as [$sw, $p]) if ($sw === $y && $samePort($p, $cand[$y][0])) { unset($cand[$y]); continue 3; }
+                }
+            }
+            if (!$cand) continue;
+            // เหลือหลายตัว: เชื่อตาราง MAC (พอร์ตปลายทาง) ก่อน uplink ที่ controller เดา
+            uasort($cand, fn($a, $b) => (int)($a[1] === 'controller') <=> (int)($b[1] === 'controller'));
+            $sw = array_key_first($cand);
+            if ($sw !== ($orig[$id] ?? null)) $new[$id] = [$sw, $cand[$sw][0], $cand[$sw][1]];
+        }
+        foreach ($new as $id => [$sw, $p, $src]) {
+            $nodes[$id]['parent'] = $sw;
+            // เดินขึ้นไปหาแม่ ถ้าวนกลับมาที่ตัวเอง = ข้อมูลขัดกัน คืนค่าเดิม
+            for ($cur = $sw, $i = 0; $cur !== null && $i < 64; $cur = $nodes[$cur]['parent'] ?? null, $i++) if ($cur === $id) { $nodes[$id]['parent'] = $orig[$id]; continue 2; }
+            $nodes[$id]['link'] = ['port' => $p, 'speed' => 0, 'wireless' => false, 'tx_bps' => 0, 'rx_bps' => 0, 'inferred' => false, 'label' => "ตาราง MAC ของ $src"];
+            $nodes[$id]['info']['ตำแหน่งจาก'] = "ตาราง MAC ของ $src: " . ($nodes[$sw]['name'] ?? $sw) . ($p ? " port $p" : '')
+                . (($o = $orig[$id] ?? null) !== null ? ' (controller บอกว่าต่อ ' . ($nodes[$o]['name'] ?? $o) . ')' : '');
+        }
     }
 
     private static function short(\Throwable $e): string

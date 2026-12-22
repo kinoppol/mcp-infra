@@ -122,14 +122,18 @@ final class Omada
     /**
      * อุปกรณ์ของ site เดียว รูปแบบเดียวกับ Unifi::topologySite() — ต่อกันด้วย uplinkDeviceMac
      * Open API ไม่ให้อัตรารับ/ส่งของ uplink จึงเป็น 0 (เส้นไม่มีตัวเลขปริมาณข้อมูล)
+     * wired = MAC → [สวิตช์ Omada, พอร์ต] จากตาราง MAC (client.switchMac/port) เฉพาะพอร์ตปลายทาง:
+     * พอร์ตที่เห็น MAC มากที่สุดของสวิตช์แต่ละตัวถือเป็นพอร์ต uplink (เห็นทั้งเครือข่ายด้านบน รวมอุปกรณ์ยี่ห้ออื่น) จึงไม่นับ
+     * uplink ของอุปกรณ์ที่ Omada บอกว่าอยู่บนพอร์ต uplink ของสวิตช์ = Omada เดาจาก MAC ที่เห็นผ่านพอร์ตนั้น ไม่ใช่ต่ออยู่จริง จึงตัดทิ้ง
      */
     public function topologySite(string $c, string $siteId, string $name): array
     {
         if (!isset($this->hosts[$c])) throw new \InvalidArgumentException("ไม่พบ Omada controller \"$c\"");
         $s = '/sites/' . rawurlencode($siteId);
-        $sta = [];
+        $sta = []; $tab = [];
         try {
             foreach ($this->list($c, "$s/clients") as $x) {
+                if (!empty($x['switchMac']) && !empty($x['port']) && !empty($x['mac'])) $tab[self::key((string)$x['mac'])] = [self::key((string)$x['switchMac']), (int)$x['port']];
                 if (empty($x['wireless']) || empty($x['apMac'])) continue;
                 $sta[self::key((string)$x['apMac'])][] = ['name' => (string)(($x['name'] ?? '') ?: ($x['hostName'] ?? '') ?: ($x['mac'] ?? '')), 'ip' => (string)($x['ip'] ?? ''),
                     'ssid' => (string)($x['ssid'] ?? ''), 'band' => [0 => '2.4G', 1 => '5G', 2 => '5G', 3 => '6G'][(int)($x['radioId'] ?? -1)] ?? '',
@@ -141,25 +145,37 @@ final class Omada
         // บาง controller ส่ง uplink มาแค่ชื่อ (uplinkDeviceName) ไม่มี MAC — แปลงชื่อ → MAC จากรายการเดียวกัน
         $byName = [];
         foreach ($rows as $d) if (($d['name'] ?? '') !== '' && !empty($d['mac'])) $byName[(string)$d['name']] = (string)$d['mac'];
+        $upOf = fn(array $d) => self::key((string)(($d['uplinkDeviceMac'] ?? '') ?: ($byName[(string)($d['uplinkDeviceName'] ?? '')] ?? '')));
+        foreach ($rows as $d) if (($u = $upOf($d)) !== '' && !empty($d['mac']) && (int)($d['uplinkDevicePort'] ?? 0) > 0) $tab[self::key((string)$d['mac'])] ??= [$u, (int)$d['uplinkDevicePort']];
+        // พอร์ต uplink ของสวิตช์แต่ละตัว = พอร์ตที่เห็น MAC มากที่สุด (ต้องมากกว่า 1 ตัว ไม่งั้นแยกไม่ออก)
+        $cnt = [];
+        foreach ($tab as [$sw, $p]) $cnt[$sw][$p] = ($cnt[$sw][$p] ?? 0) + 1;
+        $upPort = [];
+        foreach ($cnt as $sw => $ps) { arsort($ps); $p = array_key_first($ps); if ($ps[$p] > 1) $upPort[$sw] = $p; }
+        $wired = array_filter($tab, fn($v) => ($upPort[$v[0]] ?? -1) !== $v[1]);
         foreach ($rows as $d) {
             $mac = self::key((string)($d['mac'] ?? ''));
             $type = strtolower((string)($d['type'] ?? ''));
             $model = (string)(($d['modelName'] ?? '') ?: ($d['model'] ?? ''));
             $on = self::online($d);
-            $up = self::key((string)(($d['uplinkDeviceMac'] ?? '') ?: ($byName[(string)($d['uplinkDeviceName'] ?? '')] ?? '')));
+            $up = $upOf($d);
+            $viaUplink = $up !== '' && ($upPort[$up] ?? -1) === (int)($d['uplinkDevicePort'] ?? 0);
+            if ($viaUplink) $up = '';
+            $pending = (int)($d['status'] ?? 0) === 2;
             $devs[] = [
                 'mac' => $mac, 'name' => (string)(($d['name'] ?? '') ?: $model ?: $mac), 'kind' => match ($type) { 'ap' => 'ap', 'switch' => 'switch', 'gateway' => 'gateway', default => 'other' },
                 'model' => $model, 'model_name' => $model, 'ip' => (string)($d['ip'] ?? ''),
                 'cap' => $type === 'ap' ? $this->apCap($model) : null,
-                'online' => $on, 'clients' => (int)($d['clientNum'] ?? count($sta[$mac] ?? [])), 'version' => (string)(($d['firmwareVersion'] ?? '') ?: ($d['version'] ?? '')),
+                'online' => $on || $pending, 'state' => $on ? '' : self::stateText($d), 'clients' => (int)($d['clientNum'] ?? count($sta[$mac] ?? [])), 'version' => (string)(($d['firmwareVersion'] ?? '') ?: ($d['version'] ?? '')),
                 'uptime' => $on ? (int)(self::upSecs($d['uptimeLong'] ?? $d['uptime'] ?? null) ?? 0) : 0, 'last_seen' => self::secs($d['lastSeen'] ?? 0),
                 'client_list' => $sta[$mac] ?? [], 'ports_up' => 0, 'ports' => 0,
-                'uplink' => ['mac' => preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/', $up) ? $up : '', 'port' => (int)($d['uplinkDevicePort'] ?? 0),
+                'uplink_note' => $viaUplink ? 'Omada บอกว่าต่อ ' . ($d['uplinkDeviceName'] ?? '') . ' port ' . ($d['uplinkDevicePort'] ?? '') . ' ซึ่งเป็นพอร์ต uplink ของสวิตช์นั้น (เห็นผ่าน uplink ไม่ใช่เสียบอยู่จริง)' : '',
+                'uplink' => ['mac' => preg_match('/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/', $up) ? $up : '', 'port' => $up === '' ? 0 : (int)($d['uplinkDevicePort'] ?? 0),
                     'wireless' => !empty($d['wirelessLinked']) || !empty($d['wirelessUplink']) || strtolower((string)($d['uplinkDeviceType'] ?? '')) === 'ap',
                     'speed' => 0, 'tx_bps' => 0, 'rx_bps' => 0],
             ];
         }
-        return ['name' => $name, 'ref' => $siteId, 'devices' => $devs];
+        return ['name' => $name, 'ref' => $siteId, 'devices' => $devs, 'wired' => $wired, 'uplink_ports' => $upPort];
     }
 
     /** จำนวนผู้ใช้ที่แนะนำต่อ AP — ตั้งเองได้ใน OMADA_AP_CAPACITY ['EAP650' => 80] ไม่งั้นเดาจากรุ่น */
