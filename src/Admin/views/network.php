@@ -21,7 +21,7 @@ $field = function (array $f, array $v) {
 $formType = $edit['type'] ?? ($add !== '' ? $add : '');
 $types = array_values(array_unique(array_column($rows, 'label')));
 sort($types);
-$kinds = ['pfsense' => 'firewall', 'omada' => 'WiFi controller', 'unifi' => 'WiFi console', 'mikrotik' => 'router / สวิตช์'];
+$kinds = ['pfsense' => 'firewall', 'omada' => 'WiFi controller', 'unifi' => 'WiFi console', 'mikrotik' => 'router / สวิตช์', 'cisco' => 'สวิตช์ (SSH)'];
 ?>
 <h1>อุปกรณ์เครือข่าย</h1>
 <p class="help">อุปกรณ์ทุกชนิดในตารางเดียว — Claude เลือกเครื่องด้วยชื่อที่ตั้งไว้ (เช่น host="fw-hq", router="core") · secret เก็บใน config.php และไม่แสดงกลับ · เพิ่มแล้วกด <b>ทดสอบ</b>

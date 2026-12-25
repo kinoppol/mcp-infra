@@ -981,6 +981,10 @@ final class App
             ['username', 'Username', 'text', 'mcp', true],
             ['password', 'Password', 'secret', '', true],
             ['verify_ssl', 'ตรวจใบรับรอง SSL', 'bool', '', false]]],
+        'cisco' => ['Cisco SG', 'CISCO_SWITCHES', 'switch', [
+            ['url', 'SSH (ssh://IP หรือ ssh://IP:พอร์ต)', 'text', 'ssh://10.0.0.6', true],
+            ['username', 'Username (ใช้ key ไม่ใช้รหัสผ่าน)', 'text', 'mcp', true],
+            ['ssh_key', 'ไฟล์ private key บนเครื่อง MCP (เว้นว่าง = logs/cisco_sg_rsa)', 'text', '', false]]],
     ];
 
     private function netHosts(string $type): array
@@ -990,6 +994,7 @@ final class App
             'omada' => \Mcp\Tools\Omada::hosts($this->cfg),
             'unifi' => \Mcp\Tools\Unifi::hosts($this->cfg),
             'mikrotik' => \Mcp\Tools\Mikrotik::hosts($this->cfg),
+            'cisco' => \Mcp\Tools\CiscoSg::hosts($this->cfg),
         };
     }
 
@@ -1025,7 +1030,7 @@ final class App
                 foreach ($byType as $dt => $ns) foreach ($ns as $n) $owners["$dt:$n"][] = $u['username'] . ($u['disabled'] ? ' (ปิด)' : '');
             }
         }
-        $dtypeOf = ['pfsense' => 'pf', 'mikrotik' => 'mt', 'omada' => 'omada', 'unifi' => 'unifi'];
+        $dtypeOf = ['pfsense' => 'pf', 'mikrotik' => 'mt', 'cisco' => 'sg', 'omada' => 'omada', 'unifi' => 'unifi'];
         $rows = [];
         foreach ($this->pveHosts() as $n => $hh) {
             if (!$this->netAllowed('pve', (string)$n)) continue;
@@ -1062,8 +1067,9 @@ final class App
             if ($kind === 'secret' && $v === '') $v = (string)($old[$f] ?? '');   // เว้นว่าง = ใช้ค่าเดิม
             if ($f === 'url') {
                 $v = rtrim($v, '/');
-                $schemes = $t === 'mikrotik' ? 'https?|apis?' : 'https?';
-                if (!preg_match('#^(' . $schemes . ')://[^\s/]+(:\d+)?(/[^\s]*)?$#i', $v)) $errs[] = $t === 'mikrotik' ? 'URL ต้องขึ้นต้นด้วย https://, apis:// หรือ api://' : 'URL ต้องขึ้นต้นด้วย https://';
+                $schemes = match ($t) { 'mikrotik' => 'https?|apis?', 'cisco' => 'ssh', default => 'https?' };
+                if (!preg_match('#^(' . $schemes . ')://[^\s/]+(:\d+)?(/[^\s]*)?$#i', $v)) $errs[] = match ($t) {
+                    'mikrotik' => 'URL ต้องขึ้นต้นด้วย https://, apis:// หรือ api://', 'cisco' => 'ต้องเป็น ssh://IP เช่น ssh://10.0.0.6', default => 'URL ต้องขึ้นต้นด้วย https://' };
             }
             if ($f === 'path' && $v !== '' && !preg_match('#^/[A-Za-z0-9/_-]*$#', $v)) $errs[] = 'Path ต้องขึ้นต้นด้วย /';
             if ($req && $v === '') $errs[] = "ต้องใส่ $flabel";
@@ -1118,6 +1124,7 @@ final class App
                 'omada' => \Mcp\Tools\Omada::test($all[$name]),
                 'unifi' => \Mcp\Tools\Unifi::test($all[$name]),
                 'mikrotik' => \Mcp\Tools\Mikrotik::test($all[$name]),
+                'cisco' => \Mcp\Tools\CiscoSg::test($all[$name]),
             };
             $this->devRecord($t, $name, true, $msg);
             $this->json(['ok' => true, 'message' => $msg]);
@@ -1939,7 +1946,7 @@ final class App
     {
         $scope = $this->principal()['devices'] ?? null;
         if ($scope === null) return true;
-        $dtype = ['pve' => 'pve', 'pfsense' => 'pf', 'mikrotik' => 'mt', 'omada' => 'omada', 'unifi' => 'unifi', 'unifi-cloud' => 'unifi_cloud'][$netType] ?? '';
+        $dtype = ['pve' => 'pve', 'pfsense' => 'pf', 'mikrotik' => 'mt', 'cisco' => 'sg', 'omada' => 'omada', 'unifi' => 'unifi', 'unifi-cloud' => 'unifi_cloud'][$netType] ?? '';
         return in_array($name, $scope[$dtype] ?? [], true);
     }
 

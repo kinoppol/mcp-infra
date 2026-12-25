@@ -1,14 +1,14 @@
 <?php
 namespace Mcp;
 
-use Mcp\Tools\{Proxmox, Radius, Pfsense, Omada, Unifi, Mikrotik, Diagnose};
+use Mcp\Tools\{Proxmox, Radius, Pfsense, Omada, Unifi, Mikrotik, CiscoSg, Diagnose};
 
 final class Server
 {
     const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'];
     /** ชนิดอุปกรณ์ที่ admin มอบหมายให้ผู้ใช้ได้: id => [ชื่อ, prefix ของ tool] (prefix ยาวก่อน) */
     public const DEVICE_TYPES = [
-        'pve' => ['Proxmox VE', 'pve_'], 'pf' => ['pfSense', 'pf_'], 'mt' => ['MikroTik', 'mt_'],
+        'pve' => ['Proxmox VE', 'pve_'], 'pf' => ['pfSense', 'pf_'], 'mt' => ['MikroTik', 'mt_'], 'sg' => ['Cisco SG', 'sg_'],
         'omada' => ['TP-Link Omada', 'omada_'], 'unifi_cloud' => ['UniFi Site Manager (cloud)', 'unifi_cloud_'], 'unifi' => ['UniFi', 'unifi_'],
         'radius' => ['FreeRADIUS', 'radius_'],
     ];
@@ -43,14 +43,14 @@ final class Server
     public static function modules(Config $cfg): array
     {
         return ['Proxmox VE' => new Proxmox($cfg), 'FreeRADIUS' => new Radius($cfg), 'pfSense' => new Pfsense($cfg),
-            'TP-Link Omada' => new Omada($cfg), 'UniFi' => new Unifi($cfg), 'MikroTik' => new Mikrotik($cfg), 'วินิจฉัย' => new Diagnose($cfg)];
+            'TP-Link Omada' => new Omada($cfg), 'UniFi' => new Unifi($cfg), 'MikroTik' => new Mikrotik($cfg), 'Cisco SG' => new CiscoSg($cfg), 'วินิจฉัย' => new Diagnose($cfg)];
     }
 
     /** อุปกรณ์ทั้งหมดใน config: ชนิด => รายชื่อเครื่อง */
     public static function devices(Config $c): array
     {
         return [
-            'pve' => array_keys(Proxmox::hosts($c)), 'pf' => array_keys(Pfsense::hosts($c)), 'mt' => array_keys(Mikrotik::hosts($c)),
+            'pve' => array_keys(Proxmox::hosts($c)), 'pf' => array_keys(Pfsense::hosts($c)), 'mt' => array_keys(Mikrotik::hosts($c)), 'sg' => array_keys(CiscoSg::hosts($c)),
             'omada' => array_keys(Omada::hosts($c)), 'unifi_cloud' => (string)$c->get('UNIFI_SITE_MANAGER_KEY', '') !== '' ? ['cloud'] : [],
             'unifi' => array_keys(Unifi::hosts($c)),
             'radius' => (string)$c->get('DB_HOST', '') !== '' && !$c->get('RADIUS_DENIED') ? ['db'] : [],
@@ -62,7 +62,7 @@ final class Server
     {
         $keep = fn(string $key, string $t) => array_intersect_key((array)$c->get($key, []), array_flip(array_map('strval', $allow[$t] ?? [])));
         $has = fn(string $t, string $n) => in_array($n, $allow[$t] ?? [], true);
-        $o = ['PVE_HOSTS' => $keep('PVE_HOSTS', 'pve'), 'PFSENSE_HOSTS' => $keep('PFSENSE_HOSTS', 'pf'), 'MIKROTIK_HOSTS' => $keep('MIKROTIK_HOSTS', 'mt'),
+        $o = ['PVE_HOSTS' => $keep('PVE_HOSTS', 'pve'), 'PFSENSE_HOSTS' => $keep('PFSENSE_HOSTS', 'pf'), 'MIKROTIK_HOSTS' => $keep('MIKROTIK_HOSTS', 'mt'), 'CISCO_SWITCHES' => $keep('CISCO_SWITCHES', 'sg'),
             'OMADA_CONTROLLERS' => $keep('OMADA_CONTROLLERS', 'omada'), 'UNIFI_CONSOLES' => $keep('UNIFI_CONSOLES', 'unifi')];
         if (!$has('pve', 'default')) $o['PVE_URL'] = '';        // ค่าเดิมแบบเครื่องเดียว (ชื่อ default)
         if (!$has('pf', 'default')) $o['PFSENSE_URL'] = '';

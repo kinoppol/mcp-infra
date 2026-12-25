@@ -51,6 +51,11 @@ return [
         // 'core' => ['url' => 'apis://192.168.88.1', 'username' => 'mcp', 'password' => '', 'verify_ssl' => false],
     ],
 
+    // สวิตช์ Cisco Small Business Sx250/Sx350/Sx550 — SSH + CLI ด้วย key (ตั้งค่าฝั่งสวิตช์: docs/cisco-sg.md)
+    'CISCO_SWITCHES' => [
+        // 'core-site1' => ['url' => 'ssh://10.0.0.6', 'username' => 'mcp', 'ssh_key' => ''],   // ssh_key ว่าง = logs/cisco_sg_rsa
+    ],
+
     // UniFi Network API (ต่อ console) + Site Manager API (cloud)
     'UNIFI_CONSOLES' => [
         // 'hq' => ['url' => 'https://192.168.1.1', 'api_key' => '', 'path' => '/proxy/network/integration', 'verify_ssl' => false],

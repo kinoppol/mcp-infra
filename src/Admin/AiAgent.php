@@ -37,6 +37,7 @@ final class AiAgent
             'unifi_cloud_' => (string)$c->get('UNIFI_SITE_MANAGER_KEY', '') !== '' ? ['cloud'] : [],
             'unifi_' => array_keys(\Mcp\Tools\Unifi::hosts($c)),
             'mt_' => array_keys(\Mcp\Tools\Mikrotik::hosts($c)),
+            'sg_' => array_keys(\Mcp\Tools\CiscoSg::hosts($c)),
             'radius_' => (string)$c->get('DB_HOST', '') !== '' && !$c->get('RADIUS_DENIED') ? ['db'] : [],
         ];
     }
