@@ -44,13 +44,21 @@ final class CiscoSg
         return $out;
     }
 
+    /** public key (base64 ส่วนเดียว สำหรับใส่ในสวิตช์) จากไฟล์ private key — null ถ้าอ่านไม่ได้ */
+    public static function publicKey(string $path): ?string
+    {
+        if (!is_file($path) || !\Mcp\Admin\Env::procAvailable()) return null;
+        $r = \Mcp\Admin\Env::run(['ssh-keygen', '-y', '-f', $path], 10);
+        return $r['code'] === 0 && preg_match('/^ssh-rsa (\S+)/m', $r['out'], $m) ? $m[1] : null;
+    }
+
     // ---------------------------------------------------------------- SSH/CLI
     /** argv ของ ssh — เปิด algorithm เก่าเฉพาะการเชื่อมต่อนี้ */
     private static function argv(array $h): array
     {
         if ($h['host'] === '' || !preg_match('/^[A-Za-z0-9.:_-]+$/', $h['host'])) throw new \InvalidArgumentException('host ของสวิตช์ไม่ถูกต้อง');
         if (!preg_match('/^[A-Za-z0-9._-]{1,32}$/', $h['username'])) throw new \InvalidArgumentException('username ของสวิตช์ไม่ถูกต้อง');
-        if (!is_file($h['ssh_key'])) throw new \RuntimeException("ไม่พบไฟล์ SSH key: {$h['ssh_key']} (สร้างด้วย ssh-keygen -t rsa -b 2048 แล้วใส่ public key ในสวิตช์ — docs/cisco-sg.md)");
+        if (!is_file($h['ssh_key'])) throw new \RuntimeException("ไม่พบไฟล์ SSH key: {$h['ssh_key']} — กด แก้ไข ที่หน้า อุปกรณ์เครือข่าย แล้ววาง private key ในช่อง Private key (docs/cisco-sg.md)");
         return ['ssh', '-tt', '-i', $h['ssh_key'], '-p', (string)$h['port'],
             '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'LogLevel=ERROR', '-o', 'ServerAliveInterval=10',
             '-o', 'StrictHostKeyChecking=accept-new', '-o', 'UserKnownHostsFile=' . $h['root'] . '/logs/known_hosts',

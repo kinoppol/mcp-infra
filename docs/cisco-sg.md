@@ -43,7 +43,10 @@ write memory
 - ตรวจ: `show crypto key pubkey-chain ssh` ต้องเห็น user `mcp` และ fingerprint
 
 ## 3. เพิ่มในหน้า admin › อุปกรณ์เครือข่าย › Cisco SG
-- SSH: `ssh://10.0.0.6` · Username: `mcp` · key: เว้นว่าง (= `logs/cisco_sg_rsa`)
+- SSH: `ssh://10.0.0.6` · Username: `mcp`
+- **Private key:** เปิดไฟล์ `cisco_sg_rsa` (ไม่ใช่ `.pub`) ด้วย Notepad แล้ววางทั้งหมดในช่อง Private key → บันทึกเป็น `logs/cisco_<ชื่อ>.key` สิทธิ์ 600 (ไม่อยู่ใน config.php)
+  สร้าง key บนเครื่องไหนก็ได้ ไม่ต้องคัดลอกไฟล์ขึ้น server เอง · หลังบันทึก ฟอร์มแก้ไขแสดง public key ที่ต้องใส่ในสวิตช์
+- ถ้าไม่วาง key ระบบใช้ `logs/cisco_sg_rsa` บนเครื่อง MCP
 - หรือใส่ใน `config.php`: `'CISCO_SWITCHES' => ['core-site1' => ['url' => 'ssh://10.0.0.6', 'username' => 'mcp']]`
 - กด **ทดสอบ** → ควรเห็นชื่อเครื่อง, รุ่น, firmware
 

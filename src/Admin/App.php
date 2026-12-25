@@ -984,7 +984,7 @@ final class App
         'cisco' => ['Cisco SG', 'CISCO_SWITCHES', 'switch', [
             ['url', 'SSH (ssh://IP หรือ ssh://IP:พอร์ต)', 'text', 'ssh://10.0.0.6', true],
             ['username', 'Username (ใช้ key ไม่ใช้รหัสผ่าน)', 'text', 'mcp', true],
-            ['ssh_key', 'ไฟล์ private key บนเครื่อง MCP (เว้นว่าง = logs/cisco_sg_rsa)', 'text', '', false]]],
+            ['ssh_key', 'Private key (เปิดไฟล์ key ด้วย Notepad แล้ววางทั้งหมด ตั้งแต่ -----BEGIN ถึง -----END)', 'keyfile', '', false]]],
     ];
 
     private function netHosts(string $type): array
@@ -1063,6 +1063,21 @@ final class App
         $entry = [];
         foreach ($fields as [$f, $flabel, $kind, , $req]) {
             if ($kind === 'bool') { $entry[$f] = isset($_POST[$f]); continue; }
+            if ($kind === 'keyfile') {   // วาง private key → เก็บเป็นไฟล์ใน logs/ (ไม่เก็บใน config.php) แล้วจำแค่ path
+                $pem = trim(str_replace("\r", '', (string)($_POST[$f] ?? '')));
+                if ($pem === '') { if (!empty($old[$f])) $entry[$f] = (string)$old[$f]; continue; }
+                if (!preg_match('/^-----BEGIN [A-Z ]*PRIVATE KEY-----\n[\s\S]+\n-----END [A-Z ]*PRIVATE KEY-----$/', $pem)) { $errs[] = 'Private key ต้องวางทั้งไฟล์ ตั้งแต่บรรทัด -----BEGIN … PRIVATE KEY----- ถึง -----END … PRIVATE KEY-----'; continue; }
+                if (!preg_match('/^[A-Za-z0-9_-]{1,32}$/', $name)) continue;   // ชื่อผิด แจ้งไว้แล้วด้านบน
+                $dir = $this->root . '/logs';
+                $path = $dir . '/' . $t . '_' . $name . '.key';
+                $um = umask(0077);
+                $ok = (is_dir($dir) || @mkdir($dir, 0700, true)) && @file_put_contents($path, $pem . "\n", LOCK_EX) !== false;
+                umask($um);
+                if (!$ok) { $errs[] = "เขียนไฟล์ $path ไม่ได้ — ตรวจสิทธิ์การเขียนโฟลเดอร์ logs/"; continue; }
+                @chmod($path, 0600);   // OpenSSH ไม่ยอมใช้ key ที่คนอื่นอ่านได้
+                $entry[$f] = $path;
+                continue;
+            }
             $v = trim((string)($_POST[$f] ?? ''));
             if ($kind === 'secret' && $v === '') $v = (string)($old[$f] ?? '');   // เว้นว่าง = ใช้ค่าเดิม
             if ($f === 'url') {
