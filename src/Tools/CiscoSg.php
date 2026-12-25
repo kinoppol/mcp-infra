@@ -19,7 +19,7 @@ final class CiscoSg
 {
     /** prompt ของ CLI เช่น "SW-CORE-SITE1#" หรือ "SW-CORE-SITE1(config-if)#" */
     private const PROMPT = '/(?:^|\n)[A-Za-z0-9._-]{1,58}(?:\([a-z0-9-]+\))?[#>] ?$/';
-    private const ASK_YN = '/\(Y\/N\)\s*\[[YN]\]\s*\?\s*$/i';
+    private const ASK_YN = '/\(Y\/N\)\s*\[(?:\e\[[0-9;]*m)?[YN](?:\e\[[0-9;]*m)?\]\s*\?[^\n]*$/i';   // ค่าเริ่มต้น [N] มีรหัสสี ANSI (ตัวหนา) ครอบ
     private const MORE = '/More: <space>.*$/';
 
     private array $hosts;
@@ -89,7 +89,7 @@ final class CiscoSg
                 $tail = substr($buf, max($from, strlen($buf) - 300));   // เฉพาะสิ่งที่มาหลังคำสั่งล่าสุด
                 if (preg_match('/User ?Name:\s*$|Password:\s*$/i', $tail)) { $err = 'สวิตช์ถามชื่อผู้ใช้/รหัสผ่านใน CLI — ต้องตั้ง "ip ssh pubkey-auth auto-login" (docs/cisco-sg.md)'; break; }
                 if (preg_match(self::MORE, $tail)) { fwrite($pipes[0], ' '); $buf = preg_replace(self::MORE, '', $buf); $from = strlen($buf); continue; }
-                if (preg_match(self::ASK_YN, $tail)) { fwrite($pipes[0], ($answerYes ? 'Y' : 'N') . "\n"); $buf .= "\n"; $from = strlen($buf); continue; }
+                if (preg_match(self::ASK_YN, $tail)) { fwrite($pipes[0], ($answerYes ? "Y" : "N")); fflush($pipes[0]); usleep(300000); fwrite($pipes[0], "\n"); fflush($pipes[0]); $buf .= "\n"; $from = strlen($buf); continue; }
                 if ($i < count($lines) && preg_match(self::PROMPT, $tail)) {
                     $sent[] = [$lines[$i], strlen($buf)];
                     fwrite($pipes[0], $lines[$i] . "\n"); fflush($pipes[0]);
